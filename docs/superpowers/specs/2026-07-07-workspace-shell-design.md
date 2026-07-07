@@ -2,6 +2,12 @@
 
 Date: 2026-07-07
 
+> **Superseded in part.** The Sidebar/MainArea/state-shape sections of this
+> document were replaced by
+> `2026-07-07-workspace-pane-engine-design.md` after reviewing a real
+> Obsidian `workspace.json`. The Ribbon and StatusBar decisions here still
+> hold (Ribbon is extended, not replaced, in the v2 doc).
+
 ## Scope
 
 Build an Obsidian-like **workspace shell** in the browser: ribbon, collapsible
