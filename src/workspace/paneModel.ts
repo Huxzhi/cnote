@@ -81,3 +81,90 @@ export function collectLeaves(root: PaneNode): LeafNode[] {
   if (root.type === 'tabs') return [...root.children];
   return root.children.flatMap((child) => collectLeaves(child));
 }
+
+export function removeLeaf(root: PaneNode, leafId: string): PaneNode | null {
+  if (root.type === 'tabs') {
+    const children = root.children.filter((leaf) => leaf.id !== leafId);
+    if (children.length === 0) return null;
+    const activeId = root.activeId === leafId ? children[0].id : root.activeId;
+    return { ...root, children, activeId };
+  }
+  const newChildren: PaneNode[] = [];
+  const newSizes: number[] = [];
+  root.children.forEach((child, i) => {
+    const result = removeLeaf(child, leafId);
+    if (result) {
+      newChildren.push(result);
+      newSizes.push(root.sizes[i]);
+    }
+  });
+  if (newChildren.length === 0) return null;
+  if (newChildren.length === 1) return newChildren[0];
+  const total = newSizes.reduce((a, b) => a + b, 0);
+  return { ...root, children: newChildren, sizes: newSizes.map((s) => s / total) };
+}
+
+export function insertLeafIntoTabs(
+  root: PaneNode,
+  tabsId: string,
+  leaf: LeafNode,
+  index: number,
+): PaneNode {
+  if (root.type === 'tabs') {
+    if (root.id !== tabsId) return root;
+    const children = [...root.children];
+    children.splice(index, 0, leaf);
+    return { ...root, children, activeId: leaf.id };
+  }
+  return {
+    ...root,
+    children: root.children.map((child) => insertLeafIntoTabs(child, tabsId, leaf, index)),
+  };
+}
+
+export function splitTabs(
+  root: PaneNode,
+  targetTabsId: string,
+  edge: Edge,
+  leaf: LeafNode,
+): PaneNode {
+  if (root.type === 'tabs') {
+    if (root.id !== targetTabsId) return root;
+    const direction: Direction = edge === 'left' || edge === 'right' ? 'horizontal' : 'vertical';
+    const newTabs = createTabs([leaf]);
+    const first = edge === 'left' || edge === 'top';
+    const children = first ? [newTabs, root] : [root, newTabs];
+    return createSplit(direction, children);
+  }
+  return {
+    ...root,
+    children: root.children.map((child) => splitTabs(child, targetTabsId, edge, leaf)),
+  };
+}
+
+export function reorderTab(
+  root: PaneNode,
+  tabsId: string,
+  leafId: string,
+  toIndex: number,
+): PaneNode {
+  if (root.type === 'tabs') {
+    if (root.id !== tabsId) return root;
+    const fromIndex = root.children.findIndex((leaf) => leaf.id === leafId);
+    if (fromIndex === -1) return root;
+    const children = [...root.children];
+    const [moved] = children.splice(fromIndex, 1);
+    const adjustedIndex = toIndex > fromIndex ? toIndex - 1 : toIndex;
+    children.splice(adjustedIndex, 0, moved);
+    return { ...root, children };
+  }
+  return { ...root, children: root.children.map((child) => reorderTab(child, tabsId, leafId, toIndex)) };
+}
+
+export function resizeSplit(root: PaneNode, splitId: string, sizes: number[]): PaneNode {
+  if (root.type === 'split') {
+    if (root.id === splitId) return { ...root, sizes };
+    return { ...root, children: root.children.map((child) => resizeSplit(child, splitId, sizes)) };
+  }
+  return root;
+}

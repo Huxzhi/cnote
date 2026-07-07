@@ -7,6 +7,11 @@ import {
   findTabsNode,
   findLeafOwner,
   collectLeaves,
+  removeLeaf,
+  insertLeafIntoTabs,
+  splitTabs,
+  reorderTab,
+  resizeSplit,
 } from './paneModel.ts';
 
 test('createLeaf produces a unique-id leaf with the given title', () => {
@@ -64,4 +69,91 @@ test('collectLeaves flattens every leaf across nested splits', () => {
     leaves.map((l) => l.id).sort(),
     [leafA.id, leafB.id, leafC.id].sort(),
   );
+});
+
+test('removeLeaf drops the leaf from its tabs node', () => {
+  const leafA = createLeaf('A');
+  const leafB = createLeaf('B');
+  const tabs = createTabs([leafA, leafB]);
+  const result = removeLeaf(tabs, leafA.id) as ReturnType<typeof createTabs>;
+  assert.equal(result.children.length, 1);
+  assert.equal(result.children[0].id, leafB.id);
+  assert.equal(result.activeId, leafB.id);
+});
+
+test('removeLeaf prunes an emptied tabs node and collapses a single-child split', () => {
+  const leafA = createLeaf('A');
+  const leafB = createLeaf('B');
+  const root = createSplit('horizontal', [createTabs([leafA]), createTabs([leafB])]);
+  const result = removeLeaf(root, leafA.id);
+  assert.equal(result?.type, 'tabs');
+  assert.equal((result as ReturnType<typeof createTabs>).children[0].id, leafB.id);
+});
+
+test('removeLeaf returns null when the whole tree becomes empty', () => {
+  const leaf = createLeaf('A');
+  const tabs = createTabs([leaf]);
+  assert.equal(removeLeaf(tabs, leaf.id), null);
+});
+
+test('removeLeaf renormalizes sibling sizes after pruning', () => {
+  const leafA = createLeaf('A');
+  const leafB = createLeaf('B');
+  const leafC = createLeaf('C');
+  const root = createSplit('horizontal', [
+    createTabs([leafA]),
+    createTabs([leafB]),
+    createTabs([leafC]),
+  ]);
+  const result = removeLeaf(root, leafA.id) as ReturnType<typeof createSplit>;
+  assert.equal(result.children.length, 2);
+  assert.ok(Math.abs(result.sizes[0] + result.sizes[1] - 1) < 1e-9);
+  assert.ok(Math.abs(result.sizes[0] - 0.5) < 1e-9);
+});
+
+test('insertLeafIntoTabs inserts at the given index and activates it', () => {
+  const leafA = createLeaf('A');
+  const leafC = createLeaf('C');
+  const tabs = createTabs([leafA, leafC]);
+  const leafB = createLeaf('B');
+  const result = insertLeafIntoTabs(tabs, tabs.id, leafB, 1) as ReturnType<typeof createTabs>;
+  assert.deepEqual(
+    result.children.map((l) => l.id),
+    [leafA.id, leafB.id, leafC.id],
+  );
+  assert.equal(result.activeId, leafB.id);
+});
+
+test('splitTabs wraps the target in a new split with the moved leaf ordered by edge', () => {
+  const existingLeaf = createLeaf('Existing');
+  const tabs = createTabs([existingLeaf]);
+  const movedLeaf = createLeaf('Moved');
+  const rightResult = splitTabs(tabs, tabs.id, 'right', movedLeaf) as ReturnType<typeof createSplit>;
+  assert.equal(rightResult.type, 'split');
+  assert.equal(rightResult.direction, 'horizontal');
+  assert.equal(rightResult.children[0].id, tabs.id);
+  assert.equal((rightResult.children[1] as ReturnType<typeof createTabs>).children[0].id, movedLeaf.id);
+
+  const topResult = splitTabs(tabs, tabs.id, 'top', movedLeaf) as ReturnType<typeof createSplit>;
+  assert.equal(topResult.direction, 'vertical');
+  assert.equal((topResult.children[0] as ReturnType<typeof createTabs>).children[0].id, movedLeaf.id);
+  assert.equal(topResult.children[1].id, tabs.id);
+});
+
+test('reorderTab moves a leaf to a new index within the same tabs node', () => {
+  const leafA = createLeaf('A');
+  const leafB = createLeaf('B');
+  const leafC = createLeaf('C');
+  const tabs = createTabs([leafA, leafB, leafC]);
+  const result = reorderTab(tabs, tabs.id, leafA.id, 3) as ReturnType<typeof createTabs>;
+  assert.deepEqual(
+    result.children.map((l) => l.id),
+    [leafB.id, leafC.id, leafA.id],
+  );
+});
+
+test('resizeSplit replaces the sizes array of the matching split', () => {
+  const root = createSplit('horizontal', [createTabs([createLeaf('A')]), createTabs([createLeaf('B')])]);
+  const result = resizeSplit(root, root.id, [0.3, 0.7]) as ReturnType<typeof createSplit>;
+  assert.deepEqual(result.sizes, [0.3, 0.7]);
 });
