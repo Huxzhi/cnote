@@ -21,14 +21,17 @@ export class Workspace {
     this.el = document.createElement('div');
     this.el.className = 'workspace';
 
-    this.ribbon = new Ribbon();
+    const ws = getActiveWorkspace(this.root);
+
+    this.ribbon = new Ribbon(ws.ribbon.hiddenItems, (id, hidden) => {
+      getActiveWorkspace(this.root).ribbon.hiddenItems[id] = hidden;
+      this.persist();
+    });
     this.ribbon.addIcon({
       id: 'demo',
       label: 'Demo',
       onClick: () => console.log('ribbon demo icon clicked'),
     });
-
-    const ws = getActiveWorkspace(this.root);
 
     this.leftRegion = new Region({
       kind: 'left',
