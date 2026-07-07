@@ -234,3 +234,16 @@ body {
 .workspace-ribbon__icon:hover {
   background: #363636;
 }
+
+.workspace-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  background: #262626;
+  border-top: 1px solid #363636;
+  font-size: 12px;
+  color: #8a8a8a;
+  height: var(--statusbar-height);
+  box-sizing: border-box;
+}
