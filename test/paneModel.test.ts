@@ -13,7 +13,7 @@ import {
   reorderTab,
   resizeSplit,
   activateTab,
-} from './paneModel.ts';
+} from '../src/workspace/paneModel.ts';
 
 test('createLeaf produces a unique-id leaf with the given title', () => {
   const a = createLeaf('Files');

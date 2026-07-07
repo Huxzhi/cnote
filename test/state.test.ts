@@ -13,7 +13,7 @@ import {
   STORAGE_KEY,
   SIDEBAR_MIN_WIDTH,
   SIDEBAR_MAX_WIDTH,
-} from './state.ts';
+} from '../src/workspace/state.ts';
 
 class MemoryStorage {
   private store = new Map<string, string>();
