@@ -1,15 +1,23 @@
-import type { PaneNode, SplitNode, TabsNode } from './paneModel.ts';
+import type { PaneNode, SplitNode, TabsNode, Edge, LeafNode } from './paneModel.ts';
 import {
   resizeSplit,
   findTabsNode,
+  findLeafOwner,
   removeLeaf,
   insertLeafIntoTabs,
+  splitTabs,
   activateTab,
   createLeaf,
 } from './paneModel.ts';
 import { clamp } from './state.ts';
 
 const MIN_PANE_FRACTION = 0.1;
+const DRAG_MIME = 'application/x-cnote-leaf';
+
+interface DragPayload {
+  leafId: string;
+  sourceTabsId: string;
+}
 
 export interface PaneTreeOptions {
   root: PaneNode;
@@ -17,6 +25,12 @@ export interface PaneTreeOptions {
 }
 
 export class PaneTree {
+  // Each Region owns its own separate PaneTree instance with its own
+  // independent tree, so a drag from one region's tab into another's pane
+  // can't be resolved by searching `this.root` alone — the registry lets a
+  // drop target reach into whichever live instance actually owns the leaf.
+  private static instances = new Set<PaneTree>();
+
   readonly el: HTMLElement;
   private root: PaneNode;
   private onChange: (root: PaneNode) => void;
@@ -27,6 +41,7 @@ export class PaneTree {
     this.el = document.createElement('div');
     this.el.className = 'pane-tree';
     this.render();
+    PaneTree.instances.add(this);
   }
 
   setRoot(root: PaneNode): void {
@@ -75,7 +90,12 @@ export class PaneTree {
       const tabEl = document.createElement('div');
       tabEl.className = 'pane-tabs__tab';
       tabEl.classList.toggle('pane-tabs__tab--active', leaf.id === node.activeId);
+      tabEl.draggable = true;
       tabEl.addEventListener('click', () => this.setActiveTab(node.id, leaf.id));
+      tabEl.addEventListener('dragstart', (e) => {
+        e.dataTransfer?.setData(DRAG_MIME, JSON.stringify({ leafId: leaf.id, sourceTabsId: node.id }));
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+      });
 
       const titleEl = document.createElement('span');
       titleEl.textContent = leaf.state.state.title;
@@ -108,8 +128,113 @@ export class PaneTree {
       ? `占位内容区 - "${activeLeaf.state.state.title}" 尚未接入编辑器`
       : '没有打开的标签页';
 
+    const overlay = document.createElement('div');
+    overlay.className = 'pane-tabs__drop-overlay';
+    content.appendChild(overlay);
+
+    let currentEdge: Edge | null = null;
+
+    content.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
+      e.preventDefault();
+      const rect = content.getBoundingClientRect();
+      currentEdge = this.computeEdgeZone(e.clientX, e.clientY, rect);
+      this.showDropOverlay(overlay, currentEdge);
+    });
+
+    content.addEventListener('dragleave', () => {
+      overlay.style.display = 'none';
+    });
+
+    content.addEventListener('drop', (e) => {
+      if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
+      e.preventDefault();
+      overlay.style.display = 'none';
+      const raw = e.dataTransfer.getData(DRAG_MIME);
+      if (raw) {
+        const payload = JSON.parse(raw) as DragPayload;
+        this.handleDropOnContent(node.id, payload, currentEdge);
+      }
+      currentEdge = null;
+    });
+
     container.append(strip, content);
     return container;
+  }
+
+  private computeEdgeZone(x: number, y: number, rect: DOMRect): Edge | null {
+    const relX = (x - rect.left) / rect.width;
+    const relY = (y - rect.top) / rect.height;
+    if (relY < 0.25) return 'top';
+    if (relY > 0.75) return 'bottom';
+    if (relX < 0.25) return 'left';
+    if (relX > 0.75) return 'right';
+    return null;
+  }
+
+  private showDropOverlay(overlay: HTMLElement, edge: Edge | null): void {
+    overlay.style.display = 'block';
+    switch (edge) {
+      case 'top':
+        overlay.style.inset = '0 0 75% 0';
+        break;
+      case 'bottom':
+        overlay.style.inset = '75% 0 0 0';
+        break;
+      case 'left':
+        overlay.style.inset = '0 75% 0 0';
+        break;
+      case 'right':
+        overlay.style.inset = '0 0 0 75%';
+        break;
+      default:
+        overlay.style.inset = '0';
+    }
+  }
+
+  // Removes `leafId` from wherever it currently lives — this tree, or (for a
+  // cross-region drag) another live PaneTree instance — and returns it.
+  // Returns null if it can't be found, or if removing it would empty the
+  // owning tree entirely (RegionState.root can't represent an empty tree).
+  private extractLeaf(leafId: string): LeafNode | null {
+    const localOwner = findLeafOwner(this.root, leafId);
+    if (localOwner) {
+      const leaf = localOwner.children.find((l) => l.id === leafId);
+      if (!leaf) return null;
+      const result = removeLeaf(this.root, leafId);
+      if (!result) return null;
+      this.root = result;
+      return leaf;
+    }
+    for (const instance of PaneTree.instances) {
+      if (instance === this) continue;
+      const owner = findLeafOwner(instance.root, leafId);
+      if (!owner) continue;
+      const leaf = owner.children.find((l) => l.id === leafId);
+      if (!leaf) return null;
+      const result = removeLeaf(instance.root, leafId);
+      if (!result) return null;
+      instance.root = result;
+      instance.render();
+      instance.onChange(instance.root);
+      return leaf;
+    }
+    return null;
+  }
+
+  private handleDropOnContent(targetTabsId: string, payload: DragPayload, edge: Edge | null): void {
+    if (payload.sourceTabsId === targetTabsId && edge === null) return;
+    const leaf = this.extractLeaf(payload.leafId);
+    if (!leaf) return;
+    const targetNode = findTabsNode(this.root, targetTabsId);
+    if (!targetNode) return; // target group no longer exists once the dragged leaf's own group was pruned
+
+    this.root =
+      edge === null
+        ? insertLeafIntoTabs(this.root, targetTabsId, leaf, targetNode.children.length)
+        : splitTabs(this.root, targetTabsId, edge, leaf);
+    this.render();
+    this.onChange(this.root);
   }
 
   private setActiveTab(tabsId: string, leafId: string): void {
