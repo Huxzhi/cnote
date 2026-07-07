@@ -4,7 +4,12 @@ import {
   clamp,
   loadState,
   saveState,
-  DEFAULT_STATE,
+  getActiveWorkspace,
+  switchWorkspace,
+  createWorkspace,
+  deleteWorkspace,
+  DEFAULT_ROOT_STATE,
+  DEFAULT_WORKSPACE_NAME,
   STORAGE_KEY,
   SIDEBAR_MIN_WIDTH,
   SIDEBAR_MAX_WIDTH,
@@ -29,41 +34,59 @@ test('clamp restricts value to the given range', () => {
 });
 
 test('loadState returns defaults when storage is empty', () => {
-  const storage = new MemoryStorage();
-  const state = loadState(storage);
-  assert.deepEqual(state, DEFAULT_STATE);
+  const state = loadState(new MemoryStorage());
+  assert.deepEqual(state, DEFAULT_ROOT_STATE);
 });
 
 test('loadState returns defaults when storage has invalid JSON', () => {
   const storage = new MemoryStorage();
   storage.setItem(STORAGE_KEY, '{not valid json');
-  const state = loadState(storage);
-  assert.deepEqual(state, DEFAULT_STATE);
+  assert.deepEqual(loadState(storage), DEFAULT_ROOT_STATE);
 });
 
-test('saveState then loadState round-trips a modified state', () => {
+test('loadState returns defaults when the stored shape is invalid', () => {
   const storage = new MemoryStorage();
-  const modified = {
-    ...DEFAULT_STATE,
-    leftSidebar: { width: 350, collapsed: true, activeTabId: 'search' },
-  };
+  storage.setItem(STORAGE_KEY, JSON.stringify({ workspaces: {}, active: 'nope' }));
+  assert.deepEqual(loadState(storage), DEFAULT_ROOT_STATE);
+});
+
+test('saveState then loadState round-trips a valid state', () => {
+  const storage = new MemoryStorage();
+  const modified = switchWorkspace(
+    createWorkspace(DEFAULT_ROOT_STATE, 'work'),
+    DEFAULT_WORKSPACE_NAME,
+  );
   saveState(storage, modified);
-  const reloaded = loadState(storage);
-  assert.deepEqual(reloaded, modified);
+  assert.deepEqual(loadState(storage), modified);
 });
 
-test('loadState merges partial saved data onto defaults', () => {
-  const storage = new MemoryStorage();
-  storage.setItem(STORAGE_KEY, JSON.stringify({ leftSidebar: { width: 400 } }));
-  const state = loadState(storage);
-  assert.equal(state.leftSidebar.width, 400);
-  assert.equal(state.leftSidebar.collapsed, DEFAULT_STATE.leftSidebar.collapsed);
-  assert.deepEqual(state.rightSidebar, DEFAULT_STATE.rightSidebar);
+test('getActiveWorkspace returns the workspace named by active', () => {
+  const ws = getActiveWorkspace(DEFAULT_ROOT_STATE);
+  assert.equal(ws, DEFAULT_ROOT_STATE.workspaces[DEFAULT_WORKSPACE_NAME]);
 });
 
-test('loadState clamps an out-of-range width from storage', () => {
-  const storage = new MemoryStorage();
-  storage.setItem(STORAGE_KEY, JSON.stringify({ leftSidebar: { width: 9999 } }));
-  const state = loadState(storage);
-  assert.equal(state.leftSidebar.width, SIDEBAR_MAX_WIDTH);
+test('switchWorkspace changes active and throws for an unknown name', () => {
+  const withWork = createWorkspace(DEFAULT_ROOT_STATE, 'work');
+  const switched = switchWorkspace(withWork, DEFAULT_WORKSPACE_NAME);
+  assert.equal(switched.active, DEFAULT_WORKSPACE_NAME);
+  assert.throws(() => switchWorkspace(DEFAULT_ROOT_STATE, 'missing'));
+});
+
+test('createWorkspace adds a fresh workspace and activates it, rejects duplicates/empty', () => {
+  const result = createWorkspace(DEFAULT_ROOT_STATE, 'work');
+  assert.ok('work' in result.workspaces);
+  assert.equal(result.active, 'work');
+  assert.throws(() => createWorkspace(result, 'work'));
+  assert.throws(() => createWorkspace(result, ''));
+});
+
+test('deleteWorkspace removes a workspace and reassigns active if needed', () => {
+  const withWork = createWorkspace(DEFAULT_ROOT_STATE, 'work');
+  const deleted = deleteWorkspace(withWork, 'work');
+  assert.ok(!('work' in deleted.workspaces));
+  assert.equal(deleted.active, DEFAULT_WORKSPACE_NAME);
+});
+
+test('deleteWorkspace throws when only one workspace remains', () => {
+  assert.throws(() => deleteWorkspace(DEFAULT_ROOT_STATE, DEFAULT_WORKSPACE_NAME));
 });
