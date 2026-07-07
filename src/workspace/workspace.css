@@ -191,14 +191,19 @@ body {
   bottom: 0;
   width: 4px;
   cursor: col-resize;
+  z-index: 10;
 }
 
+/* Flush with the region's own inner edge (not straddling the border) —
+   the region has overflow:hidden, which would otherwise clip away half of
+   a handle positioned to overlap the neighboring region, leaving only a
+   sliver of it actually hittable. */
 .workspace-region--left .workspace-region__resizer {
-  right: -2px;
+  right: 0;
 }
 
 .workspace-region--right .workspace-region__resizer {
-  left: -2px;
+  left: 0;
 }
 
 .workspace-region__resizer:hover,
@@ -246,4 +251,38 @@ body {
   color: #8a8a8a;
   height: var(--statusbar-height);
   box-sizing: border-box;
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: var(--ribbon-width) auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) var(--statusbar-height);
+  grid-template-areas:
+    'ribbon left main right'
+    'ribbon statusbar statusbar statusbar';
+  height: 100%;
+  font-family: system-ui, sans-serif;
+  font-size: 13px;
+  color: #dcddde;
+  background: #1e1e1e;
+}
+
+.workspace-ribbon {
+  grid-area: ribbon;
+}
+
+.workspace-region--left {
+  grid-area: left;
+}
+
+.workspace-region--main {
+  grid-area: main;
+}
+
+.workspace-region--right {
+  grid-area: right;
+}
+
+.workspace-statusbar {
+  grid-area: statusbar;
 }
