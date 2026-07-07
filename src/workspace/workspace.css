@@ -74,6 +74,17 @@ body {
   border-bottom: 1px solid #363636;
   flex-shrink: 0;
   overflow-x: auto;
+  position: relative;
+}
+
+.pane-tabs__insertion-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #7f6df2;
+  display: none;
+  pointer-events: none;
 }
 
 .pane-tabs__tab {

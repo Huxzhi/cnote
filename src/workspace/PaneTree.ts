@@ -6,6 +6,7 @@ import {
   removeLeaf,
   insertLeafIntoTabs,
   splitTabs,
+  reorderTab,
   activateTab,
   createLeaf,
 } from './paneModel.ts';
@@ -112,6 +113,44 @@ export class PaneTree {
       tabEl.append(titleEl, closeBtn);
       strip.appendChild(tabEl);
     }
+
+    const insertionLine = document.createElement('div');
+    insertionLine.className = 'pane-tabs__insertion-line';
+    strip.appendChild(insertionLine);
+
+    let currentInsertIndex: number | null = null;
+
+    strip.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
+      e.preventDefault();
+      const tabEls = Array.from(strip.querySelectorAll<HTMLElement>('.pane-tabs__tab'));
+      let index = tabEls.length;
+      for (let i = 0; i < tabEls.length; i++) {
+        const rect = tabEls[i].getBoundingClientRect();
+        if (e.clientX < rect.left + rect.width / 2) {
+          index = i;
+          break;
+        }
+      }
+      currentInsertIndex = index;
+      this.showInsertionLine(insertionLine, strip, tabEls, index);
+    });
+
+    strip.addEventListener('dragleave', () => {
+      insertionLine.style.display = 'none';
+    });
+
+    strip.addEventListener('drop', (e) => {
+      if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
+      e.preventDefault();
+      insertionLine.style.display = 'none';
+      const raw = e.dataTransfer.getData(DRAG_MIME);
+      if (raw && currentInsertIndex !== null) {
+        const payload = JSON.parse(raw) as DragPayload;
+        this.handleDropOnStrip(node.id, payload, currentInsertIndex);
+      }
+      currentInsertIndex = null;
+    });
 
     const addBtn = document.createElement('button');
     addBtn.type = 'button';
@@ -233,6 +272,47 @@ export class PaneTree {
       edge === null
         ? insertLeafIntoTabs(this.root, targetTabsId, leaf, targetNode.children.length)
         : splitTabs(this.root, targetTabsId, edge, leaf);
+    this.render();
+    this.onChange(this.root);
+  }
+
+  private showInsertionLine(
+    line: HTMLElement,
+    strip: HTMLElement,
+    tabEls: HTMLElement[],
+    index: number,
+  ): void {
+    line.style.display = 'block';
+    const stripRect = strip.getBoundingClientRect();
+    let x: number;
+    if (tabEls.length === 0) {
+      x = 0;
+    } else if (index >= tabEls.length) {
+      x = tabEls[tabEls.length - 1].getBoundingClientRect().right - stripRect.left;
+    } else {
+      x = tabEls[index].getBoundingClientRect().left - stripRect.left;
+    }
+    line.style.left = `${x}px`;
+  }
+
+  // Reordering within the same tabs node is always local (a tabs node
+  // belongs to exactly one tree), but a cross-group move can land on a
+  // different region's tree entirely, so it goes through the same
+  // extractLeaf() used by handleDropOnContent for cross-instance moves.
+  private handleDropOnStrip(targetTabsId: string, payload: DragPayload, insertIndex: number): void {
+    if (payload.sourceTabsId === targetTabsId) {
+      this.root = reorderTab(this.root, targetTabsId, payload.leafId, insertIndex);
+      this.render();
+      this.onChange(this.root);
+      return;
+    }
+
+    const leaf = this.extractLeaf(payload.leafId);
+    if (!leaf) return;
+    const targetNode = findTabsNode(this.root, targetTabsId);
+    if (!targetNode) return;
+    const clampedIndex = Math.min(insertIndex, targetNode.children.length);
+    this.root = insertLeafIntoTabs(this.root, targetTabsId, leaf, clampedIndex);
     this.render();
     this.onChange(this.root);
   }
