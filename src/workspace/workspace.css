@@ -307,3 +307,85 @@ body {
 .workspace-statusbar {
   grid-area: statusbar;
 }
+
+.workspace-switcher {
+  position: fixed;
+  top: 8px;
+  left: calc(var(--ribbon-width) + 8px);
+  width: 220px;
+  background: #2c2c2c;
+  border: 1px solid #363636;
+  border-radius: 6px;
+  padding: 8px;
+  z-index: 100;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.workspace-switcher__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.workspace-switcher__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.workspace-switcher__row--active {
+  background: #3a3a3a;
+}
+
+.workspace-switcher__row-label {
+  flex: 1;
+  color: #dcddde;
+  font-size: 13px;
+}
+
+.workspace-switcher__row-delete {
+  border: none;
+  background: transparent;
+  color: #dcddde;
+  cursor: pointer;
+}
+
+.workspace-switcher__row-delete:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.workspace-switcher__form {
+  display: flex;
+  gap: 4px;
+}
+
+.workspace-switcher__input {
+  flex: 1;
+  min-width: 0;
+  background: #1e1e1e;
+  border: 1px solid #363636;
+  color: #dcddde;
+  border-radius: 4px;
+  padding: 4px 6px;
+}
+
+.workspace-switcher__create {
+  border: none;
+  background: #7f6df2;
+  color: #fff;
+  border-radius: 4px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.workspace-switcher__error {
+  color: #e06c75;
+  font-size: 12px;
+  min-height: 14px;
+  margin-top: 4px;
+}
