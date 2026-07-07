@@ -29,6 +29,11 @@ export class PaneTree {
     this.render();
   }
 
+  setRoot(root: PaneNode): void {
+    this.root = root;
+    this.render();
+  }
+
   private render(): void {
     this.el.innerHTML = '';
     this.el.appendChild(this.renderNode(this.root));
