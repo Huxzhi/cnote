@@ -20,7 +20,7 @@ export class Ribbon {
     this.el.className = 'workspace-ribbon';
   }
 
-  addIcon(options: RibbonIconOptions): void {
+  addIcon(options: RibbonIconOptions): HTMLButtonElement {
     if (this.icons.has(options.id)) {
       throw new Error(`Ribbon icon "${options.id}" already exists`);
     }
@@ -40,6 +40,7 @@ export class Ribbon {
     });
     this.el.appendChild(btn);
     this.icons.set(options.id, btn);
+    return btn;
   }
 
   removeIcon(id: string): void {

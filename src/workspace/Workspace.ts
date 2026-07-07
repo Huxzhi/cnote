@@ -1,7 +1,16 @@
 import { Ribbon } from './Ribbon.ts';
 import { Region } from './Region.ts';
+import type { RegionKind } from './Region.ts';
 import { StatusBar } from './StatusBar.ts';
-import { loadState, saveState, getActiveWorkspace } from './state.ts';
+import { WorkspaceSwitcher } from './WorkspaceSwitcher.ts';
+import {
+  loadState,
+  saveState,
+  getActiveWorkspace,
+  switchWorkspace,
+  createWorkspace,
+  deleteWorkspace,
+} from './state.ts';
 import type { RootState, RegionState } from './state.ts';
 
 export class Workspace {
@@ -13,6 +22,7 @@ export class Workspace {
   private mainRegion: Region;
   private rightRegion: Region;
   private statusBar: StatusBar;
+  private switcher: WorkspaceSwitcher;
 
   constructor(storage: Storage) {
     this.storage = storage;
@@ -32,37 +42,28 @@ export class Workspace {
       label: 'Demo',
       onClick: () => console.log('ribbon demo icon clicked'),
     });
-
-    this.leftRegion = new Region({
-      kind: 'left',
-      initial: ws.left,
-      onChange: (s: RegionState) => {
-        getActiveWorkspace(this.root).left = s;
-        this.persist();
-      },
+    const workspacesIconBtn = this.ribbon.addIcon({
+      id: 'workspaces',
+      label: 'Workspaces',
+      onClick: () => this.switcher.toggle(),
     });
+    workspacesIconBtn.setAttribute('data-workspace-switcher-toggle', '');
 
-    this.mainRegion = new Region({
-      kind: 'main',
-      initial: ws.main,
-      onChange: (s: RegionState) => {
-        getActiveWorkspace(this.root).main = s;
-        this.persist();
-      },
-    });
-
-    this.rightRegion = new Region({
-      kind: 'right',
-      initial: ws.right,
-      onChange: (s: RegionState) => {
-        getActiveWorkspace(this.root).right = s;
-        this.persist();
-      },
-    });
+    this.leftRegion = this.createRegion('left', ws.left);
+    this.mainRegion = this.createRegion('main', ws.main);
+    this.rightRegion = this.createRegion('right', ws.right);
 
     this.statusBar = new StatusBar();
     this.statusBar.setLeft('cnote workspace');
     this.statusBar.setRight('就绪');
+
+    this.switcher = new WorkspaceSwitcher({
+      getNames: () => Object.keys(this.root.workspaces).sort(),
+      getActive: () => this.root.active,
+      onSwitch: (name) => this.switchTo(name),
+      onCreate: (name) => this.createAndSwitch(name),
+      onDelete: (name) => this.deleteAndMaybeRebuild(name),
+    });
 
     this.el.append(
       this.ribbon.el,
@@ -70,10 +71,61 @@ export class Workspace {
       this.mainRegion.el,
       this.rightRegion.el,
       this.statusBar.el,
+      this.switcher.el,
     );
   }
 
+  private createRegion(kind: RegionKind, initial: RegionState): Region {
+    return new Region({
+      kind,
+      initial,
+      onChange: (s) => {
+        const activeWs = getActiveWorkspace(this.root);
+        activeWs[kind] = s;
+        this.persist();
+      },
+    });
+  }
+
+  private switchTo(name: string): void {
+    this.root = switchWorkspace(this.root, name);
+    this.persist();
+    this.rebuildFromActiveWorkspace();
+  }
+
+  private createAndSwitch(name: string): void {
+    this.root = createWorkspace(this.root, name);
+    this.persist();
+    this.rebuildFromActiveWorkspace();
+  }
+
+  private deleteAndMaybeRebuild(name: string): void {
+    const wasActive = this.root.active === name;
+    try {
+      this.root = deleteWorkspace(this.root, name);
+    } catch {
+      return; // only remaining workspace - the switcher UI already disables the delete button for this case
+    }
+    this.persist();
+    if (wasActive) this.rebuildFromActiveWorkspace();
+  }
+
+  private rebuildFromActiveWorkspace(): void {
+    const ws = getActiveWorkspace(this.root);
+    const newLeft = this.createRegion('left', ws.left);
+    const newMain = this.createRegion('main', ws.main);
+    const newRight = this.createRegion('right', ws.right);
+    this.leftRegion.el.replaceWith(newLeft.el);
+    this.mainRegion.el.replaceWith(newMain.el);
+    this.rightRegion.el.replaceWith(newRight.el);
+    this.leftRegion = newLeft;
+    this.mainRegion = newMain;
+    this.rightRegion = newRight;
+    this.ribbon.setHiddenItems(ws.ribbon.hiddenItems);
+  }
+
   private persist(): void {
+    getActiveWorkspace(this.root).mtime = Date.now();
     saveState(this.storage, this.root);
   }
 }
