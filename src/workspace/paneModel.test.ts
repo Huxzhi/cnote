@@ -12,6 +12,7 @@ import {
   splitTabs,
   reorderTab,
   resizeSplit,
+  activateTab,
 } from './paneModel.ts';
 
 test('createLeaf produces a unique-id leaf with the given title', () => {
@@ -156,4 +157,15 @@ test('resizeSplit replaces the sizes array of the matching split', () => {
   const root = createSplit('horizontal', [createTabs([createLeaf('A')]), createTabs([createLeaf('B')])]);
   const result = resizeSplit(root, root.id, [0.3, 0.7]) as ReturnType<typeof createSplit>;
   assert.deepEqual(result.sizes, [0.3, 0.7]);
+});
+
+test('activateTab updates only the matching tabs node', () => {
+  const leafA = createLeaf('A');
+  const leafB = createLeaf('B');
+  const tabsA = createTabs([leafA]);
+  const tabsB = createTabs([leafB]);
+  const root = createSplit('horizontal', [tabsA, tabsB]);
+  const result = activateTab(root, tabsB.id, leafB.id) as ReturnType<typeof createSplit>;
+  assert.equal((result.children[1] as ReturnType<typeof createTabs>).activeId, leafB.id);
+  assert.equal((result.children[0] as ReturnType<typeof createTabs>).activeId, tabsA.activeId);
 });

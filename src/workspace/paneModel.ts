@@ -168,3 +168,11 @@ export function resizeSplit(root: PaneNode, splitId: string, sizes: number[]): P
   }
   return root;
 }
+
+export function activateTab(root: PaneNode, tabsId: string, leafId: string): PaneNode {
+  if (root.type === 'tabs') {
+    if (root.id !== tabsId) return root;
+    return { ...root, activeId: leafId };
+  }
+  return { ...root, children: root.children.map((child) => activateTab(child, tabsId, leafId)) };
+}

@@ -1,5 +1,12 @@
-import type { PaneNode, SplitNode } from './paneModel.ts';
-import { resizeSplit } from './paneModel.ts';
+import type { PaneNode, SplitNode, TabsNode } from './paneModel.ts';
+import {
+  resizeSplit,
+  findTabsNode,
+  removeLeaf,
+  insertLeafIntoTabs,
+  activateTab,
+  createLeaf,
+} from './paneModel.ts';
 import { clamp } from './state.ts';
 
 const MIN_PANE_FRACTION = 0.1;
@@ -28,11 +35,7 @@ export class PaneTree {
   }
 
   private renderNode(node: PaneNode): HTMLElement {
-    if (node.type === 'split') return this.renderSplit(node);
-    const stub = document.createElement('div');
-    stub.className = 'pane-split__child pane-tabs-stub';
-    stub.textContent = `tabs:${node.id}`;
-    return stub;
+    return node.type === 'split' ? this.renderSplit(node) : this.renderTabs(node);
   }
 
   private renderSplit(node: SplitNode): HTMLElement {
@@ -54,6 +57,79 @@ export class PaneTree {
     });
 
     return el;
+  }
+
+  private renderTabs(node: TabsNode): HTMLElement {
+    const container = document.createElement('div');
+    container.className = 'pane-tabs';
+
+    const strip = document.createElement('div');
+    strip.className = 'pane-tabs__strip';
+
+    for (const leaf of node.children) {
+      const tabEl = document.createElement('div');
+      tabEl.className = 'pane-tabs__tab';
+      tabEl.classList.toggle('pane-tabs__tab--active', leaf.id === node.activeId);
+      tabEl.addEventListener('click', () => this.setActiveTab(node.id, leaf.id));
+
+      const titleEl = document.createElement('span');
+      titleEl.textContent = leaf.state.state.title;
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'pane-tabs__tab-close';
+      closeBtn.textContent = '×';
+      closeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.closeTab(leaf.id);
+      });
+
+      tabEl.append(titleEl, closeBtn);
+      strip.appendChild(tabEl);
+    }
+
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'pane-tabs__add';
+    addBtn.textContent = '+';
+    addBtn.title = '新建占位标签页';
+    addBtn.addEventListener('click', () => this.addTab(node.id));
+    strip.appendChild(addBtn);
+
+    const content = document.createElement('div');
+    content.className = 'pane-tabs__content';
+    const activeLeaf = node.children.find((leaf) => leaf.id === node.activeId);
+    content.textContent = activeLeaf
+      ? `占位内容区 - "${activeLeaf.state.state.title}" 尚未接入编辑器`
+      : '没有打开的标签页';
+
+    container.append(strip, content);
+    return container;
+  }
+
+  private setActiveTab(tabsId: string, leafId: string): void {
+    this.root = activateTab(this.root, tabsId, leafId);
+    this.render();
+    this.onChange(this.root);
+  }
+
+  private addTab(tabsId: string): void {
+    const tabsNode = findTabsNode(this.root, tabsId);
+    if (!tabsNode) return;
+    const leaf = createLeaf(`Untitled ${tabsNode.children.length + 1}`);
+    this.root = insertLeafIntoTabs(this.root, tabsId, leaf, tabsNode.children.length);
+    this.render();
+    this.onChange(this.root);
+  }
+
+  private closeTab(leafId: string): void {
+    const result = removeLeaf(this.root, leafId);
+    // Closing the last leaf in the whole region has no defined empty state
+    // yet, so it's a deliberate no-op rather than modeling a null tree.
+    if (!result) return;
+    this.root = result;
+    this.render();
+    this.onChange(this.root);
   }
 
   // `render()` tears down and rebuilds the DOM (including a brand new handle

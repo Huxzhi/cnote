@@ -60,10 +60,59 @@ body {
   background: #7f6df2;
 }
 
-.pane-tabs-stub {
+.pane-tabs {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #1e1e1e;
+}
+
+.pane-tabs__strip {
   display: flex;
   align-items: center;
-  justify-content: center;
-  color: #8a8a8a;
+  border-bottom: 1px solid #363636;
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.pane-tabs__tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-right: 1px solid #363636;
+  cursor: pointer;
+  white-space: nowrap;
+  color: #dcddde;
   font-size: 12px;
+}
+
+.pane-tabs__tab--active {
+  background: #2c2c2c;
+}
+
+.pane-tabs__tab-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.pane-tabs__add {
+  border: none;
+  background: transparent;
+  color: #dcddde;
+  cursor: pointer;
+  padding: 6px 10px;
+}
+
+.pane-tabs__content {
+  flex: 1;
+  padding: 16px;
+  overflow: auto;
+  color: #8a8a8a;
+  font-size: 13px;
 }
