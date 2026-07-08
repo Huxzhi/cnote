@@ -149,6 +149,7 @@ body {
 .workspace-region--left,
 .workspace-region--right {
   width: var(--region-width);
+  flex-shrink: 0;
 }
 
 .workspace-region--main {
@@ -229,6 +230,8 @@ body {
   padding: 8px 0;
   background: #262626;
   border-right: 1px solid #363636;
+  width: var(--ribbon-width);
+  flex-shrink: 0;
 }
 
 .workspace-ribbon__icon {
@@ -250,47 +253,30 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding: 0 10px;
   background: #262626;
   border-top: 1px solid #363636;
+  border-left: 1px solid #363636;
   font-size: 12px;
   color: #8a8a8a;
   height: var(--statusbar-height);
   box-sizing: border-box;
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: auto;
+  z-index: 20;
 }
 
 .workspace {
-  display: grid;
-  grid-template-columns: var(--ribbon-width) auto minmax(0, 1fr) auto;
-  grid-template-rows: minmax(0, 1fr) var(--statusbar-height);
-  grid-template-areas:
-    'ribbon left main right'
-    'ribbon statusbar statusbar statusbar';
+  display: flex;
   height: 100%;
+  position: relative;
   font-family: system-ui, sans-serif;
   font-size: 13px;
   color: #dcddde;
   background: #1e1e1e;
-}
-
-.workspace-ribbon {
-  grid-area: ribbon;
-}
-
-.workspace-region--left {
-  grid-area: left;
-}
-
-.workspace-region--main {
-  grid-area: main;
-}
-
-.workspace-region--right {
-  grid-area: right;
-}
-
-.workspace-statusbar {
-  grid-area: statusbar;
 }
 
 .workspace-switcher {
