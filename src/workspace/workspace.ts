@@ -199,3 +199,197 @@ export function updateLeaf(
   }
   return { ...root, children: root.children.map((child) => updateLeaf(child, leafId, patch)) };
 }
+
+// =====================================================================
+// 持久化 — RootState 结构、校验、localStorage 读写、工作区 CRUD（纯函数）
+// =====================================================================
+
+export interface RegionState {
+  root: PaneNode;
+  width: number;
+  collapsed: boolean;
+}
+
+export interface RibbonState {
+  hiddenItems: Record<string, boolean>;
+}
+
+export interface StoredWorkspace {
+  main: RegionState;
+  left: RegionState;
+  right: RegionState;
+  ribbon: RibbonState;
+  mtime: number;
+}
+
+export interface RootState {
+  workspaces: Record<string, StoredWorkspace>;
+  active: string;
+}
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export const STORAGE_KEY = 'cnote:workspace';
+export const SIDEBAR_MIN_WIDTH = 200;
+export const SIDEBAR_MAX_WIDTH = 600;
+export const DEFAULT_WORKSPACE_NAME = 'default';
+export const PLACEHOLDER_VIEW_TYPE = 'placeholder';
+
+export function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+function placeholderLeaf(title: string): LeafNode {
+  return createLeaf({ type: PLACEHOLDER_VIEW_TYPE, title, state: null });
+}
+
+function buildDefaultRegion(titles: string[], width: number): RegionState {
+  return { root: createTabs(titles.map(placeholderLeaf)), width, collapsed: false };
+}
+
+function buildDefaultWorkspace(): StoredWorkspace {
+  return {
+    left: buildDefaultRegion(['Files', 'Search'], 300),
+    right: buildDefaultRegion(['Outline', 'Backlinks'], 300),
+    main: buildDefaultRegion(['Untitled'], 0),
+    ribbon: { hiddenItems: {} },
+    mtime: 0,
+  };
+}
+
+export function buildDefaultRootState(): RootState {
+  return {
+    workspaces: { [DEFAULT_WORKSPACE_NAME]: buildDefaultWorkspace() },
+    active: DEFAULT_WORKSPACE_NAME,
+  };
+}
+
+function isLeafNode(value: unknown): value is LeafNode {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  if (typeof v.id !== 'string' || v.type !== 'leaf') return false;
+  if (typeof v.view !== 'object' || v.view === null) return false;
+  const view = v.view as Record<string, unknown>;
+  return typeof view.type === 'string' && typeof view.title === 'string';
+}
+
+function isTabsNode(value: unknown): value is TabsNode {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    v.type === 'tabs' &&
+    typeof v.id === 'string' &&
+    Array.isArray(v.children) &&
+    v.children.length > 0 &&
+    v.children.every(isLeafNode) &&
+    typeof v.activeId === 'string'
+  );
+}
+
+function isPaneNode(value: unknown): value is PaneNode {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  if (v.type === 'tabs') return isTabsNode(value);
+  if (v.type === 'split') {
+    return (
+      typeof v.id === 'string' &&
+      (v.direction === 'horizontal' || v.direction === 'vertical') &&
+      Array.isArray(v.children) &&
+      v.children.length > 0 &&
+      v.children.every(isPaneNode) &&
+      Array.isArray(v.sizes) &&
+      v.sizes.every((size) => typeof size === 'number')
+    );
+  }
+  return false;
+}
+
+function isRegionState(value: unknown): value is RegionState {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return isPaneNode(v.root) && typeof v.width === 'number' && typeof v.collapsed === 'boolean';
+}
+
+function isStoredWorkspace(value: unknown): value is StoredWorkspace {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  const ribbon = v.ribbon as Record<string, unknown> | null;
+  return (
+    isRegionState(v.main) &&
+    isRegionState(v.left) &&
+    isRegionState(v.right) &&
+    typeof ribbon === 'object' &&
+    ribbon !== null &&
+    typeof ribbon.hiddenItems === 'object' &&
+    typeof v.mtime === 'number'
+  );
+}
+
+function isRootState(value: unknown): value is RootState {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  if (typeof v.active !== 'string' || typeof v.workspaces !== 'object' || v.workspaces === null) {
+    return false;
+  }
+  const workspaces = v.workspaces as Record<string, unknown>;
+  const names = Object.keys(workspaces);
+  if (names.length === 0 || !names.includes(v.active)) return false;
+  return names.every((name) => isStoredWorkspace(workspaces[name]));
+}
+
+export function loadState(storage: StorageLike): RootState {
+  try {
+    const raw = storage.getItem(STORAGE_KEY);
+    if (!raw) return buildDefaultRootState();
+    const parsed: unknown = JSON.parse(raw);
+    return isRootState(parsed) ? parsed : buildDefaultRootState();
+  } catch {
+    return buildDefaultRootState();
+  }
+}
+
+export function saveState(storage: StorageLike, state: RootState): void {
+  try {
+    storage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore write failures (e.g. private-browsing storage quota)
+  }
+}
+
+export function getActiveWorkspace(root: RootState): StoredWorkspace {
+  return root.workspaces[root.active];
+}
+
+export function activateWorkspaceState(root: RootState, name: string): RootState {
+  if (!(name in root.workspaces)) {
+    throw new Error(`Workspace "${name}" does not exist`);
+  }
+  return { ...root, active: name };
+}
+
+export function addWorkspaceState(root: RootState, name: string): RootState {
+  if (!name || name in root.workspaces) {
+    throw new Error(`Invalid or duplicate workspace name "${name}"`);
+  }
+  return {
+    workspaces: { ...root.workspaces, [name]: buildDefaultWorkspace() },
+    active: name,
+  };
+}
+
+export function removeWorkspaceState(root: RootState, name: string): RootState {
+  const names = Object.keys(root.workspaces);
+  if (names.length <= 1) {
+    throw new Error('Cannot delete the only remaining workspace');
+  }
+  if (!(name in root.workspaces)) {
+    throw new Error(`Workspace "${name}" does not exist`);
+  }
+  const workspaces = { ...root.workspaces };
+  delete workspaces[name];
+  const active = root.active === name ? [...Object.keys(workspaces)].sort()[0] : root.active;
+  return { workspaces, active };
+}

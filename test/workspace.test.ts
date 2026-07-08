@@ -15,6 +15,19 @@ import {
   resizeSplit,
   activateTab,
   updateLeaf,
+  clamp,
+  loadState,
+  saveState,
+  buildDefaultRootState,
+  getActiveWorkspace,
+  activateWorkspaceState,
+  addWorkspaceState,
+  removeWorkspaceState,
+  STORAGE_KEY,
+  SIDEBAR_MIN_WIDTH,
+  SIDEBAR_MAX_WIDTH,
+  DEFAULT_WORKSPACE_NAME,
+  PLACEHOLDER_VIEW_TYPE,
 } from '../src/workspace/workspace.ts';
 
 function leaf(title) {
@@ -121,4 +134,63 @@ test('updateLeaf patches only the target leaf view', () => {
   assert.deepEqual(findLeaf(updated, lB.id).view.state, { x: 1 });
   assert.equal(findLeaf(updated, lB.id).view.type, 'placeholder');
   assert.equal(findLeaf(updated, lA.id).view.title, 'A');
+});
+
+class MemoryStorage {
+  store = new Map();
+  getItem(key) { return this.store.has(key) ? this.store.get(key) : null; }
+  setItem(key, value) { this.store.set(key, value); }
+}
+
+test('clamp restricts to range', () => {
+  assert.equal(clamp(250, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH), 250);
+  assert.equal(clamp(50, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH), 200);
+  assert.equal(clamp(9999, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH), 600);
+});
+
+test('buildDefaultRootState shape: default workspace, placeholder leaves', () => {
+  const root = buildDefaultRootState();
+  assert.equal(root.active, DEFAULT_WORKSPACE_NAME);
+  const ws = root.workspaces[DEFAULT_WORKSPACE_NAME];
+  assert.equal(ws.left.width, 300);
+  assert.equal(findFirstTabs(ws.main.root).children[0].view.type, PLACEHOLDER_VIEW_TYPE);
+  assert.equal(findFirstTabs(ws.main.root).children[0].view.title, 'Untitled');
+});
+
+test('loadState falls back to defaults on empty / invalid JSON / invalid shape', () => {
+  assert.equal(loadState(new MemoryStorage()).active, DEFAULT_WORKSPACE_NAME);
+  const bad = new MemoryStorage();
+  bad.setItem(STORAGE_KEY, '{nope');
+  assert.equal(loadState(bad).active, DEFAULT_WORKSPACE_NAME);
+  const wrongShape = new MemoryStorage();
+  wrongShape.setItem(STORAGE_KEY, JSON.stringify({ workspaces: {}, active: 'x' }));
+  assert.equal(loadState(wrongShape).active, DEFAULT_WORKSPACE_NAME);
+});
+
+test('saveState/loadState round-trips a valid state', () => {
+  const storage = new MemoryStorage();
+  const modified = activateWorkspaceState(
+    addWorkspaceState(buildDefaultRootState(), 'work'),
+    DEFAULT_WORKSPACE_NAME,
+  );
+  saveState(storage, modified);
+  assert.deepEqual(loadState(storage), modified);
+});
+
+test('workspace CRUD pure functions', () => {
+  const base = buildDefaultRootState();
+  assert.equal(getActiveWorkspace(base), base.workspaces[DEFAULT_WORKSPACE_NAME]);
+
+  const withWork = addWorkspaceState(base, 'work');
+  assert.equal(withWork.active, 'work');
+  assert.throws(() => addWorkspaceState(withWork, 'work'));
+  assert.throws(() => addWorkspaceState(withWork, ''));
+
+  assert.equal(activateWorkspaceState(withWork, DEFAULT_WORKSPACE_NAME).active, DEFAULT_WORKSPACE_NAME);
+  assert.throws(() => activateWorkspaceState(base, 'missing'));
+
+  const deleted = removeWorkspaceState(withWork, 'work');
+  assert.ok(!('work' in deleted.workspaces));
+  assert.equal(deleted.active, DEFAULT_WORKSPACE_NAME);
+  assert.throws(() => removeWorkspaceState(base, DEFAULT_WORKSPACE_NAME));
 });
