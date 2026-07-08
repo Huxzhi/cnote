@@ -38,6 +38,11 @@ export class Workspace {
       this.persist();
     });
     this.ribbon.addIcon({
+      id: 'toggle-left-sidebar',
+      label: '«',
+      onClick: () => this.leftRegion.toggleCollapsed(),
+    });
+    this.ribbon.addIcon({
       id: 'demo',
       label: 'Demo',
       onClick: () => console.log('ribbon demo icon clicked'),
@@ -76,7 +81,7 @@ export class Workspace {
   }
 
   private createRegion(kind: RegionKind, initial: RegionState): Region {
-    return new Region({
+    const region = new Region({
       kind,
       initial,
       onChange: (s) => {
@@ -85,6 +90,21 @@ export class Workspace {
         this.persist();
       },
     });
+    if (kind === 'main') this.attachMainRightToggle(region);
+    return region;
+  }
+
+  // The right sidebar's collapse toggle lives on main's own right edge
+  // rather than inside Region itself, so it survives even when the right
+  // region is fully hidden (width:0) and has nothing left to click on.
+  private attachMainRightToggle(mainRegion: Region): void {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'workspace-main-right-toggle';
+    btn.title = '折叠/展开右侧栏';
+    btn.textContent = '»';
+    btn.addEventListener('click', () => this.rightRegion.toggleCollapsed());
+    mainRegion.el.appendChild(btn);
   }
 
   private switchTo(name: string): void {

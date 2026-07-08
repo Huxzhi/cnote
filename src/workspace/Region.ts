@@ -1,5 +1,4 @@
 import type { PaneNode } from './paneModel.ts';
-import { collectLeaves, findLeafOwner, activateTab } from './paneModel.ts';
 import type { RegionState } from './state.ts';
 import { SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH, clamp } from './state.ts';
 import { PaneTree } from './PaneTree.ts';
@@ -19,13 +18,11 @@ export class Region {
   private onChange: (state: RegionState) => void;
   private paneTree: PaneTree;
   private bodyEl: HTMLElement;
-  private railEl: HTMLElement | null;
 
   constructor(options: RegionOptions) {
     this.kind = options.kind;
     this.state = { ...options.initial };
     this.onChange = options.onChange;
-    this.railEl = null;
 
     this.el = document.createElement('div');
     this.el.className = `workspace-region workspace-region--${this.kind}`;
@@ -50,64 +47,23 @@ export class Region {
       return;
     }
 
-    const header = this.buildHeader();
-    this.railEl = this.buildRail();
     const resizer = this.buildResizer();
-    this.el.append(header, this.railEl, this.bodyEl, resizer);
+    this.el.append(this.bodyEl, resizer);
     this.applyCollapsedUI();
   }
 
-  private buildHeader(): HTMLElement {
-    const header = document.createElement('div');
-    header.className = 'workspace-region__header';
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'workspace-region__collapse-toggle';
-    toggle.textContent = '«';
-    toggle.title = '折叠/展开';
-    toggle.addEventListener('click', () => this.setCollapsed(!this.state.collapsed));
-    header.appendChild(toggle);
-    return header;
-  }
-
-  private buildRail(): HTMLElement {
-    const rail = document.createElement('div');
-    rail.className = 'workspace-region__rail';
-    return rail;
-  }
-
-  private renderRail(): void {
-    if (!this.railEl) return;
-    this.railEl.innerHTML = '';
-    for (const leaf of collectLeaves(this.state.root)) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'workspace-region__rail-icon';
-      btn.textContent = leaf.state.state.title.charAt(0).toUpperCase();
-      btn.title = leaf.state.state.title;
-      btn.addEventListener('click', () => this.expandAndFocus(leaf.id));
-      this.railEl.appendChild(btn);
-    }
-  }
-
-  private expandAndFocus(leafId: string): void {
-    const owner = findLeafOwner(this.state.root, leafId);
-    if (owner) {
-      this.state.root = activateTab(this.state.root, owner.id, leafId);
-      this.paneTree.setRoot(this.state.root);
-    }
-    this.setCollapsed(false);
-  }
-
-  private setCollapsed(collapsed: boolean): void {
-    this.state.collapsed = collapsed;
+  // Collapsing a sidebar now hides it entirely (width:0) instead of showing
+  // a narrow icon rail — the toggle affordance lives outside the region
+  // itself (Ribbon for left, a handle on main's right edge for right), so
+  // Region only needs to expose a way to flip its own collapsed state.
+  toggleCollapsed(): void {
+    this.state.collapsed = !this.state.collapsed;
     this.applyCollapsedUI();
     this.onChange({ ...this.state });
   }
 
   private applyCollapsedUI(): void {
     this.el.classList.toggle('workspace-region--collapsed', this.state.collapsed);
-    this.renderRail();
   }
 
   private buildResizer(): HTMLElement {
