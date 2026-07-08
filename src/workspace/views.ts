@@ -37,17 +37,15 @@ function icon(node: IconNode): SVGElement {
 export function mountViews(ws: Workspace, container: HTMLElement): void {
   container.innerHTML = '';
   const shell = div('workspace');
-  // body = flex 的控制范围：ribbon + 左中右，状态栏/弹层在它之外
+  // body = flex 的控制范围：ribbon / left / main / right 四个并排
   const bodyEl = div('workspace-body');
   const ribbonEl = div('workspace-ribbon');
-  const contentEl = div('workspace-content');
   const leftEl = div('workspace-region workspace-region--left');
   const mainEl = div('workspace-region workspace-region--main');
   const rightEl = div('workspace-region workspace-region--right');
   const statusEl = div('workspace-statusbar');
   const switcher = createSwitcher(ws);
-  contentEl.append(leftEl, mainEl, rightEl);
-  bodyEl.append(ribbonEl, contentEl);
+  bodyEl.append(ribbonEl, leftEl, mainEl, rightEl);
   shell.append(bodyEl, statusEl, switcher.el);
   container.appendChild(shell);
 

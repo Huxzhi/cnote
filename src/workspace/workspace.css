@@ -274,17 +274,10 @@ body {
   background: #1e1e1e;
 }
 
-/* flex 的控制范围：ribbon + 左中右四个区域 */
+/* flex 的控制范围：ribbon / left / main / right 四个并排 */
 .workspace-body {
   display: flex;
   height: 100%;
-}
-
-.workspace-content {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
 }
 
 .workspace-switcher {
