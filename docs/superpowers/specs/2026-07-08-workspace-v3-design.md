@@ -205,8 +205,12 @@ the store:
 - Split resize via pointer events with listeners on `document` (the
   handle is destroyed by re-render mid-drag); min pane fraction 0.1.
 - Sidebar resize clamped 200–600px; collapse hides the region entirely
-  (width 0). Left toggle is a ribbon icon; right toggle is a small
-  handle on the main region's right edge.
+  (width 0). Left toggle is a ribbon icon; right toggle sits at the far
+  right of the tab strip of the main region's visually top-right tabs
+  group (horizontal splits: last child; vertical: first child), matching
+  Obsidian. Chrome buttons use the lucide icon library (runtime
+  dependency added at the user's request): PanelLeftOpen/Close,
+  PanelRightOpen/Close, Layers.
 - Outer layout is flex; the status bar is absolutely positioned
   bottom-right with `width: auto`.
 - Ribbon icons hide on right-click, persisted in the active workspace's

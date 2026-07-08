@@ -13,6 +13,22 @@ import {
   startSidebarResize,
   startSplitResize,
 } from './drag.ts';
+import {
+  createElement as createLucideElement,
+  Layers,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+} from 'lucide';
+import type { IconNode } from 'lucide';
+
+function icon(node: IconNode): SVGElement {
+  const el = createLucideElement(node);
+  el.setAttribute('width', '16');
+  el.setAttribute('height', '16');
+  return el;
+}
 
 // =====================================================================
 // 挂载 — 构建静态骨架，订阅 layout-change 做全量重渲染
@@ -61,16 +77,22 @@ interface SwitcherHandle {
 function renderRibbon(ws: Workspace, root: HTMLElement, switcher: SwitcherHandle): void {
   root.innerHTML = '';
   const hidden = ws.getRibbonHiddenItems();
+  const leftCollapsed = ws.getRegionState('left').collapsed;
   const items = [
-    { id: 'toggle-left-sidebar', label: '«', title: '折叠/展开左侧栏', onClick: () => ws.toggleSidebar('left') },
-    { id: 'workspaces', label: 'W', title: '工作区', onClick: () => switcher.toggle() },
+    {
+      id: 'toggle-left-sidebar',
+      iconNode: leftCollapsed ? PanelLeftOpen : PanelLeftClose,
+      title: '折叠/展开左侧栏',
+      onClick: () => ws.toggleSidebar('left'),
+    },
+    { id: 'workspaces', iconNode: Layers, title: '工作区', onClick: () => switcher.toggle() },
   ];
   for (const item of items) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'workspace-ribbon__icon';
     btn.title = item.title;
-    btn.textContent = item.label;
+    btn.appendChild(icon(item.iconNode));
     btn.hidden = Boolean(hidden[item.id]);
     btn.addEventListener('click', item.onClick);
     btn.addEventListener('contextmenu', (e) => {
@@ -94,7 +116,9 @@ function renderRegion(ws: Workspace, root: HTMLElement, kind: RegionKind): void 
     root.style.setProperty('--region-width', `${state.width}px`);
   }
   const body = div('workspace-region__body');
-  const pane = renderPane(ws, kind, state.root);
+  // 右侧栏折叠钮放在主区最右上角那个 tab 组的标签条末端（对齐 Obsidian）
+  const topRightTabsId = kind === 'main' ? findTopRightTabsId(state.root) : null;
+  const pane = renderPane(ws, kind, state.root, topRightTabsId);
   pane.classList.add('pane-split__child');
   pane.style.flexBasis = '100%';
   const tree = div('pane-tree');
@@ -102,15 +126,7 @@ function renderRegion(ws: Workspace, root: HTMLElement, kind: RegionKind): void 
   body.appendChild(tree);
   root.appendChild(body);
 
-  if (kind === 'main') {
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'workspace-main-right-toggle';
-    toggle.title = '折叠/展开右侧栏';
-    toggle.textContent = '»';
-    toggle.addEventListener('click', () => ws.toggleSidebar('right'));
-    root.appendChild(toggle);
-  } else {
+  if (kind !== 'main') {
     const resizer = div('workspace-region__resizer');
     resizer.addEventListener('pointerdown', (e) =>
       startSidebarResize(ws, kind as SidebarKind, root, resizer, e),
@@ -119,18 +135,37 @@ function renderRegion(ws: Workspace, root: HTMLElement, kind: RegionKind): void 
   }
 }
 
+// 视觉上位于主区右上角的 tabs 组：横向 split 取最后一个子节点，纵向取第一个
+function findTopRightTabsId(node: PaneNode): string {
+  if (node.type === 'tabs') return node.id;
+  const child = node.direction === 'horizontal' ? node.children[node.children.length - 1] : node.children[0];
+  return findTopRightTabsId(child);
+}
+
 // =====================================================================
 // Pane — 递归渲染 split / tabs
 // =====================================================================
 
-function renderPane(ws: Workspace, kind: RegionKind, node: PaneNode): HTMLElement {
-  return node.type === 'split' ? renderSplit(ws, kind, node) : renderTabs(ws, node);
+function renderPane(
+  ws: Workspace,
+  kind: RegionKind,
+  node: PaneNode,
+  topRightTabsId: string | null,
+): HTMLElement {
+  return node.type === 'split'
+    ? renderSplit(ws, kind, node, topRightTabsId)
+    : renderTabs(ws, node, node.id === topRightTabsId);
 }
 
-function renderSplit(ws: Workspace, kind: RegionKind, node: SplitNode): HTMLElement {
+function renderSplit(
+  ws: Workspace,
+  kind: RegionKind,
+  node: SplitNode,
+  topRightTabsId: string | null,
+): HTMLElement {
   const el = div(`pane-split pane-split--${node.direction}`);
   node.children.forEach((child, index) => {
-    const childEl = renderPane(ws, kind, child);
+    const childEl = renderPane(ws, kind, child, topRightTabsId);
     childEl.classList.add('pane-split__child');
     childEl.style.flexBasis = `${node.sizes[index] * 100}%`;
     el.appendChild(childEl);
@@ -143,7 +178,7 @@ function renderSplit(ws: Workspace, kind: RegionKind, node: SplitNode): HTMLElem
   return el;
 }
 
-function renderTabs(ws: Workspace, node: TabsNode): HTMLElement {
+function renderTabs(ws: Workspace, node: TabsNode, showRightToggle: boolean): HTMLElement {
   const container = div('pane-tabs');
   const strip = div('pane-tabs__strip');
 
@@ -178,6 +213,17 @@ function renderTabs(ws: Workspace, node: TabsNode): HTMLElement {
   addBtn.title = '新建占位标签页';
   addBtn.addEventListener('click', () => ws.addPlaceholderLeaf(node.id));
   strip.appendChild(addBtn);
+
+  if (showRightToggle) {
+    const rightCollapsed = ws.getRegionState('right').collapsed;
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'pane-tabs__right-toggle';
+    toggle.title = '折叠/展开右侧栏';
+    toggle.appendChild(icon(rightCollapsed ? PanelRightOpen : PanelRightClose));
+    toggle.addEventListener('click', () => ws.toggleSidebar('right'));
+    strip.appendChild(toggle);
+  }
 
   const content = div('pane-tabs__content');
   const activeLeaf = node.children.find((leaf) => leaf.id === node.activeId);

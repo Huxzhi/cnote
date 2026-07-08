@@ -119,6 +119,22 @@ body {
   padding: 6px 10px;
 }
 
+.pane-tabs__right-toggle {
+  border: none;
+  background: transparent;
+  color: #dcddde;
+  cursor: pointer;
+  padding: 4px 8px;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  border-radius: 4px;
+}
+
+.pane-tabs__right-toggle:hover {
+  background: #363636;
+}
+
 .pane-tabs__content {
   flex: 1;
   padding: 16px;
@@ -200,28 +216,6 @@ body {
   display: none;
 }
 
-.workspace-main-right-toggle {
-  position: absolute;
-  top: 50%;
-  right: 0;
-  transform: translateY(-50%);
-  width: 14px;
-  height: 40px;
-  border: none;
-  border-radius: 4px 0 0 4px;
-  background: #363636;
-  color: #dcddde;
-  cursor: pointer;
-  font-size: 11px;
-  z-index: 10;
-  opacity: 0.6;
-}
-
-.workspace-main-right-toggle:hover {
-  opacity: 1;
-  background: #7f6df2;
-}
-
 .workspace-ribbon {
   display: flex;
   flex-direction: column;
@@ -242,7 +236,9 @@ body {
   background: transparent;
   color: #dcddde;
   cursor: pointer;
-  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .workspace-ribbon__icon:hover {
