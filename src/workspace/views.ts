@@ -38,20 +38,27 @@ export function mountViews(ws: Workspace, container: HTMLElement): void {
   container.innerHTML = '';
   const shell = div('workspace');
   const ribbonEl = div('workspace-ribbon');
+  const contentEl = div('workspace-content');
   const leftEl = div('workspace-region workspace-region--left');
   const mainEl = div('workspace-region workspace-region--main');
   const rightEl = div('workspace-region workspace-region--right');
   const statusEl = div('workspace-statusbar');
   const switcher = createSwitcher(ws);
-  shell.append(ribbonEl, leftEl, mainEl, rightEl, statusEl, switcher.el);
+  contentEl.append(leftEl, mainEl, rightEl);
+  shell.append(ribbonEl, contentEl, statusEl, switcher.el);
   container.appendChild(shell);
 
-  const render = () => {
-    renderRibbon(ws, ribbonEl, switcher);
-    renderRegion(ws, leftEl, 'left');
-    renderRegion(ws, mainEl, 'main');
-    renderRegion(ws, rightEl, 'right');
-    renderStatusBar(ws, statusEl);
+  // 局部重渲染：按 layout-change 携带的变更范围只更新受影响的部分。
+  // 折叠左侧栏只动 left 的 DOM（外加 ribbon 图标翻转），主区元素不被触碰，
+  // 靠 flex 自动占满空出的宽度。
+  const render = (change?: { parts: readonly string[] | 'all' }) => {
+    const parts = change?.parts ?? 'all';
+    const has = (p: string) => parts === 'all' || parts.includes(p);
+    if (has('ribbon')) renderRibbon(ws, ribbonEl, switcher);
+    if (has('left')) renderRegion(ws, leftEl, 'left');
+    if (has('main')) renderRegion(ws, mainEl, 'main');
+    if (has('right')) renderRegion(ws, rightEl, 'right');
+    if (has('statusbar')) renderStatusBar(ws, statusEl);
     switcher.render();
   };
   ws.on('layout-change', render);

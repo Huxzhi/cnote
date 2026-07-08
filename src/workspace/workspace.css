@@ -275,6 +275,13 @@ body {
   background: #1e1e1e;
 }
 
+.workspace-content {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
 .workspace-switcher {
   position: fixed;
   top: 8px;

@@ -426,6 +426,14 @@ export interface CreateLeafOptions {
 
 export type CreateLeafTarget = { region: RegionKind } | { split: Edge };
 
+// layout-change 的变更范围：视图层据此只重渲染受影响的部分，
+// 折叠一个侧栏不会重建其余区域的 DOM。
+export type LayoutPart = RegionKind | 'ribbon' | 'statusbar';
+
+export interface LayoutChange {
+  parts: LayoutPart[] | 'all';
+}
+
 const REGION_KINDS: RegionKind[] = ['left', 'main', 'right'];
 
 export class Workspace {
@@ -436,7 +444,7 @@ export class Workspace {
   private lastActiveTabs: Record<RegionKind, string | null> = { left: null, main: null, right: null };
   private statusText = { left: '', right: '' };
   private activeLeafListeners = new Set<(leafId: string) => void>();
-  private layoutListeners = new Set<() => void>();
+  private layoutListeners = new Set<(change: LayoutChange) => void>();
 
   constructor(storage: StorageLike) {
     this.storage = storage;
@@ -446,10 +454,10 @@ export class Workspace {
   // ----- 事件 -----
 
   on(event: 'active-leaf-change', listener: (leafId: string) => void): () => void;
-  on(event: 'layout-change', listener: () => void): () => void;
+  on(event: 'layout-change', listener: (change: LayoutChange) => void): () => void;
   on(
     event: 'active-leaf-change' | 'layout-change',
-    listener: ((leafId: string) => void) | (() => void),
+    listener: ((leafId: string) => void) | ((change: LayoutChange) => void),
   ): () => void {
     if (event === 'active-leaf-change') {
       const l = listener as (leafId: string) => void;
@@ -458,7 +466,7 @@ export class Workspace {
         this.activeLeafListeners.delete(l);
       };
     }
-    const l = listener as () => void;
+    const l = listener as (change: LayoutChange) => void;
     this.layoutListeners.add(l);
     return () => {
       this.layoutListeners.delete(l);
@@ -547,7 +555,7 @@ export class Workspace {
       ws[kind].root = insertLeafIntoTabs(ws[kind].root, tabs.id, leaf, tabs.children.length);
     }
     this.lastActiveTabs[kind] = findLeafOwner(ws[kind].root, leaf.id)!.id;
-    this.commit();
+    this.commit(true, [kind]);
     this.emitActiveLeaf(leaf.id);
     return leaf.id;
   }
@@ -558,9 +566,14 @@ export class Workspace {
     const ws = getActiveWorkspace(this.root);
     const owner = findLeafOwner(ws[kind].root, leafId)!;
     ws[kind].root = activateTab(ws[kind].root, owner.id, leafId);
-    if (kind !== 'main' && ws[kind].collapsed) ws[kind].collapsed = false;
+    const parts: LayoutPart[] = [kind];
+    if (kind !== 'main' && ws[kind].collapsed) {
+      ws[kind].collapsed = false;
+      // 折叠钮图标随折叠状态翻转：左钮在 ribbon，右钮在主区标签条
+      parts.push(kind === 'left' ? 'ribbon' : 'main');
+    }
     this.lastActiveTabs[kind] = owner.id;
-    this.commit();
+    this.commit(true, parts);
     this.emitActiveLeaf(leafId);
   }
 
@@ -573,7 +586,7 @@ export class Workspace {
     if (!result) return;
     this.destroyInstance(leafId);
     ws[kind].root = result;
-    this.commit();
+    this.commit(true, [kind]);
   }
 
   setLeafTitle(leafId: string, title: string): void {
@@ -581,7 +594,7 @@ export class Workspace {
     if (!kind) return;
     const ws = getActiveWorkspace(this.root);
     ws[kind].root = updateLeaf(ws[kind].root, leafId, { title });
-    this.commit();
+    this.commit(true, [kind]);
   }
 
   // ----- 状态访问（视图层使用）-----
@@ -609,13 +622,15 @@ export class Workspace {
   // ----- 提交 -----
 
   // persist=false 用于拖拽过程中的瞬时状态（重渲染但不写 localStorage）。
-  private commit(persist = true): void {
+  // parts 声明本次变更影响的范围，视图层据此做局部重渲染。
+  private commit(persist = true, parts: LayoutPart[] | 'all' = 'all'): void {
     if (persist) {
       this.harvestViewStates();
       getActiveWorkspace(this.root).mtime = Date.now();
       saveState(this.storage, this.root);
     }
-    for (const listener of this.layoutListeners) listener();
+    const change: LayoutChange = { parts };
+    for (const listener of this.layoutListeners) listener(change);
   }
 
   private harvestViewStates(): void {
@@ -642,7 +657,7 @@ export class Workspace {
     });
     ws[kind].root = insertLeafIntoTabs(ws[kind].root, tabsId, leaf, tabs.children.length);
     this.lastActiveTabs[kind] = tabsId;
-    this.commit();
+    this.commit(true, [kind]);
     this.emitActiveLeaf(leaf.id);
   }
 
@@ -661,7 +676,7 @@ export class Workspace {
     const owner = findLeafOwner(ws[sourceKind].root, leafId)!;
     if (owner.id === targetTabsId) {
       ws[sourceKind].root = reorderTab(ws[sourceKind].root, targetTabsId, leafId, index);
-      this.commit();
+      this.commit(true, [sourceKind]);
       return;
     }
     const leaf = findLeaf(ws[sourceKind].root, leafId)!;
@@ -676,7 +691,7 @@ export class Workspace {
     const clamped = Math.min(index, targetNow.children.length);
     ws[targetKind].root = insertLeafIntoTabs(ws[targetKind].root, targetTabsId, leaf, clamped);
     this.lastActiveTabs[targetKind] = targetTabsId;
-    this.commit();
+    this.commit(true, sourceKind === targetKind ? [sourceKind] : [sourceKind, targetKind]);
     this.emitActiveLeaf(leafId);
   }
 
@@ -693,36 +708,37 @@ export class Workspace {
     ws[sourceKind].root = removed;
     ws[targetKind].root = splitTabs(ws[targetKind].root, targetTabsId, edge, leaf);
     this.lastActiveTabs[targetKind] = findLeafOwner(ws[targetKind].root, leafId)!.id;
-    this.commit();
+    this.commit(true, sourceKind === targetKind ? [sourceKind] : [sourceKind, targetKind]);
     this.emitActiveLeaf(leafId);
   }
 
   resizeSplitIn(kind: RegionKind, splitId: string, sizes: number[], persist = true): void {
     const ws = getActiveWorkspace(this.root);
     ws[kind].root = resizeSplit(ws[kind].root, splitId, sizes);
-    this.commit(persist);
+    this.commit(persist, [kind]);
   }
 
   setSidebarWidth(kind: SidebarKind, width: number): void {
     getActiveWorkspace(this.root)[kind].width = clamp(width, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
-    this.commit();
+    this.commit(true, [kind]);
   }
 
   toggleSidebar(kind: SidebarKind): void {
     const region = getActiveWorkspace(this.root)[kind];
     region.collapsed = !region.collapsed;
-    this.commit();
+    // 折叠钮图标随折叠状态翻转：左钮在 ribbon，右钮在主区标签条
+    this.commit(true, [kind, kind === 'left' ? 'ribbon' : 'main']);
   }
 
   setRibbonItemHidden(id: string, hidden: boolean): void {
     getActiveWorkspace(this.root).ribbon.hiddenItems[id] = hidden;
-    this.commit();
+    this.commit(true, ['ribbon']);
   }
 
   // 状态栏文本是临时状态：触发重渲染但不持久化。
   setStatusBar(side: 'left' | 'right', text: string): void {
     this.statusText[side] = text;
-    this.commit(false);
+    this.commit(false, ['statusbar']);
   }
 
   // ----- 多工作区 -----

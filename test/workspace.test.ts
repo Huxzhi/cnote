@@ -440,3 +440,26 @@ test('switching workspaces harvests view states before destroying instances', ()
   ws.switchWorkspace('default');
   assert.deepEqual(ws.getLeaf(id).view.state, { pos: 7 });
 });
+
+test('layout-change carries a scoped parts list per mutation', () => {
+  const { ws } = makeWs();
+  const changes = [];
+  ws.on('layout-change', (c) => changes.push(c.parts));
+
+  ws.toggleSidebar('left');
+  assert.deepEqual(changes.at(-1), ['left', 'ribbon']);
+
+  ws.toggleSidebar('right');
+  assert.deepEqual(changes.at(-1), ['right', 'main']);
+
+  ws.setStatusBar('left', 'x');
+  assert.deepEqual(changes.at(-1), ['statusbar']);
+
+  const leftTabs = findFirstTabs(ws.getRegionState('left').root);
+  const mainTabs = findFirstTabs(ws.getRegionState('main').root);
+  ws.moveLeaf(leftTabs.children[0].id, mainTabs.id, 0);
+  assert.deepEqual(changes.at(-1), ['left', 'main']);
+
+  ws.addWorkspace('scoped-test');
+  assert.equal(changes.at(-1), 'all');
+});
