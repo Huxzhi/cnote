@@ -186,6 +186,11 @@ export function activateTab(root: PaneNode, tabsId: string, leafId: string): Pan
   return { ...root, children: root.children.map((child) => activateTab(child, tabsId, leafId)) };
 }
 
+export function collectLeaves(root: PaneNode): LeafNode[] {
+  if (root.type === 'tabs') return [...root.children];
+  return root.children.flatMap((child) => collectLeaves(child));
+}
+
 export function updateLeaf(
   root: PaneNode,
   leafId: string,
@@ -484,6 +489,9 @@ export class Workspace {
       throw new Error(`View type "${type}" already registered`);
     }
     this.factories.set(type, factory);
+    // 迟到注册也能生效：createWorkspace() 会立即渲染已恢复的布局，
+    // 之后注册的视图类型靠这次重渲染替换掉占位内容。
+    this.commit(false);
   }
 
   // 懒创建：leaf 首次被渲染为活动 tab 时由视图层调用。返回 null 表示该
@@ -521,6 +529,17 @@ export class Workspace {
       if (found) return found;
     }
     return null;
+  }
+
+  listLeaves(): Array<{ id: string; region: RegionKind; view: LeafView }> {
+    const result: Array<{ id: string; region: RegionKind; view: LeafView }> = [];
+    const ws = getActiveWorkspace(this.root);
+    for (const kind of REGION_KINDS) {
+      for (const leaf of collectLeaves(ws[kind].root)) {
+        result.push({ id: leaf.id, region: kind, view: leaf.view });
+      }
+    }
+    return result;
   }
 
   private findLeafRegion(leafId: string): RegionKind | null {

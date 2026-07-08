@@ -463,3 +463,27 @@ test('layout-change carries a scoped parts list per mutation', () => {
   ws.addWorkspace('scoped-test');
   assert.equal(changes.at(-1), 'all');
 });
+
+test('listLeaves enumerates all leaves with their regions', () => {
+  const { ws } = makeWs();
+  const all = ws.listLeaves();
+  assert.equal(all.length, 5); // Files/Search + Untitled + Outline/Backlinks
+  assert.deepEqual(
+    all.map((l) => [l.region, l.view.title]).sort(),
+    [['left', 'Files'], ['left', 'Search'], ['main', 'Untitled'], ['right', 'Backlinks'], ['right', 'Outline']].sort(),
+  );
+  const id = ws.createLeaf({ type: 'markdown', title: 'x.md', state: { path: 'x.md' } });
+  const found = ws.listLeaves().find((l) => l.id === id);
+  assert.equal(found.region, 'main');
+  assert.deepEqual(found.view.state, { path: 'x.md' });
+});
+
+test('registerView emits a non-persisting full layout-change', () => {
+  const { ws, storage } = makeWs();
+  const savedBefore = storage.getItem(STORAGE_KEY);
+  const changes = [];
+  ws.on('layout-change', (c) => changes.push(c.parts));
+  ws.registerView('late-view', () => ({ el: {} }));
+  assert.equal(changes.at(-1), 'all');
+  assert.equal(storage.getItem(STORAGE_KEY), savedBefore);
+});
