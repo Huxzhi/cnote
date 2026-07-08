@@ -266,13 +266,18 @@ body {
 }
 
 .workspace {
-  display: flex;
   height: 100%;
   position: relative;
   font-family: system-ui, sans-serif;
   font-size: 13px;
   color: #dcddde;
   background: #1e1e1e;
+}
+
+/* flex 的控制范围：ribbon + 左中右四个区域 */
+.workspace-body {
+  display: flex;
+  height: 100%;
 }
 
 .workspace-content {

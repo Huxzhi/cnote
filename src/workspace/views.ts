@@ -37,6 +37,8 @@ function icon(node: IconNode): SVGElement {
 export function mountViews(ws: Workspace, container: HTMLElement): void {
   container.innerHTML = '';
   const shell = div('workspace');
+  // body = flex 的控制范围：ribbon + 左中右，状态栏/弹层在它之外
+  const bodyEl = div('workspace-body');
   const ribbonEl = div('workspace-ribbon');
   const contentEl = div('workspace-content');
   const leftEl = div('workspace-region workspace-region--left');
@@ -45,7 +47,8 @@ export function mountViews(ws: Workspace, container: HTMLElement): void {
   const statusEl = div('workspace-statusbar');
   const switcher = createSwitcher(ws);
   contentEl.append(leftEl, mainEl, rightEl);
-  shell.append(ribbonEl, contentEl, statusEl, switcher.el);
+  bodyEl.append(ribbonEl, contentEl);
+  shell.append(bodyEl, statusEl, switcher.el);
   container.appendChild(shell);
 
   // 局部重渲染：按 layout-change 携带的变更范围只更新受影响的部分。
