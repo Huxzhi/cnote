@@ -138,6 +138,8 @@ export function startSidebarResize(
   event.preventDefault();
   resizer.setPointerCapture(event.pointerId);
   resizer.classList.add('workspace-region__resizer--active');
+  // 拖宽期间禁用折叠用的 width 过渡，宽度即时跟手
+  regionEl.classList.add('workspace-region--resizing');
   const startX = event.clientX;
   const startWidth = ws.getRegionState(kind).width;
   let finalWidth = startWidth;
@@ -149,6 +151,7 @@ export function startSidebarResize(
   };
   const onUp = () => {
     resizer.classList.remove('workspace-region__resizer--active');
+    regionEl.classList.remove('workspace-region--resizing');
     resizer.releasePointerCapture(event.pointerId);
     resizer.removeEventListener('pointermove', onMove);
     resizer.removeEventListener('pointerup', onUp);

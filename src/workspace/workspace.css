@@ -166,6 +166,18 @@ body {
 .workspace-region--right {
   width: var(--region-width);
   flex-shrink: 0;
+  transition: width 0.2s ease;
+}
+
+/* 拖宽过程中禁用过渡，宽度即时跟手 */
+.workspace-region--resizing {
+  transition: none;
+}
+
+/* 折叠动画期间侧栏内容保持原宽，被 overflow:hidden 裁切而不是被压扁 */
+.workspace-region--left .workspace-region__body,
+.workspace-region--right .workspace-region__body {
+  width: var(--region-width);
 }
 
 .workspace-region--main {
