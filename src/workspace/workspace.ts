@@ -1,3 +1,5 @@
+import { mountViews } from './views.ts';
+
 // =====================================================================
 // 树模型（纯函数）— split / tabs / leaf 递归布局树，不含任何 DOM
 // =====================================================================
@@ -625,4 +627,144 @@ export class Workspace {
       ws[kind].root = updateLeaf(ws[kind].root, leafId, { state: instance.getState() });
     }
   }
+
+  // ----- 视图层手势 -----
+
+  addPlaceholderLeaf(tabsId: string): void {
+    const kind = this.findTabsRegion(tabsId);
+    if (!kind) return;
+    const ws = getActiveWorkspace(this.root);
+    const tabs = findTabsNode(ws[kind].root, tabsId)!;
+    const leaf = createLeaf({
+      type: PLACEHOLDER_VIEW_TYPE,
+      title: `Untitled ${tabs.children.length + 1}`,
+      state: null,
+    });
+    ws[kind].root = insertLeafIntoTabs(ws[kind].root, tabsId, leaf, tabs.children.length);
+    this.lastActiveTabs[kind] = tabsId;
+    this.commit();
+    this.emitActiveLeaf(leaf.id);
+  }
+
+  private findTabsRegion(tabsId: string): RegionKind | null {
+    for (const kind of REGION_KINDS) {
+      if (findTabsNode(getActiveWorkspace(this.root)[kind].root, tabsId)) return kind;
+    }
+    return null;
+  }
+
+  moveLeaf(leafId: string, targetTabsId: string, index: number): void {
+    const sourceKind = this.findLeafRegion(leafId);
+    const targetKind = this.findTabsRegion(targetTabsId);
+    if (!sourceKind || !targetKind) return;
+    const ws = getActiveWorkspace(this.root);
+    const owner = findLeafOwner(ws[sourceKind].root, leafId)!;
+    if (owner.id === targetTabsId) {
+      ws[sourceKind].root = reorderTab(ws[sourceKind].root, targetTabsId, leafId, index);
+      this.commit();
+      return;
+    }
+    const leaf = findLeaf(ws[sourceKind].root, leafId)!;
+    const removed = removeLeaf(ws[sourceKind].root, leafId);
+    if (!removed) return; // 把一个区域仅剩的 leaf 移走会让该区域空树，no-op
+    // 先在"移除后"的树上确认目标组还存在（防御：目标组理论上不会因这次
+    // 移除被剪枝——那只发生在目标就是源组自身时，而那走的是上面的重排分支）
+    const targetTree = targetKind === sourceKind ? removed : ws[targetKind].root;
+    const targetNow = findTabsNode(targetTree, targetTabsId);
+    if (!targetNow) return;
+    ws[sourceKind].root = removed;
+    const clamped = Math.min(index, targetNow.children.length);
+    ws[targetKind].root = insertLeafIntoTabs(ws[targetKind].root, targetTabsId, leaf, clamped);
+    this.lastActiveTabs[targetKind] = targetTabsId;
+    this.commit();
+    this.emitActiveLeaf(leafId);
+  }
+
+  splitLeaf(leafId: string, targetTabsId: string, edge: Edge): void {
+    const sourceKind = this.findLeafRegion(leafId);
+    const targetKind = this.findTabsRegion(targetTabsId);
+    if (!sourceKind || !targetKind) return;
+    const ws = getActiveWorkspace(this.root);
+    const leaf = findLeaf(ws[sourceKind].root, leafId)!;
+    const removed = removeLeaf(ws[sourceKind].root, leafId);
+    if (!removed) return;
+    const targetTree = targetKind === sourceKind ? removed : ws[targetKind].root;
+    if (!findTabsNode(targetTree, targetTabsId)) return;
+    ws[sourceKind].root = removed;
+    ws[targetKind].root = splitTabs(ws[targetKind].root, targetTabsId, edge, leaf);
+    this.lastActiveTabs[targetKind] = findLeafOwner(ws[targetKind].root, leafId)!.id;
+    this.commit();
+    this.emitActiveLeaf(leafId);
+  }
+
+  resizeSplitIn(kind: RegionKind, splitId: string, sizes: number[], persist = true): void {
+    const ws = getActiveWorkspace(this.root);
+    ws[kind].root = resizeSplit(ws[kind].root, splitId, sizes);
+    this.commit(persist);
+  }
+
+  setSidebarWidth(kind: SidebarKind, width: number): void {
+    getActiveWorkspace(this.root)[kind].width = clamp(width, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
+    this.commit();
+  }
+
+  toggleSidebar(kind: SidebarKind): void {
+    const region = getActiveWorkspace(this.root)[kind];
+    region.collapsed = !region.collapsed;
+    this.commit();
+  }
+
+  setRibbonItemHidden(id: string, hidden: boolean): void {
+    getActiveWorkspace(this.root).ribbon.hiddenItems[id] = hidden;
+    this.commit();
+  }
+
+  // 状态栏文本是临时状态：触发重渲染但不持久化。
+  setStatusBar(side: 'left' | 'right', text: string): void {
+    this.statusText[side] = text;
+    this.commit(false);
+  }
+
+  // ----- 多工作区 -----
+
+  switchWorkspace(name: string): void {
+    if (name === this.root.active) return;
+    this.harvestViewStates(); // 先把当前视图状态收进当前工作区
+    this.destroyAllInstances();
+    this.root = activateWorkspaceState(this.root, name);
+    this.lastActiveTabs = { left: null, main: null, right: null };
+    this.commit();
+  }
+
+  addWorkspace(name: string): void {
+    this.harvestViewStates();
+    this.destroyAllInstances();
+    this.root = addWorkspaceState(this.root, name);
+    this.lastActiveTabs = { left: null, main: null, right: null };
+    this.commit();
+  }
+
+  deleteWorkspace(name: string): void {
+    const wasActive = this.root.active === name;
+    this.root = removeWorkspaceState(this.root, name);
+    if (wasActive) {
+      this.destroyAllInstances();
+      this.lastActiveTabs = { left: null, main: null, right: null };
+    }
+    this.commit();
+  }
+
+  private destroyAllInstances(): void {
+    for (const leafId of [...this.instances.keys()]) this.destroyInstance(leafId);
+  }
+}
+
+// =====================================================================
+// 入口 — 创建 Store 并挂载视图层
+// =====================================================================
+
+export function createWorkspace(container: HTMLElement, storage: StorageLike): Workspace {
+  const workspace = new Workspace(storage);
+  mountViews(workspace, container);
+  return workspace;
 }

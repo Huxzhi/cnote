@@ -1,7 +1,7 @@
 import './workspace/workspace.css'
-import { Workspace } from './workspace/Workspace.ts'
+import { createWorkspace } from './workspace/workspace.ts'
 
 const app = document.querySelector<HTMLDivElement>('#app')!
-app.innerHTML = ''
-const workspace = new Workspace(window.localStorage)
-app.appendChild(workspace.el)
+const ws = createWorkspace(app, window.localStorage)
+ws.setStatusBar('left', 'cnote workspace')
+ws.setStatusBar('right', '就绪')

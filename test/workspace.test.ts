@@ -331,3 +331,112 @@ test('on() returns an unsubscribe function', () => {
   ws.createLeaf({ type: 'x', title: 'b' });
   assert.equal(layouts, after);
 });
+
+test('addPlaceholderLeaf appends Untitled N to the given group and activates it', () => {
+  const { ws } = makeWs();
+  const mainTabs = findFirstTabs(ws.getRegionState('main').root);
+  ws.addPlaceholderLeaf(mainTabs.id);
+  const after = findFirstTabs(ws.getRegionState('main').root);
+  assert.equal(after.children.length, 2);
+  assert.equal(after.children[1].view.title, 'Untitled 2');
+  assert.equal(after.activeId, after.children[1].id);
+});
+
+test('moveLeaf reorders within the same group', () => {
+  const { ws } = makeWs();
+  const leftTabs = findFirstTabs(ws.getRegionState('left').root);
+  const [first, second] = leftTabs.children;
+  ws.moveLeaf(first.id, leftTabs.id, 2);
+  const after = findFirstTabs(ws.getRegionState('left').root);
+  assert.deepEqual(after.children.map((l) => l.id), [second.id, first.id]);
+});
+
+test('moveLeaf moves across regions; moving a region-emptying leaf is a no-op', () => {
+  const { ws } = makeWs();
+  const leftTabs = findFirstTabs(ws.getRegionState('left').root);
+  const mainTabs = findFirstTabs(ws.getRegionState('main').root);
+  const moved = leftTabs.children[0];
+  ws.moveLeaf(moved.id, mainTabs.id, 0);
+  assert.equal(findFirstTabs(ws.getRegionState('main').root).children[0].id, moved.id);
+  assert.equal(findFirstTabs(ws.getRegionState('left').root).children.length, 1);
+
+  const rightTabs = findFirstTabs(ws.getRegionState('right').root);
+  // right region still has 2 leaves; empty it down to 1 then try to move the last one out
+  ws.moveLeaf(rightTabs.children[0].id, mainTabs.id, 0);
+  const lastRight = findFirstTabs(ws.getRegionState('right').root).children[0];
+  ws.moveLeaf(lastRight.id, mainTabs.id, 0);
+  assert.equal(findFirstTabs(ws.getRegionState('right').root).children[0].id, lastRight.id);
+});
+
+test('splitLeaf extracts a leaf and splits the target group', () => {
+  const { ws } = makeWs();
+  const leftTabs = findFirstTabs(ws.getRegionState('left').root);
+  const mainTabs = findFirstTabs(ws.getRegionState('main').root);
+  const moved = leftTabs.children[1];
+  ws.splitLeaf(moved.id, mainTabs.id, 'right');
+  const mainRoot = ws.getRegionState('main').root;
+  assert.equal(mainRoot.type, 'split');
+  assert.equal(mainRoot.children[1].children[0].id, moved.id);
+  assert.equal(findFirstTabs(ws.getRegionState('left').root).children.length, 1);
+});
+
+test('resizeSplitIn: persist=false re-renders without saving; persist=true saves', () => {
+  const { ws, storage } = makeWs();
+  ws.createLeaf({ type: 'x', title: 'b' }, { split: 'right' });
+  const split = ws.getRegionState('main').root;
+  const savedBefore = storage.getItem(STORAGE_KEY);
+  let layouts = 0;
+  ws.on('layout-change', () => { layouts += 1; });
+  ws.resizeSplitIn('main', split.id, [0.3, 0.7], false);
+  assert.equal(layouts, 1);
+  assert.equal(storage.getItem(STORAGE_KEY), savedBefore);
+  ws.resizeSplitIn('main', split.id, [0.3, 0.7], true);
+  assert.notEqual(storage.getItem(STORAGE_KEY), savedBefore);
+  assert.deepEqual(ws.getRegionState('main').root.sizes, [0.3, 0.7]);
+});
+
+test('setSidebarWidth clamps; toggleSidebar flips; setRibbonItemHidden persists; setStatusBar is ephemeral', () => {
+  const { ws, storage } = makeWs();
+  ws.setSidebarWidth('left', 9999);
+  assert.equal(ws.getRegionState('left').width, 600);
+  ws.toggleSidebar('right');
+  assert.equal(ws.getRegionState('right').collapsed, true);
+  ws.setRibbonItemHidden('workspaces', true);
+  assert.equal(new Workspace(storage).getRibbonHiddenItems().workspaces, true);
+
+  const savedBefore = storage.getItem(STORAGE_KEY);
+  ws.setStatusBar('left', 'hello');
+  assert.equal(ws.getStatusText().left, 'hello');
+  assert.equal(storage.getItem(STORAGE_KEY), savedBefore);
+});
+
+test('workspace management: add/switch/delete; switching destroys view instances', () => {
+  const { ws } = makeWs();
+  let destroyed = 0;
+  ws.registerView('x', () => ({ el: {}, destroy: () => { destroyed += 1; } }));
+  const id = ws.createLeaf({ type: 'x', title: 'a' });
+  ws.getOrCreateViewInstance(id);
+
+  ws.addWorkspace('work');
+  assert.equal(ws.getActiveWorkspaceName(), 'work');
+  assert.equal(destroyed, 1);
+  assert.deepEqual(ws.getWorkspaceNames(), ['default', 'work']);
+  assert.equal(ws.getLeaf(id), null); // fresh layout
+
+  ws.switchWorkspace('default');
+  assert.ok(ws.getLeaf(id)); // original layout restored
+
+  ws.deleteWorkspace('work');
+  assert.deepEqual(ws.getWorkspaceNames(), ['default']);
+  assert.throws(() => ws.deleteWorkspace('default'));
+});
+
+test('switching workspaces harvests view states before destroying instances', () => {
+  const { ws } = makeWs();
+  ws.registerView('x', () => ({ el: {}, getState: () => ({ pos: 7 }) }));
+  const id = ws.createLeaf({ type: 'x', title: 'a', state: { pos: 0 } });
+  ws.getOrCreateViewInstance(id);
+  ws.addWorkspace('work');
+  ws.switchWorkspace('default');
+  assert.deepEqual(ws.getLeaf(id).view.state, { pos: 7 });
+});
