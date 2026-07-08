@@ -5,10 +5,16 @@ import type {
   TabsNode,
   RegionKind,
   SidebarKind,
+  Edge,
 } from './workspace.ts';
 import { clamp, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from './workspace.ts';
 
 const MIN_PANE_FRACTION = 0.1;
+const DRAG_MIME = 'application/x-cnote-leaf';
+
+interface DragPayload {
+  leafId: string;
+}
 
 // =====================================================================
 // 挂载 — 构建静态骨架，订阅 layout-change 做全量重渲染
@@ -220,6 +226,11 @@ function renderTabs(ws: Workspace, node: TabsNode): HTMLElement {
     const tabEl = div('pane-tabs__tab');
     tabEl.classList.toggle('pane-tabs__tab--active', leaf.id === node.activeId);
     tabEl.addEventListener('click', () => ws.setActiveLeaf(leaf.id));
+    tabEl.draggable = true;
+    tabEl.addEventListener('dragstart', (e) => {
+      e.dataTransfer?.setData(DRAG_MIME, JSON.stringify({ leafId: leaf.id }));
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+    });
 
     const titleEl = document.createElement('span');
     titleEl.textContent = leaf.view.title;
@@ -236,6 +247,48 @@ function renderTabs(ws: Workspace, node: TabsNode): HTMLElement {
     tabEl.append(titleEl, closeBtn);
     strip.appendChild(tabEl);
   }
+
+  const insertionLine = div('pane-tabs__insertion-line');
+  strip.appendChild(insertionLine);
+  let currentInsertIndex: number | null = null;
+
+  strip.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
+    e.preventDefault();
+    const tabEls = Array.from(strip.querySelectorAll<HTMLElement>('.pane-tabs__tab'));
+    let index = tabEls.length;
+    for (let i = 0; i < tabEls.length; i++) {
+      const rect = tabEls[i].getBoundingClientRect();
+      if (e.clientX < rect.left + rect.width / 2) {
+        index = i;
+        break;
+      }
+    }
+    currentInsertIndex = index;
+    insertionLine.style.display = 'block';
+    const stripRect = strip.getBoundingClientRect();
+    let x: number;
+    if (tabEls.length === 0) x = 0;
+    else if (index >= tabEls.length) x = tabEls[tabEls.length - 1].getBoundingClientRect().right - stripRect.left;
+    else x = tabEls[index].getBoundingClientRect().left - stripRect.left;
+    insertionLine.style.left = `${x}px`;
+  });
+
+  strip.addEventListener('dragleave', () => {
+    insertionLine.style.display = 'none';
+  });
+
+  strip.addEventListener('drop', (e) => {
+    if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
+    e.preventDefault();
+    insertionLine.style.display = 'none';
+    const raw = e.dataTransfer.getData(DRAG_MIME);
+    if (raw && currentInsertIndex !== null) {
+      const payload = JSON.parse(raw) as DragPayload;
+      ws.moveLeaf(payload.leafId, node.id, currentInsertIndex);
+    }
+    currentInsertIndex = null;
+  });
 
   const addBtn = document.createElement('button');
   addBtn.type = 'button';
@@ -259,6 +312,58 @@ function renderTabs(ws: Workspace, node: TabsNode): HTMLElement {
   } else {
     content.textContent = '没有打开的标签页';
   }
+
+  const overlay = div('pane-tabs__drop-overlay');
+  content.appendChild(overlay);
+  let currentEdge: Edge | null = null;
+
+  content.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
+    e.preventDefault();
+    const rect = content.getBoundingClientRect();
+    const relX = (e.clientX - rect.left) / rect.width;
+    const relY = (e.clientY - rect.top) / rect.height;
+    currentEdge =
+      relY < 0.25 ? 'top' : relY > 0.75 ? 'bottom' : relX < 0.25 ? 'left' : relX > 0.75 ? 'right' : null;
+    overlay.style.display = 'block';
+    switch (currentEdge) {
+      case 'top':
+        overlay.style.inset = '0 0 75% 0';
+        break;
+      case 'bottom':
+        overlay.style.inset = '75% 0 0 0';
+        break;
+      case 'left':
+        overlay.style.inset = '0 75% 0 0';
+        break;
+      case 'right':
+        overlay.style.inset = '0 0 0 75%';
+        break;
+      default:
+        overlay.style.inset = '0';
+    }
+  });
+
+  content.addEventListener('dragleave', () => {
+    overlay.style.display = 'none';
+  });
+
+  content.addEventListener('drop', (e) => {
+    if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
+    e.preventDefault();
+    overlay.style.display = 'none';
+    const raw = e.dataTransfer.getData(DRAG_MIME);
+    if (raw) {
+      const payload = JSON.parse(raw) as DragPayload;
+      if (currentEdge === null) {
+        // 中央落点 = 并入该组末尾（同组内等价于移到最后）
+        ws.moveLeaf(payload.leafId, node.id, node.children.length);
+      } else {
+        ws.splitLeaf(payload.leafId, node.id, currentEdge);
+      }
+    }
+    currentEdge = null;
+  });
 
   container.append(strip, content);
   return container;
