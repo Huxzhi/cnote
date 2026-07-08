@@ -2,6 +2,10 @@
 
 Date: 2026-07-07
 
+> **Superseded.** Replaced by `2026-07-08-workspace-v3-design.md`: a
+> two-file rewrite (single store, unidirectional data flow) that keeps
+> all v2 feature behavior and adds a public view-registry/leaf API.
+
 ## Relationship to the v1 spec
 
 `2026-07-07-workspace-shell-design.md` scoped a simple shell: flat
