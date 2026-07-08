@@ -393,3 +393,236 @@ export function removeWorkspaceState(root: RootState, name: string): RootState {
   const active = root.active === name ? [...Object.keys(workspaces)].sort()[0] : root.active;
   return { workspaces, active };
 }
+
+// =====================================================================
+// Workspace — 单一 Store + 对外 API（视图注册表 / leaf 操作 / 事件）
+// =====================================================================
+
+export type RegionKind = 'left' | 'main' | 'right';
+export type SidebarKind = 'left' | 'right';
+
+export interface LeafHandle {
+  id: string;
+  getTitle(): string;
+  setTitle(title: string): void;
+}
+
+export interface ViewInstance {
+  el: HTMLElement;
+  setState?(state: unknown): void;
+  getState?(): unknown;
+  destroy?(): void;
+}
+
+export type ViewFactory = (leaf: LeafHandle) => ViewInstance;
+
+export interface CreateLeafOptions {
+  type: string;
+  title: string;
+  state?: unknown;
+}
+
+export type CreateLeafTarget = { region: RegionKind } | { split: Edge };
+
+const REGION_KINDS: RegionKind[] = ['left', 'main', 'right'];
+
+export class Workspace {
+  private storage: StorageLike;
+  private root: RootState;
+  private factories = new Map<string, ViewFactory>();
+  private instances = new Map<string, ViewInstance>();
+  private lastActiveTabs: Record<RegionKind, string | null> = { left: null, main: null, right: null };
+  private statusText = { left: '', right: '' };
+  private activeLeafListeners = new Set<(leafId: string) => void>();
+  private layoutListeners = new Set<() => void>();
+
+  constructor(storage: StorageLike) {
+    this.storage = storage;
+    this.root = loadState(storage);
+  }
+
+  // ----- 事件 -----
+
+  on(event: 'active-leaf-change', listener: (leafId: string) => void): () => void;
+  on(event: 'layout-change', listener: () => void): () => void;
+  on(
+    event: 'active-leaf-change' | 'layout-change',
+    listener: ((leafId: string) => void) | (() => void),
+  ): () => void {
+    if (event === 'active-leaf-change') {
+      const l = listener as (leafId: string) => void;
+      this.activeLeafListeners.add(l);
+      return () => {
+        this.activeLeafListeners.delete(l);
+      };
+    }
+    const l = listener as () => void;
+    this.layoutListeners.add(l);
+    return () => {
+      this.layoutListeners.delete(l);
+    };
+  }
+
+  private emitActiveLeaf(leafId: string): void {
+    for (const listener of this.activeLeafListeners) listener(leafId);
+  }
+
+  // ----- 视图注册表 -----
+
+  registerView(type: string, factory: ViewFactory): void {
+    if (this.factories.has(type)) {
+      throw new Error(`View type "${type}" already registered`);
+    }
+    this.factories.set(type, factory);
+  }
+
+  // 懒创建：leaf 首次被渲染为活动 tab 时由视图层调用。返回 null 表示该
+  // 类型未注册（视图层据此渲染占位内容）。
+  getOrCreateViewInstance(leafId: string): ViewInstance | null {
+    const existing = this.instances.get(leafId);
+    if (existing) return existing;
+    const leafNode = this.getLeaf(leafId);
+    if (!leafNode) return null;
+    const factory = this.factories.get(leafNode.view.type);
+    if (!factory) return null;
+    const handle: LeafHandle = {
+      id: leafId,
+      getTitle: () => this.getLeaf(leafId)?.view.title ?? '',
+      setTitle: (title: string) => this.setLeafTitle(leafId, title),
+    };
+    const instance = factory(handle);
+    this.instances.set(leafId, instance);
+    instance.setState?.(leafNode.view.state);
+    return instance;
+  }
+
+  private destroyInstance(leafId: string): void {
+    const instance = this.instances.get(leafId);
+    if (!instance) return;
+    instance.destroy?.();
+    this.instances.delete(leafId);
+  }
+
+  // ----- 查找 -----
+
+  getLeaf(leafId: string): LeafNode | null {
+    for (const kind of REGION_KINDS) {
+      const found = findLeaf(getActiveWorkspace(this.root)[kind].root, leafId);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  private findLeafRegion(leafId: string): RegionKind | null {
+    for (const kind of REGION_KINDS) {
+      if (findLeafOwner(getActiveWorkspace(this.root)[kind].root, leafId)) return kind;
+    }
+    return null;
+  }
+
+  private activeTabsOf(kind: RegionKind): TabsNode {
+    const regionRoot = getActiveWorkspace(this.root)[kind].root;
+    const lastId = this.lastActiveTabs[kind];
+    if (lastId) {
+      const found = findTabsNode(regionRoot, lastId);
+      if (found) return found;
+    }
+    return findFirstTabs(regionRoot);
+  }
+
+  // ----- leaf API -----
+
+  createLeaf(options: CreateLeafOptions, target?: CreateLeafTarget): string {
+    const leaf = createLeaf({ type: options.type, title: options.title, state: options.state ?? null });
+    const ws = getActiveWorkspace(this.root);
+    let kind: RegionKind = 'main';
+    if (target && 'region' in target) kind = target.region;
+    if (target && 'split' in target) {
+      const tabs = this.activeTabsOf('main');
+      ws.main.root = splitTabs(ws.main.root, tabs.id, target.split, leaf);
+    } else {
+      const tabs = this.activeTabsOf(kind);
+      ws[kind].root = insertLeafIntoTabs(ws[kind].root, tabs.id, leaf, tabs.children.length);
+    }
+    this.lastActiveTabs[kind] = findLeafOwner(ws[kind].root, leaf.id)!.id;
+    this.commit();
+    this.emitActiveLeaf(leaf.id);
+    return leaf.id;
+  }
+
+  setActiveLeaf(leafId: string): void {
+    const kind = this.findLeafRegion(leafId);
+    if (!kind) return;
+    const ws = getActiveWorkspace(this.root);
+    const owner = findLeafOwner(ws[kind].root, leafId)!;
+    ws[kind].root = activateTab(ws[kind].root, owner.id, leafId);
+    if (kind !== 'main' && ws[kind].collapsed) ws[kind].collapsed = false;
+    this.lastActiveTabs[kind] = owner.id;
+    this.commit();
+    this.emitActiveLeaf(leafId);
+  }
+
+  closeLeaf(leafId: string): void {
+    const kind = this.findLeafRegion(leafId);
+    if (!kind) return;
+    const ws = getActiveWorkspace(this.root);
+    const result = removeLeaf(ws[kind].root, leafId);
+    // 关闭一个区域仅剩的 leaf 是刻意 no-op：RegionState.root 无法表示空树。
+    if (!result) return;
+    this.destroyInstance(leafId);
+    ws[kind].root = result;
+    this.commit();
+  }
+
+  setLeafTitle(leafId: string, title: string): void {
+    const kind = this.findLeafRegion(leafId);
+    if (!kind) return;
+    const ws = getActiveWorkspace(this.root);
+    ws[kind].root = updateLeaf(ws[kind].root, leafId, { title });
+    this.commit();
+  }
+
+  // ----- 状态访问（视图层使用）-----
+
+  getRegionState(kind: RegionKind): RegionState {
+    return getActiveWorkspace(this.root)[kind];
+  }
+
+  getRibbonHiddenItems(): Record<string, boolean> {
+    return getActiveWorkspace(this.root).ribbon.hiddenItems;
+  }
+
+  getStatusText(): { left: string; right: string } {
+    return { ...this.statusText };
+  }
+
+  getWorkspaceNames(): string[] {
+    return Object.keys(this.root.workspaces).sort();
+  }
+
+  getActiveWorkspaceName(): string {
+    return this.root.active;
+  }
+
+  // ----- 提交 -----
+
+  // persist=false 用于拖拽过程中的瞬时状态（重渲染但不写 localStorage）。
+  private commit(persist = true): void {
+    if (persist) {
+      this.harvestViewStates();
+      getActiveWorkspace(this.root).mtime = Date.now();
+      saveState(this.storage, this.root);
+    }
+    for (const listener of this.layoutListeners) listener();
+  }
+
+  private harvestViewStates(): void {
+    const ws = getActiveWorkspace(this.root);
+    for (const [leafId, instance] of this.instances) {
+      if (!instance.getState) continue;
+      const kind = this.findLeafRegion(leafId);
+      if (!kind) continue;
+      ws[kind].root = updateLeaf(ws[kind].root, leafId, { state: instance.getState() });
+    }
+  }
+}

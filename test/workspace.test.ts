@@ -28,6 +28,7 @@ import {
   SIDEBAR_MAX_WIDTH,
   DEFAULT_WORKSPACE_NAME,
   PLACEHOLDER_VIEW_TYPE,
+  Workspace,
 } from '../src/workspace/workspace.ts';
 
 function leaf(title) {
@@ -193,4 +194,140 @@ test('workspace CRUD pure functions', () => {
   assert.ok(!('work' in deleted.workspaces));
   assert.equal(deleted.active, DEFAULT_WORKSPACE_NAME);
   assert.throws(() => removeWorkspaceState(base, DEFAULT_WORKSPACE_NAME));
+});
+
+function makeWs() {
+  const storage = new MemoryStorage();
+  return { ws: new Workspace(storage), storage };
+}
+
+test('registerView rejects duplicate types', () => {
+  const { ws } = makeWs();
+  ws.registerView('markdown', () => ({ el: {} }));
+  assert.throws(() => ws.registerView('markdown', () => ({ el: {} })));
+});
+
+test('createLeaf default: appended to main active group and activated; emits active-leaf-change', () => {
+  const { ws } = makeWs();
+  const events = [];
+  ws.on('active-leaf-change', (id) => events.push(id));
+  const id = ws.createLeaf({ type: 'markdown', title: 'a.md', state: { f: 'a' } });
+  const mainTabs = findFirstTabs(ws.getRegionState('main').root);
+  assert.equal(mainTabs.activeId, id);
+  assert.deepEqual(ws.getLeaf(id).view, { type: 'markdown', title: 'a.md', state: { f: 'a' } });
+  assert.deepEqual(events, [id]);
+});
+
+test('createLeaf target {region} and {split}', () => {
+  const { ws } = makeWs();
+  const rightId = ws.createLeaf({ type: 'outline', title: 'o' }, { region: 'right' });
+  assert.equal(findFirstTabs(ws.getRegionState('right').root).activeId, rightId);
+
+  const splitId = ws.createLeaf({ type: 'markdown', title: 'b' }, { split: 'right' });
+  const mainRoot = ws.getRegionState('main').root;
+  assert.equal(mainRoot.type, 'split');
+  assert.equal(mainRoot.direction, 'horizontal');
+  assert.equal(mainRoot.children[1].children[0].id, splitId);
+});
+
+test('lastActiveTabs: after a split, default createLeaf lands in the new group', () => {
+  const { ws } = makeWs();
+  const splitId = ws.createLeaf({ type: 'markdown', title: 'b' }, { split: 'right' });
+  const next = ws.createLeaf({ type: 'markdown', title: 'c' });
+  const mainRoot = ws.getRegionState('main').root;
+  const owner = findLeafOwner(mainRoot, next);
+  assert.ok(owner.children.some((l) => l.id === splitId));
+});
+
+test('setActiveLeaf activates the tab, expands a collapsed sidebar, emits', () => {
+  const { ws } = makeWs();
+  const leftTabs = findFirstTabs(ws.getRegionState('left').root);
+  const second = leftTabs.children[1];
+  ws.getRegionState('left').collapsed = true;
+  const events = [];
+  ws.on('active-leaf-change', (id) => events.push(id));
+  ws.setActiveLeaf(second.id);
+  assert.equal(findFirstTabs(ws.getRegionState('left').root).activeId, second.id);
+  assert.equal(ws.getRegionState('left').collapsed, false);
+  assert.deepEqual(events, [second.id]);
+});
+
+test('closeLeaf destroys the instance and removes the leaf; last leaf is a no-op', () => {
+  const { ws } = makeWs();
+  let destroyed = 0;
+  ws.registerView('markdown', () => ({ el: {}, destroy: () => { destroyed += 1; } }));
+  const id = ws.createLeaf({ type: 'markdown', title: 'a' });
+  ws.getOrCreateViewInstance(id);
+  ws.closeLeaf(id);
+  assert.equal(destroyed, 1);
+  assert.equal(ws.getLeaf(id), null);
+
+  const only = findFirstTabs(ws.getRegionState('main').root).children[0];
+  ws.closeLeaf(only.id);
+  assert.ok(ws.getLeaf(only.id)); // still there
+});
+
+test('setLeafTitle updates the leaf and persists', () => {
+  const { ws, storage } = makeWs();
+  const id = ws.createLeaf({ type: 'markdown', title: 'old' });
+  ws.setLeafTitle(id, 'new');
+  assert.equal(ws.getLeaf(id).view.title, 'new');
+  const reloaded = new Workspace(storage);
+  assert.equal(reloaded.getLeaf(id).view.title, 'new');
+});
+
+test('getOrCreateViewInstance: lazy, cached, calls setState, null when unregistered', () => {
+  const { ws } = makeWs();
+  const stateCalls = [];
+  let created = 0;
+  ws.registerView('markdown', (handle) => {
+    created += 1;
+    return { el: {}, setState: (s) => stateCalls.push([handle.id, s]) };
+  });
+  const id = ws.createLeaf({ type: 'markdown', title: 'a', state: { f: 1 } });
+  const inst1 = ws.getOrCreateViewInstance(id);
+  const inst2 = ws.getOrCreateViewInstance(id);
+  assert.equal(inst1, inst2);
+  assert.equal(created, 1);
+  assert.deepEqual(stateCalls, [[id, { f: 1 }]]);
+
+  const phId = findFirstTabs(ws.getRegionState('left').root).children[0].id;
+  assert.equal(ws.getOrCreateViewInstance(phId), null);
+});
+
+test('LeafHandle getTitle/setTitle work through the tree', () => {
+  const { ws } = makeWs();
+  let handleRef;
+  ws.registerView('markdown', (handle) => {
+    handleRef = handle;
+    return { el: {} };
+  });
+  const id = ws.createLeaf({ type: 'markdown', title: 't1' });
+  ws.getOrCreateViewInstance(id);
+  assert.equal(handleRef.getTitle(), 't1');
+  handleRef.setTitle('t2');
+  assert.equal(ws.getLeaf(id).view.title, 't2');
+});
+
+test('persistence harvests getState from instantiated views on commit', () => {
+  const { ws, storage } = makeWs();
+  let current = { pos: 1 };
+  ws.registerView('markdown', () => ({ el: {}, getState: () => current }));
+  const id = ws.createLeaf({ type: 'markdown', title: 'a', state: { pos: 0 } });
+  ws.getOrCreateViewInstance(id);
+  current = { pos: 42 };
+  ws.setLeafTitle(id, 'a'); // any mutation triggers a commit
+  const reloaded = new Workspace(storage);
+  assert.deepEqual(reloaded.getLeaf(id).view.state, { pos: 42 });
+});
+
+test('on() returns an unsubscribe function', () => {
+  const { ws } = makeWs();
+  let layouts = 0;
+  const off = ws.on('layout-change', () => { layouts += 1; });
+  ws.createLeaf({ type: 'x', title: 'a' });
+  const after = layouts;
+  off();
+  ws.createLeaf({ type: 'x', title: 'b' });
+  assert.equal(layouts, after);
 });
