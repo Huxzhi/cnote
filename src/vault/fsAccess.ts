@@ -1,0 +1,201 @@
+import type { Vault, VaultCapabilities, VaultEntry, FileStat } from './vault.ts';
+import { joinPath, dirname, basename, splitPath, isValidName } from './vault.ts';
+
+// File System Access API 的 picker / 权限 / move 尚未进入 lib.dom，本地补型。
+declare global {
+  interface Window {
+    showDirectoryPicker(options?: { mode?: 'read' | 'readwrite' }): Promise<FileSystemDirectoryHandle>;
+  }
+  interface FileSystemHandle {
+    queryPermission(descriptor?: { mode?: 'read' | 'readwrite' }): Promise<PermissionState>;
+    requestPermission(descriptor?: { mode?: 'read' | 'readwrite' }): Promise<PermissionState>;
+  }
+  interface FileSystemFileHandle {
+    move(parent: FileSystemDirectoryHandle, newName: string): Promise<void>;
+  }
+}
+
+// ---- IndexedDB 句柄存储（刷新后重开上次的文件夹） ----
+
+const DB_NAME = 'cnote';
+const STORE = 'handles';
+const VAULT_KEY = 'vault-dir';
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbGet(key: string): Promise<unknown> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(STORE, 'readonly').objectStore(STORE).get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbSet(key: string, value: unknown): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    tx.objectStore(STORE).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function storedHandle(): Promise<FileSystemDirectoryHandle | null> {
+  try {
+    return ((await idbGet(VAULT_KEY)) as FileSystemDirectoryHandle | undefined) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// ---- 后端实现：每次调用从根句柄按路径段下钻（不缓存句柄，正确性优先） ----
+
+class FsAccessVault implements Vault {
+  readonly capabilities: VaultCapabilities = { watch: false };
+  private rootHandle: FileSystemDirectoryHandle;
+
+  constructor(root: FileSystemDirectoryHandle) {
+    this.rootHandle = root;
+  }
+
+  private async dirHandle(dirPath: string, create = false): Promise<FileSystemDirectoryHandle> {
+    let handle = this.rootHandle;
+    for (const seg of splitPath(dirPath)) {
+      handle = await handle.getDirectoryHandle(seg, { create });
+    }
+    return handle;
+  }
+
+  private async fileHandle(path: string, create = false): Promise<FileSystemFileHandle> {
+    const dir = await this.dirHandle(dirname(path));
+    return dir.getFileHandle(basename(path), { create });
+  }
+
+  async list(dirPath: string): Promise<VaultEntry[]> {
+    const dir = await this.dirHandle(dirPath);
+    const folders: VaultEntry[] = [];
+    const files: VaultEntry[] = [];
+    for await (const [name, handle] of dir.entries()) {
+      const entry: VaultEntry = {
+        name,
+        path: joinPath(dirPath, name),
+        kind: handle.kind === 'directory' ? 'folder' : 'file',
+      };
+      (entry.kind === 'folder' ? folders : files).push(entry);
+    }
+    const byName = (a: VaultEntry, b: VaultEntry) => a.name.localeCompare(b.name);
+    folders.sort(byName);
+    files.sort(byName);
+    return [...folders, ...files];
+  }
+
+  async read(path: string): Promise<string> {
+    const fh = await this.fileHandle(path);
+    const file = await fh.getFile();
+    return file.text();
+  }
+
+  async write(path: string, content: string): Promise<void> {
+    const fh = await this.fileHandle(path, true);
+    const writable = await fh.createWritable();
+    await writable.write(content);
+    await writable.close();
+  }
+
+  async stat(path: string): Promise<FileStat | null> {
+    if (path === '') return { kind: 'folder', mtime: 0, size: 0 };
+    let dir: FileSystemDirectoryHandle;
+    try {
+      dir = await this.dirHandle(dirname(path));
+    } catch {
+      return null;
+    }
+    const name = basename(path);
+    try {
+      const fh = await dir.getFileHandle(name);
+      const file = await fh.getFile();
+      return { kind: 'file', mtime: file.lastModified, size: file.size };
+    } catch {
+      // 不是文件，试目录
+    }
+    try {
+      await dir.getDirectoryHandle(name);
+      return { kind: 'folder', mtime: 0, size: 0 };
+    } catch {
+      return null;
+    }
+  }
+
+  async mkdir(path: string): Promise<void> {
+    if (!isValidName(basename(path))) throw new Error(`非法名称: "${basename(path)}"`);
+    if (await this.stat(path)) throw new Error(`已存在: "${path}"`);
+    const parent = await this.dirHandle(dirname(path));
+    await parent.getDirectoryHandle(basename(path), { create: true });
+  }
+
+  async rename(oldPath: string, newPath: string): Promise<void> {
+    if (!isValidName(basename(newPath))) throw new Error(`非法名称: "${basename(newPath)}"`);
+    if (await this.stat(newPath)) throw new Error(`目标已存在: "${newPath}"`);
+    const st = await this.stat(oldPath);
+    if (!st) throw new Error(`源不存在: "${oldPath}"`);
+    if (st.kind === 'file') {
+      const fh = await this.fileHandle(oldPath);
+      const targetDir = await this.dirHandle(dirname(newPath));
+      await fh.move(targetDir, basename(newPath));
+      return;
+    }
+    // FSA 不支持目录移动：递归复制 + 删除
+    await this.copyFolder(oldPath, newPath);
+    await this.remove(oldPath);
+  }
+
+  private async copyFolder(src: string, dest: string): Promise<void> {
+    await this.dirHandle(dest, true);
+    for (const entry of await this.list(src)) {
+      const destChild = joinPath(dest, entry.name);
+      if (entry.kind === 'folder') await this.copyFolder(entry.path, destChild);
+      else await this.write(destChild, await this.read(entry.path));
+    }
+  }
+
+  async remove(path: string): Promise<void> {
+    if (path === '') throw new Error('不能删除根目录');
+    const dir = await this.dirHandle(dirname(path));
+    await dir.removeEntry(basename(path), { recursive: true });
+  }
+}
+
+// ---- 对外入口 ----
+
+export async function openVaultViaPicker(): Promise<Vault> {
+  const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+  await idbSet(VAULT_KEY, handle).catch(() => {});
+  return new FsAccessVault(handle);
+}
+
+export async function getStoredVaultInfo(): Promise<{ name: string; permission: PermissionState } | null> {
+  const handle = await storedHandle();
+  if (!handle) return null;
+  const permission = await handle.queryPermission({ mode: 'readwrite' });
+  return { name: handle.name, permission };
+}
+
+/** 已授权时静默重开；options.request=true 时（需用户手势）弹出权限请求 */
+export async function reopenStoredVault(options?: { request?: boolean }): Promise<Vault | null> {
+  const handle = await storedHandle();
+  if (!handle) return null;
+  let permission = await handle.queryPermission({ mode: 'readwrite' });
+  if (permission !== 'granted' && options?.request) {
+    permission = await handle.requestPermission({ mode: 'readwrite' });
+  }
+  return permission === 'granted' ? new FsAccessVault(handle) : null;
+}
