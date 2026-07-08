@@ -174,12 +174,6 @@ body {
   transition: none;
 }
 
-/* 折叠动画期间侧栏内容保持原宽，被 overflow:hidden 裁切而不是被压扁 */
-.workspace-region--left .workspace-region__body,
-.workspace-region--right .workspace-region__body {
-  width: var(--region-width);
-}
-
 .workspace-region--main {
   flex: 1;
   min-width: 0;
