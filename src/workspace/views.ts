@@ -5,16 +5,14 @@ import type {
   TabsNode,
   RegionKind,
   SidebarKind,
-  Edge,
 } from './workspace.ts';
-import { clamp, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from './workspace.ts';
-
-const MIN_PANE_FRACTION = 0.1;
-const DRAG_MIME = 'application/x-cnote-leaf';
-
-interface DragPayload {
-  leafId: string;
-}
+import {
+  makeTabDraggable,
+  attachStripDropTarget,
+  attachContentDropTarget,
+  startSidebarResize,
+  startSplitResize,
+} from './drag.ts';
 
 // =====================================================================
 // 挂载 — 构建静态骨架，订阅 layout-change 做全量重渲染
@@ -121,37 +119,6 @@ function renderRegion(ws: Workspace, root: HTMLElement, kind: RegionKind): void 
   }
 }
 
-function startSidebarResize(
-  ws: Workspace,
-  kind: SidebarKind,
-  regionEl: HTMLElement,
-  resizer: HTMLElement,
-  event: PointerEvent,
-): void {
-  event.preventDefault();
-  resizer.setPointerCapture(event.pointerId);
-  resizer.classList.add('workspace-region__resizer--active');
-  const startX = event.clientX;
-  const startWidth = ws.getRegionState(kind).width;
-  let finalWidth = startWidth;
-
-  const onMove = (e: PointerEvent) => {
-    const delta = kind === 'left' ? e.clientX - startX : startX - e.clientX;
-    finalWidth = clamp(startWidth + delta, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
-    // 拖拽过程只更新 CSS 变量做预览，pointerup 时才提交一次
-    regionEl.style.setProperty('--region-width', `${finalWidth}px`);
-  };
-  const onUp = () => {
-    resizer.classList.remove('workspace-region__resizer--active');
-    resizer.releasePointerCapture(event.pointerId);
-    resizer.removeEventListener('pointermove', onMove);
-    resizer.removeEventListener('pointerup', onUp);
-    ws.setSidebarWidth(kind, finalWidth);
-  };
-  resizer.addEventListener('pointermove', onMove);
-  resizer.addEventListener('pointerup', onUp);
-}
-
 // =====================================================================
 // Pane — 递归渲染 split / tabs
 // =====================================================================
@@ -176,48 +143,6 @@ function renderSplit(ws: Workspace, kind: RegionKind, node: SplitNode): HTMLElem
   return el;
 }
 
-// 拖动过程每帧走 store 的瞬时提交（persist=false）触发全量重渲染，把手元素
-// 随之销毁；监听器因此挂在 document 上——document 不会被重建，事件不丢。
-function startSplitResize(
-  ws: Workspace,
-  kind: RegionKind,
-  split: SplitNode,
-  index: number,
-  handle: HTMLElement,
-  event: PointerEvent,
-): void {
-  event.preventDefault();
-  const containerEl = handle.parentElement;
-  if (!containerEl) return;
-  const rect = containerEl.getBoundingClientRect();
-  const containerSize = split.direction === 'horizontal' ? rect.width : rect.height;
-  const startPos = split.direction === 'horizontal' ? event.clientX : event.clientY;
-  const startSizes = [...split.sizes];
-  const a = index;
-  const b = index + 1;
-  let lastSizes = startSizes;
-  handle.classList.add('pane-split__handle--active');
-
-  const onMove = (e: PointerEvent) => {
-    const pos = split.direction === 'horizontal' ? e.clientX : e.clientY;
-    const deltaFraction = (pos - startPos) / containerSize;
-    const pairTotal = startSizes[a] + startSizes[b];
-    const newA = clamp(startSizes[a] + deltaFraction, MIN_PANE_FRACTION, pairTotal - MIN_PANE_FRACTION);
-    const sizes = [...startSizes];
-    sizes[a] = newA;
-    sizes[b] = pairTotal - newA;
-    lastSizes = sizes;
-    ws.resizeSplitIn(kind, split.id, sizes, false);
-  };
-  const onUp = () => {
-    document.removeEventListener('pointermove', onMove);
-    document.removeEventListener('pointerup', onUp);
-    ws.resizeSplitIn(kind, split.id, lastSizes, true);
-  };
-  document.addEventListener('pointermove', onMove);
-  document.addEventListener('pointerup', onUp);
-}
-
 function renderTabs(ws: Workspace, node: TabsNode): HTMLElement {
   const container = div('pane-tabs');
   const strip = div('pane-tabs__strip');
@@ -226,11 +151,7 @@ function renderTabs(ws: Workspace, node: TabsNode): HTMLElement {
     const tabEl = div('pane-tabs__tab');
     tabEl.classList.toggle('pane-tabs__tab--active', leaf.id === node.activeId);
     tabEl.addEventListener('click', () => ws.setActiveLeaf(leaf.id));
-    tabEl.draggable = true;
-    tabEl.addEventListener('dragstart', (e) => {
-      e.dataTransfer?.setData(DRAG_MIME, JSON.stringify({ leafId: leaf.id }));
-      if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
-    });
+    makeTabDraggable(tabEl, leaf.id);
 
     const titleEl = document.createElement('span');
     titleEl.textContent = leaf.view.title;
@@ -248,47 +169,7 @@ function renderTabs(ws: Workspace, node: TabsNode): HTMLElement {
     strip.appendChild(tabEl);
   }
 
-  const insertionLine = div('pane-tabs__insertion-line');
-  strip.appendChild(insertionLine);
-  let currentInsertIndex: number | null = null;
-
-  strip.addEventListener('dragover', (e) => {
-    if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
-    e.preventDefault();
-    const tabEls = Array.from(strip.querySelectorAll<HTMLElement>('.pane-tabs__tab'));
-    let index = tabEls.length;
-    for (let i = 0; i < tabEls.length; i++) {
-      const rect = tabEls[i].getBoundingClientRect();
-      if (e.clientX < rect.left + rect.width / 2) {
-        index = i;
-        break;
-      }
-    }
-    currentInsertIndex = index;
-    insertionLine.style.display = 'block';
-    const stripRect = strip.getBoundingClientRect();
-    let x: number;
-    if (tabEls.length === 0) x = 0;
-    else if (index >= tabEls.length) x = tabEls[tabEls.length - 1].getBoundingClientRect().right - stripRect.left;
-    else x = tabEls[index].getBoundingClientRect().left - stripRect.left;
-    insertionLine.style.left = `${x}px`;
-  });
-
-  strip.addEventListener('dragleave', () => {
-    insertionLine.style.display = 'none';
-  });
-
-  strip.addEventListener('drop', (e) => {
-    if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
-    e.preventDefault();
-    insertionLine.style.display = 'none';
-    const raw = e.dataTransfer.getData(DRAG_MIME);
-    if (raw && currentInsertIndex !== null) {
-      const payload = JSON.parse(raw) as DragPayload;
-      ws.moveLeaf(payload.leafId, node.id, currentInsertIndex);
-    }
-    currentInsertIndex = null;
-  });
+  attachStripDropTarget(ws, strip, node);
 
   const addBtn = document.createElement('button');
   addBtn.type = 'button';
@@ -313,57 +194,7 @@ function renderTabs(ws: Workspace, node: TabsNode): HTMLElement {
     content.textContent = '没有打开的标签页';
   }
 
-  const overlay = div('pane-tabs__drop-overlay');
-  content.appendChild(overlay);
-  let currentEdge: Edge | null = null;
-
-  content.addEventListener('dragover', (e) => {
-    if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
-    e.preventDefault();
-    const rect = content.getBoundingClientRect();
-    const relX = (e.clientX - rect.left) / rect.width;
-    const relY = (e.clientY - rect.top) / rect.height;
-    currentEdge =
-      relY < 0.25 ? 'top' : relY > 0.75 ? 'bottom' : relX < 0.25 ? 'left' : relX > 0.75 ? 'right' : null;
-    overlay.style.display = 'block';
-    switch (currentEdge) {
-      case 'top':
-        overlay.style.inset = '0 0 75% 0';
-        break;
-      case 'bottom':
-        overlay.style.inset = '75% 0 0 0';
-        break;
-      case 'left':
-        overlay.style.inset = '0 75% 0 0';
-        break;
-      case 'right':
-        overlay.style.inset = '0 0 0 75%';
-        break;
-      default:
-        overlay.style.inset = '0';
-    }
-  });
-
-  content.addEventListener('dragleave', () => {
-    overlay.style.display = 'none';
-  });
-
-  content.addEventListener('drop', (e) => {
-    if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
-    e.preventDefault();
-    overlay.style.display = 'none';
-    const raw = e.dataTransfer.getData(DRAG_MIME);
-    if (raw) {
-      const payload = JSON.parse(raw) as DragPayload;
-      if (currentEdge === null) {
-        // 中央落点 = 并入该组末尾（同组内等价于移到最后）
-        ws.moveLeaf(payload.leafId, node.id, node.children.length);
-      } else {
-        ws.splitLeaf(payload.leafId, node.id, currentEdge);
-      }
-    }
-    currentEdge = null;
-  });
+  attachContentDropTarget(ws, content, node);
 
   container.append(strip, content);
   return container;

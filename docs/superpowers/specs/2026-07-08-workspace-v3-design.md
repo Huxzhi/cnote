@@ -48,8 +48,12 @@ Full feature parity with v2, plus a public API:
 ```
 src/workspace/
   workspace.ts     ← pure logic: tree model + store + persistence + public API
-  views.ts         ← all DOM: shell / regions / pane recursion / ribbon /
-                     status bar / switcher / drag-and-drop
+  views.ts         ← DOM rendering: shell / regions / pane recursion /
+                     ribbon / status bar / switcher
+  drag.ts          ← drag interactions: tab drag-and-drop (split / reorder /
+                     cross-group move) + pointer drags (split handles,
+                     sidebar resize)  [split out of views.ts post-hoc at
+                     the user's request]
   workspace.css
 test/
   workspace.test.ts ← node --test coverage of workspace.ts's pure logic
@@ -60,7 +64,8 @@ test/
   `Workspace` class (store + API).
 - `views.ts` does exactly two things: render state → DOM, and translate
   user gestures → `Workspace` method calls. It holds no layout state of
-  its own.
+  its own. Drag gestures are delegated to `drag.ts`, which likewise only
+  translates gestures into `Workspace` calls.
 - **Unidirectional data flow.** Every mutation — tab click, drag drop,
   collapse, external `createLeaf` — goes through a `Workspace` method,
   which updates the single `RootState`, persists, and notifies the view
