@@ -2,18 +2,19 @@ import { Plugin } from '../plugins.ts'
 
 const MAX_RECENT = 20
 
-// 演示插件：记录本次会话打开过的 Markdown 文件（不持久化）。
+// 演示插件：记录打开过的 Markdown 文件，持久化到 .cnote/plugins/recent-files/data.json。
 export class RecentFilesPlugin extends Plugin {
   static manifest = {
     id: 'recent-files',
     name: '最近文件',
-    description: '记录本次会话打开过的 Markdown 文件，点击可重新打开。',
+    description: '记录打开过的 Markdown 文件，点击可重新打开。',
   }
 
   private paths: string[] = []
   private renderers = new Set<() => void>()
 
-  onload(): void {
+  async onload(): Promise<void> {
+    this.paths = (await this.loadData<string[]>()) ?? []
     this.registerView('recent-files', () => {
       const el = document.createElement('div')
       el.className = 'recent-files'
@@ -55,6 +56,7 @@ export class RecentFilesPlugin extends Plugin {
           MAX_RECENT,
         )
         for (const render of this.renderers) render()
+        void this.saveData(this.paths) // 持久化到 vault
       }),
     )
 

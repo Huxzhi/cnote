@@ -1,3 +1,4 @@
+import type { Vault } from '../../../vault/vault.ts'
 import {
   getStoredVaultInfo,
   openVaultViaPicker,
@@ -15,6 +16,12 @@ export class FileExplorerPlugin extends Plugin {
     description: '左侧栏文件树，支持惰性展开与文件增删改。',
   }
 
+  // main.ts 注入的“切换 vault”回调（切库需要重建整个应用）
+  private static openVault: (vault: Vault) => void = () => {}
+  static setOpenVault(fn: (vault: Vault) => void): void {
+    FileExplorerPlugin.openVault = fn
+  }
+
   onload(): void {
     this.registerView(
       'file-tree',
@@ -27,12 +34,12 @@ export class FileExplorerPlugin extends Plugin {
         },
         openStoredVault: async () => {
           const v = await reopenStoredVault({ request: true }).catch(() => null)
-          if (v) this.app.setVault(v)
+          if (v) FileExplorerPlugin.openVault(v) // 切库：重建整个应用
           return v !== null
         },
         openNewVault: async () => {
           try {
-            this.app.setVault(await openVaultViaPicker())
+            FileExplorerPlugin.openVault(await openVaultViaPicker())
             return true
           } catch {
             return false // 用户取消 picker
