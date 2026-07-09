@@ -1,0 +1,360 @@
+import type { Vault, VaultEntry } from '../vault/vault.ts';
+import { joinPath, dirname, isValidName } from '../vault/vault.ts';
+import type { ViewFactory } from '../workspace/workspace.ts';
+import {
+  createElement as createLucideElement,
+  ChevronDown,
+  ChevronRight,
+  FilePlus,
+  FolderPlus,
+  Pencil,
+  RefreshCw,
+  Trash2,
+} from 'lucide';
+import type { IconNode } from 'lucide';
+
+export interface FileTreeContext {
+  getVault(): Vault | null;
+  onVaultChanged(cb: () => void): void;
+  getStoredVaultName(): Promise<string | null>;
+  /** 需用户手势；成功打开返回 true */
+  openStoredVault(): Promise<boolean>;
+  openNewVault(): Promise<boolean>;
+  openFile(path: string): void;
+  /** 已打开文件被重命名后由 main 处理 leaf（先建新再关旧） */
+  didRenameFile(oldPath: string, newPath: string): void;
+  /** 删除前由 main 关闭对应 leaf（编辑器的 stat 守卫兜底） */
+  willDeleteFile(path: string): void;
+}
+
+type Editing =
+  | { mode: 'create-file' | 'create-folder'; dir: string }
+  | { mode: 'rename'; entry: VaultEntry }
+  | null;
+
+function icon(node: IconNode): SVGElement {
+  const el = createLucideElement(node);
+  el.setAttribute('width', '14');
+  el.setAttribute('height', '14');
+  return el;
+}
+
+// 文件树视图：惰性展开（点开才 list 该层）+ 完整 CRUD。
+export function createFileTreeView(ctx: FileTreeContext): ViewFactory {
+  return () => {
+    const el = document.createElement('div');
+    el.className = 'file-tree';
+
+    const expanded = new Set<string>();
+    const children = new Map<string, VaultEntry[]>();
+    let selected: VaultEntry | null = null;
+    let editing: Editing = null;
+    let errorText = '';
+
+    ctx.onVaultChanged(() => void refreshAll());
+
+    async function listDir(dir: string): Promise<void> {
+      const vault = ctx.getVault();
+      if (!vault) return;
+      children.set(dir, await vault.list(dir));
+    }
+
+    async function refreshAll(): Promise<void> {
+      const vault = ctx.getVault();
+      if (!vault) {
+        render();
+        return;
+      }
+      await listDir('');
+      for (const dir of [...expanded]) {
+        try {
+          await listDir(dir);
+        } catch {
+          expanded.delete(dir); // 目录已不存在
+          children.delete(dir);
+        }
+      }
+      render();
+    }
+
+    // 新建/重命名/删除后刷新受影响目录
+    async function afterMutation(dir: string): Promise<void> {
+      errorText = '';
+      editing = null;
+      try {
+        await listDir(dir);
+      } catch {
+        /* 目录本身没了，交给下次全量刷新 */
+      }
+      render();
+    }
+
+    function targetDir(): string {
+      if (!selected) return '';
+      return selected.kind === 'folder' ? selected.path : dirname(selected.path);
+    }
+
+    function render(): void {
+      el.innerHTML = '';
+      const vault = ctx.getVault();
+      if (!vault) {
+        renderEmptyState();
+        return;
+      }
+      el.append(buildToolbar(), buildList());
+    }
+
+    function renderEmptyState(): void {
+      const box = document.createElement('div');
+      box.className = 'file-tree__empty';
+      const pick = document.createElement('button');
+      pick.type = 'button';
+      pick.className = 'file-tree__open-btn';
+      pick.textContent = '选择文件夹';
+      pick.addEventListener('click', () => {
+        void ctx.openNewVault().then((ok) => {
+          if (ok) void refreshAll();
+        });
+      });
+      box.appendChild(pick);
+      void ctx.getStoredVaultName().then((name) => {
+        if (!name) return;
+        const reopen = document.createElement('button');
+        reopen.type = 'button';
+        reopen.className = 'file-tree__open-btn';
+        reopen.textContent = `重新打开 "${name}"`;
+        reopen.addEventListener('click', () => {
+          void ctx.openStoredVault().then((ok) => {
+            if (ok) void refreshAll();
+          });
+        });
+        box.insertBefore(reopen, pick);
+      });
+      el.appendChild(box);
+    }
+
+    function buildToolbar(): HTMLElement {
+      const bar = document.createElement('div');
+      bar.className = 'file-tree__toolbar';
+      const actions: Array<{ node: IconNode; title: string; onClick: () => void }> = [
+        {
+          node: FilePlus,
+          title: '新建文件',
+          onClick: () => {
+            editing = { mode: 'create-file', dir: targetDir() };
+            expanded.add(targetDir());
+            void ensureListed(targetDir()).then(render);
+          },
+        },
+        {
+          node: FolderPlus,
+          title: '新建文件夹',
+          onClick: () => {
+            editing = { mode: 'create-folder', dir: targetDir() };
+            expanded.add(targetDir());
+            void ensureListed(targetDir()).then(render);
+          },
+        },
+        { node: RefreshCw, title: '刷新', onClick: () => void refreshAll() },
+      ];
+      for (const action of actions) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'file-tree__tool';
+        btn.title = action.title;
+        btn.appendChild(icon(action.node));
+        btn.addEventListener('click', action.onClick);
+        bar.appendChild(btn);
+      }
+      return bar;
+    }
+
+    async function ensureListed(dir: string): Promise<void> {
+      if (!children.has(dir)) await listDir(dir).catch(() => {});
+    }
+
+    function buildList(): HTMLElement {
+      const list = document.createElement('div');
+      list.className = 'file-tree__list';
+      if (errorText) {
+        const err = document.createElement('div');
+        err.className = 'file-tree__error';
+        err.textContent = errorText;
+        list.appendChild(err);
+      }
+      if (editing && editing.mode !== 'rename' && editing.dir === '') {
+        list.appendChild(buildInputRow(0));
+      }
+      appendDir(list, '', 0);
+      return list;
+    }
+
+    function appendDir(list: HTMLElement, dir: string, depth: number): void {
+      for (const entry of children.get(dir) ?? []) {
+        if (editing?.mode === 'rename' && editing.entry.path === entry.path) {
+          list.appendChild(buildInputRow(depth, entry));
+          continue;
+        }
+        list.appendChild(buildRow(entry, depth));
+        if (entry.kind === 'folder') {
+          if (editing && editing.mode !== 'rename' && editing.dir === entry.path) {
+            list.appendChild(buildInputRow(depth + 1));
+          }
+          if (expanded.has(entry.path)) appendDir(list, entry.path, depth + 1);
+        }
+      }
+    }
+
+    function buildRow(entry: VaultEntry, depth: number): HTMLElement {
+      const row = document.createElement('div');
+      row.className = 'file-tree__row';
+      row.classList.toggle('file-tree__row--selected', selected?.path === entry.path);
+      row.style.paddingLeft = `${8 + depth * 14}px`;
+
+      if (entry.kind === 'folder') {
+        row.appendChild(icon(expanded.has(entry.path) ? ChevronDown : ChevronRight));
+      } else {
+        const spacer = document.createElement('span');
+        spacer.className = 'file-tree__spacer';
+        row.appendChild(spacer);
+      }
+
+      const name = document.createElement('span');
+      name.className = 'file-tree__name';
+      name.textContent = entry.name;
+      row.appendChild(name);
+
+      const actions = document.createElement('span');
+      actions.className = 'file-tree__row-actions';
+      const renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.title = '重命名';
+      renameBtn.appendChild(icon(Pencil));
+      renameBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        editing = { mode: 'rename', entry };
+        errorText = '';
+        render();
+      });
+      const deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.title = '删除';
+      deleteBtn.appendChild(icon(Trash2));
+      deleteBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        void handleDelete(entry);
+      });
+      actions.append(renameBtn, deleteBtn);
+      row.appendChild(actions);
+
+      row.addEventListener('click', () => {
+        selected = entry;
+        if (entry.kind === 'folder') {
+          if (expanded.has(entry.path)) {
+            expanded.delete(entry.path);
+            render();
+          } else {
+            expanded.add(entry.path);
+            void ensureListed(entry.path).then(render);
+          }
+        } else {
+          render();
+          ctx.openFile(entry.path);
+        }
+      });
+      return row;
+    }
+
+    function buildInputRow(depth: number, renameTarget?: VaultEntry): HTMLElement {
+      const row = document.createElement('div');
+      row.className = 'file-tree__input-row';
+      row.style.paddingLeft = `${8 + depth * 14}px`;
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'file-tree__input';
+      if (renameTarget) input.value = renameTarget.name;
+      row.appendChild(input);
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') void confirmInput(input.value.trim(), renameTarget);
+        if (e.key === 'Escape') {
+          editing = null;
+          errorText = '';
+          render();
+        }
+      });
+      queueMicrotask(() => {
+        input.focus();
+        input.select();
+      });
+      return row;
+    }
+
+    async function confirmInput(name: string, renameTarget?: VaultEntry): Promise<void> {
+      const vault = ctx.getVault();
+      if (!vault || !editing) return;
+      if (!isValidName(name)) {
+        errorText = `非法名称: "${name}"`;
+        render();
+        return;
+      }
+      try {
+        if (editing.mode === 'rename' && renameTarget) {
+          const newPath = joinPath(dirname(renameTarget.path), name);
+          if (newPath !== renameTarget.path) {
+            await vault.rename(renameTarget.path, newPath);
+            if (renameTarget.kind === 'file') ctx.didRenameFile(renameTarget.path, newPath);
+            if (renameTarget.kind === 'folder') {
+              // 展开/缓存键跟着改
+              for (const d of [...expanded]) {
+                if (d === renameTarget.path || d.startsWith(`${renameTarget.path}/`)) {
+                  expanded.delete(d);
+                  expanded.add(newPath + d.slice(renameTarget.path.length));
+                }
+              }
+              children.clear();
+              await listDir('');
+              for (const d of [...expanded]) await listDir(d).catch(() => expanded.delete(d));
+            }
+          }
+          await afterMutation(dirname(renameTarget.path));
+        } else if (editing.mode === 'create-file') {
+          await vault.write(joinPath(editing.dir, name), '');
+          await afterMutation(editing.dir);
+        } else if (editing.mode === 'create-folder') {
+          await vault.mkdir(joinPath(editing.dir, name));
+          await afterMutation(editing.dir);
+        }
+      } catch (err) {
+        errorText = err instanceof Error ? err.message : String(err);
+        render();
+      }
+    }
+
+    async function handleDelete(entry: VaultEntry): Promise<void> {
+      const vault = ctx.getVault();
+      if (!vault) return;
+      const hint = entry.kind === 'folder' ? '（含其中所有内容）' : '';
+      if (!window.confirm(`删除 "${entry.path}"${hint}？`)) return;
+      if (entry.kind === 'file') ctx.willDeleteFile(entry.path);
+      try {
+        await vault.remove(entry.path);
+        if (selected?.path === entry.path) selected = null;
+        expanded.delete(entry.path);
+        children.delete(entry.path);
+        await afterMutation(dirname(entry.path));
+      } catch (err) {
+        errorText = err instanceof Error ? err.message : String(err);
+        render();
+      }
+    }
+
+    void refreshAll();
+
+    return {
+      el,
+      destroy() {
+        /* 无外部资源 */
+      },
+    };
+  };
+}

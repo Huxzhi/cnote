@@ -10,3 +10,128 @@
   color: #8a8a8a;
   display: none;
 }
+
+.file-tree {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+}
+
+.file-tree__toolbar {
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border-bottom: 1px solid #363636;
+  flex-shrink: 0;
+}
+
+.file-tree__tool {
+  border: none;
+  background: transparent;
+  color: #dcddde;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+}
+
+.file-tree__tool:hover {
+  background: #363636;
+}
+
+.file-tree__list {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 0;
+}
+
+.file-tree__row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  color: #dcddde;
+}
+
+.file-tree__row:hover {
+  background: #2c2c2c;
+}
+
+.file-tree__row--selected {
+  background: #3a3a3a;
+}
+
+.file-tree__spacer {
+  width: 14px;
+  flex-shrink: 0;
+}
+
+.file-tree__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-tree__row-actions {
+  margin-left: auto;
+  display: none;
+  gap: 2px;
+}
+
+.file-tree__row:hover .file-tree__row-actions {
+  display: flex;
+}
+
+.file-tree__row-actions button {
+  border: none;
+  background: transparent;
+  color: #8a8a8a;
+  cursor: pointer;
+  padding: 1px;
+  display: flex;
+  align-items: center;
+}
+
+.file-tree__row-actions button:hover {
+  color: #dcddde;
+}
+
+.file-tree__input-row {
+  padding: 2px 8px;
+}
+
+.file-tree__input {
+  width: 100%;
+  box-sizing: border-box;
+  background: #1e1e1e;
+  border: 1px solid #7f6df2;
+  color: #dcddde;
+  border-radius: 3px;
+  padding: 2px 4px;
+  font-size: 13px;
+}
+
+.file-tree__error {
+  color: #e06c75;
+  font-size: 12px;
+  padding: 2px 8px;
+}
+
+.file-tree__empty {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.file-tree__open-btn {
+  border: none;
+  background: #7f6df2;
+  color: #fff;
+  border-radius: 4px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
