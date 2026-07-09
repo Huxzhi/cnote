@@ -1,0 +1,12 @@
+.markdown-editor {
+  height: 100%;
+}
+
+.markdown-editor .cm-editor {
+  height: 100%;
+}
+
+.markdown-editor__message {
+  color: #8a8a8a;
+  display: none;
+}
