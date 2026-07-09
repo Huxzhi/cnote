@@ -93,7 +93,12 @@ export function createFileTreeView(ctx: FileTreeContext): ViewFactory {
     async function listDir(dir: string): Promise<void> {
       const vault = ctx.getVault()
       if (!vault) return
-      children.set(dir, await vault.list(dir))
+      // 隐藏点文件/点目录（含配置目录 .cnote）
+      const entries = await vault.list(dir)
+      children.set(
+        dir,
+        entries.filter((e) => !e.name.startsWith('.')),
+      )
     }
 
     async function refreshAll(): Promise<void> {
