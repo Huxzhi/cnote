@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   FilePlus,
+  FolderOpen,
   FolderPlus,
   Pencil,
   RefreshCw,
@@ -156,6 +157,23 @@ export function createFileTreeView(ctx: FileTreeContext): ViewFactory {
           },
         },
         { node: RefreshCw, title: '刷新', onClick: () => void refreshAll() },
+        {
+          node: FolderOpen,
+          title: '打开其他文件夹',
+          onClick: () => {
+            void ctx.openNewVault().then((ok) => {
+              if (ok) {
+                // 换库后旧的展开/缓存/选中全部失效
+                expanded.clear();
+                children.clear();
+                selected = null;
+                editing = null;
+                errorText = '';
+                void refreshAll();
+              }
+            });
+          },
+        },
       ];
       for (const action of actions) {
         const btn = document.createElement('button');
