@@ -1,4 +1,5 @@
 import { mountViews } from './views.ts';
+import { Events } from '../events.ts';
 
 // =====================================================================
 // 树模型（纯函数）— split / tabs / leaf 递归布局树，不含任何 DOM
@@ -439,47 +440,25 @@ export interface LayoutChange {
   parts: LayoutPart[] | 'all';
 }
 
+export type WorkspaceEvents = {
+  'active-leaf-change': (leafId: string) => void;
+  'layout-change': (change: LayoutChange) => void;
+};
+
 const REGION_KINDS: RegionKind[] = ['left', 'main', 'right'];
 
-export class Workspace {
+export class Workspace extends Events<WorkspaceEvents> {
   private storage: StorageLike;
   private root: RootState;
   private factories = new Map<string, ViewFactory>();
   private instances = new Map<string, ViewInstance>();
   private lastActiveTabs: Record<RegionKind, string | null> = { left: null, main: null, right: null };
   private statusText = { left: '', right: '' };
-  private activeLeafListeners = new Set<(leafId: string) => void>();
-  private layoutListeners = new Set<(change: LayoutChange) => void>();
 
   constructor(storage: StorageLike) {
+    super();
     this.storage = storage;
     this.root = loadState(storage);
-  }
-
-  // ----- 事件 -----
-
-  on(event: 'active-leaf-change', listener: (leafId: string) => void): () => void;
-  on(event: 'layout-change', listener: (change: LayoutChange) => void): () => void;
-  on(
-    event: 'active-leaf-change' | 'layout-change',
-    listener: ((leafId: string) => void) | ((change: LayoutChange) => void),
-  ): () => void {
-    if (event === 'active-leaf-change') {
-      const l = listener as (leafId: string) => void;
-      this.activeLeafListeners.add(l);
-      return () => {
-        this.activeLeafListeners.delete(l);
-      };
-    }
-    const l = listener as (change: LayoutChange) => void;
-    this.layoutListeners.add(l);
-    return () => {
-      this.layoutListeners.delete(l);
-    };
-  }
-
-  private emitActiveLeaf(leafId: string): void {
-    for (const listener of this.activeLeafListeners) listener(leafId);
   }
 
   // ----- 视图注册表 -----
@@ -575,7 +554,7 @@ export class Workspace {
     }
     this.lastActiveTabs[kind] = findLeafOwner(ws[kind].root, leaf.id)!.id;
     this.commit(true, [kind]);
-    this.emitActiveLeaf(leaf.id);
+    this.trigger('active-leaf-change', leaf.id);
     return leaf.id;
   }
 
@@ -593,7 +572,7 @@ export class Workspace {
     }
     this.lastActiveTabs[kind] = owner.id;
     this.commit(true, parts);
-    this.emitActiveLeaf(leafId);
+    this.trigger('active-leaf-change', leafId);
   }
 
   closeLeaf(leafId: string): void {
@@ -649,7 +628,7 @@ export class Workspace {
       saveState(this.storage, this.root);
     }
     const change: LayoutChange = { parts };
-    for (const listener of this.layoutListeners) listener(change);
+    this.trigger('layout-change', change);
   }
 
   private harvestViewStates(): void {
@@ -677,7 +656,7 @@ export class Workspace {
     ws[kind].root = insertLeafIntoTabs(ws[kind].root, tabsId, leaf, tabs.children.length);
     this.lastActiveTabs[kind] = tabsId;
     this.commit(true, [kind]);
-    this.emitActiveLeaf(leaf.id);
+    this.trigger('active-leaf-change', leaf.id);
   }
 
   private findTabsRegion(tabsId: string): RegionKind | null {
@@ -711,7 +690,7 @@ export class Workspace {
     ws[targetKind].root = insertLeafIntoTabs(ws[targetKind].root, targetTabsId, leaf, clamped);
     this.lastActiveTabs[targetKind] = targetTabsId;
     this.commit(true, sourceKind === targetKind ? [sourceKind] : [sourceKind, targetKind]);
-    this.emitActiveLeaf(leafId);
+    this.trigger('active-leaf-change', leafId);
   }
 
   splitLeaf(leafId: string, targetTabsId: string, edge: Edge): void {
@@ -728,7 +707,7 @@ export class Workspace {
     ws[targetKind].root = splitTabs(ws[targetKind].root, targetTabsId, edge, leaf);
     this.lastActiveTabs[targetKind] = findLeafOwner(ws[targetKind].root, leafId)!.id;
     this.commit(true, sourceKind === targetKind ? [sourceKind] : [sourceKind, targetKind]);
-    this.emitActiveLeaf(leafId);
+    this.trigger('active-leaf-change', leafId);
   }
 
   resizeSplitIn(kind: RegionKind, splitId: string, sizes: number[], persist = true): void {
