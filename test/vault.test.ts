@@ -92,3 +92,32 @@ test('remove: file, recursive folder, missing rejects, root rejects', async () =
   await assert.rejects(v.remove('ghost'));
   await assert.rejects(v.remove(''));
 });
+
+test('MemoryVault emits create/modify/delete/rename after successful ops only', async () => {
+  const v = new MemoryVault({ 'a.md': 'A' });
+  const events = [];
+  v.on('create', (p) => events.push(['create', p]));
+  v.on('modify', (p) => events.push(['modify', p]));
+  v.on('delete', (p) => events.push(['delete', p]));
+  v.on('rename', (o, n) => events.push(['rename', o, n]));
+
+  await v.write('b.md', 'new');       // 不存在 → create
+  await v.write('a.md', 'changed');   // 已存在 → modify
+  await v.mkdir('dir');               // create
+  await v.rename('b.md', 'dir/b.md'); // rename
+  await v.remove('a.md');             // delete
+  await v.remove('dir');              // 递归删除只发一条（文件夹本身）
+  assert.deepEqual(events, [
+    ['create', 'b.md'],
+    ['modify', 'a.md'],
+    ['create', 'dir'],
+    ['rename', 'b.md', 'dir/b.md'],
+    ['delete', 'a.md'],
+    ['delete', 'dir'],
+  ]);
+
+  // 失败的操作不发事件
+  await assert.rejects(v.remove('ghost'));
+  await assert.rejects(v.rename('ghost', 'x.md'));
+  assert.equal(events.length, 6);
+});

@@ -1,5 +1,6 @@
-import type { Vault, VaultCapabilities, VaultEntry, FileStat } from './vault.ts';
+import type { Vault, VaultCapabilities, VaultEntry, FileStat, VaultEvents } from './vault.ts';
 import { joinPath, dirname, basename, splitPath, isValidName } from './vault.ts';
+import { Events } from '../events.ts';
 
 // File System Access API 的 picker / 权限 / move 尚未进入 lib.dom，本地补型。
 declare global {
@@ -59,11 +60,12 @@ async function storedHandle(): Promise<FileSystemDirectoryHandle | null> {
 
 // ---- 后端实现：每次调用从根句柄按路径段下钻（不缓存句柄，正确性优先） ----
 
-class FsAccessVault implements Vault {
+class FsAccessVault extends Events<VaultEvents> implements Vault {
   readonly capabilities: VaultCapabilities = { watch: false };
   private rootHandle: FileSystemDirectoryHandle;
 
   constructor(root: FileSystemDirectoryHandle) {
+    super();
     this.rootHandle = root;
   }
 
@@ -105,10 +107,12 @@ class FsAccessVault implements Vault {
   }
 
   async write(path: string, content: string): Promise<void> {
+    const existed = (await this.stat(path)) !== null;
     const fh = await this.fileHandle(path, true);
     const writable = await fh.createWritable();
     await writable.write(content);
     await writable.close();
+    this.trigger(existed ? 'modify' : 'create', path);
   }
 
   async stat(path: string): Promise<FileStat | null> {
@@ -140,6 +144,7 @@ class FsAccessVault implements Vault {
     if (await this.stat(path)) throw new Error(`已存在: "${path}"`);
     const parent = await this.dirHandle(dirname(path));
     await parent.getDirectoryHandle(basename(path), { create: true });
+    this.trigger('create', path);
   }
 
   async rename(oldPath: string, newPath: string): Promise<void> {
@@ -151,11 +156,14 @@ class FsAccessVault implements Vault {
       const fh = await this.fileHandle(oldPath);
       const targetDir = await this.dirHandle(dirname(newPath));
       await fh.move(targetDir, basename(newPath));
+      this.trigger('rename', oldPath, newPath);
       return;
     }
-    // FSA 不支持目录移动：递归复制 + 删除
+    // FSA 不支持目录移动：递归复制 + 删除（复制产生的 create 与旧目录的
+    // delete 事件是该实现的伴生产物，消费者可容忍）
     await this.copyFolder(oldPath, newPath);
     await this.remove(oldPath);
+    this.trigger('rename', oldPath, newPath);
   }
 
   private async copyFolder(src: string, dest: string): Promise<void> {
@@ -171,6 +179,7 @@ class FsAccessVault implements Vault {
     if (path === '') throw new Error('不能删除根目录');
     const dir = await this.dirHandle(dirname(path));
     await dir.removeEntry(basename(path), { recursive: true });
+    this.trigger('delete', path);
   }
 }
 
