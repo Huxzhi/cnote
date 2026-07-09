@@ -1,6 +1,7 @@
 import { Events, Component } from './events.ts';
 import type { Vault } from './vault/vault.ts';
 import { basename } from './vault/vault.ts';
+import type { PluginDataStore } from './vault/config.ts';
 import type { Workspace } from './workspace/workspace.ts';
 
 export type AppEvents = {
@@ -12,10 +13,20 @@ export class App extends Events<AppEvents> {
   readonly workspace: Workspace;
   private vault: Vault | null = null;
   private vaultSubs = new Component();
+  private pluginData: PluginDataStore | null;
 
-  constructor(workspace: Workspace) {
+  constructor(workspace: Workspace, pluginData: PluginDataStore | null = null) {
     super();
     this.workspace = workspace;
+    this.pluginData = pluginData;
+  }
+
+  readPluginData(id: string): Promise<unknown | null> {
+    return this.pluginData ? this.pluginData.readPluginData(id) : Promise.resolve(null);
+  }
+
+  writePluginData(id: string, data: unknown): Promise<void> {
+    return this.pluginData ? this.pluginData.writePluginData(id, data) : Promise.resolve();
   }
 
   getVault(): Vault | null {

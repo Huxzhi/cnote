@@ -6,15 +6,18 @@ import type {
   ViewFactory,
 } from '../workspace/workspace.ts'
 
-export const PLUGINS_STORAGE_KEY = 'cnote:plugins'
+export const PLUGINS_STORAGE_KEY = 'cnote:community-plugins'
 
 // 插件基类：一切注册（视图/事件/ribbon）都挂在 Component 上，禁用时统一清理。
 export abstract class Plugin extends Component {
   readonly app: App
+  readonly manifest: PluginManifest
 
   constructor(app: App) {
     super()
     this.app = app
+    // 由子类静态 manifest 得到本插件元数据（new.target 是被实例化的具体子类）
+    this.manifest = (new.target as unknown as PluginClass).manifest
   }
 
   abstract onload(): void | Promise<void>
@@ -29,6 +32,16 @@ export abstract class Plugin extends Component {
   /** 添加 ribbon 图标；插件卸载时自动移除 */
   protected addRibbonIcon(action: RibbonAction): void {
     this.register(this.app.workspace.addRibbonAction(action))
+  }
+
+  /** 读取本插件持久化数据（.cnote/plugins/<id>/data.json） */
+  protected loadData<T = unknown>(): Promise<T | null> {
+    return this.app.readPluginData(this.manifest.id) as Promise<T | null>
+  }
+
+  /** 写入本插件持久化数据 */
+  protected saveData(data: unknown): Promise<void> {
+    return this.app.writePluginData(this.manifest.id, data)
   }
 }
 
@@ -143,6 +156,17 @@ export class PluginManager extends Events<{ change: () => void }> {
     plugin.unload()
     this.active.delete(id)
     this.persist(id, false)
+    this.trigger('change')
+  }
+
+  /** 卸载所有已激活插件（切库时用），不改动持久化的启停状态 */
+  disposeAll(): void {
+    for (const id of [...this.active.keys()]) {
+      const plugin = this.active.get(id)!
+      plugin.onunload?.()
+      plugin.unload()
+      this.active.delete(id)
+    }
     this.trigger('change')
   }
 }

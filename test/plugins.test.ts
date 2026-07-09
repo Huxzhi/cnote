@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Workspace } from '../src/workspace/workspace.ts';
 import { App } from '../src/app.ts';
-import { Plugin, PluginManager, PLUGINS_STORAGE_KEY } from '../src/plugins.ts';
+import { Plugin, PluginManager, PLUGINS_STORAGE_KEY } from '../src/plugins/plugins.ts';
 
 class MemoryStorage {
   store = new Map();
@@ -100,4 +100,44 @@ test('core plugins load unconditionally, stay out of the settings list, ignore s
   assert.equal(coreLoads, 1);                 // 核心插件无条件加载
   assert.equal(m.isEnabled('core'), true);
   assert.deepEqual(m.list().map((e) => e.manifest.id), ['opt']); // 列表里没有核心插件
+});
+
+test('Plugin loadData/saveData round-trip through the app plugin-data store', async () => {
+  const dataStore = {
+    map: new Map(),
+    async readPluginData(id) { return this.map.has(id) ? this.map.get(id) : null; },
+    async writePluginData(id, data) { this.map.set(id, data); },
+  };
+  const ws = new Workspace(new MemoryStorage());
+  const app = new App(ws, dataStore);
+  let loaded = 'unset';
+  class P extends Plugin {
+    static manifest = { id: 'pd', name: 'PD', description: '' };
+    async onload() {
+      loaded = await this.loadData();
+      await this.saveData([1, 2, 3]);
+    }
+  }
+  const m = new PluginManager(app, new MemoryStorage(), [P]);
+  await m.enable('pd');
+  assert.equal(loaded, null);                          // 首次无数据
+  assert.deepEqual(dataStore.map.get('pd'), [1, 2, 3]); // 写入到位
+});
+
+test('disposeAll unloads active plugins without touching persisted enabled-state', async () => {
+  const { app } = makeApp();
+  const storage = new MemoryStorage();
+  let unloads = 0;
+  class Core extends Plugin {
+    static manifest = { id: 'c', name: 'C', description: '' };
+    onload() {}
+    onunload() { unloads += 1; }
+  }
+  const m = new PluginManager(app, storage, [], [Core]);
+  await m.loadInitial();
+  assert.equal(m.isEnabled('c'), true);
+  m.disposeAll();
+  assert.equal(unloads, 1);
+  assert.equal(m.isEnabled('c'), false);
+  assert.equal(storage.getItem(PLUGINS_STORAGE_KEY), null); // disposeAll 不写存储
 });
