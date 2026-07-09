@@ -135,3 +135,60 @@
   padding: 6px 10px;
   cursor: pointer;
 }
+
+.settings-view {
+  height: 100%;
+  overflow: auto;
+  padding: 8px 16px;
+}
+
+.settings-view__heading {
+  margin: 8px 0;
+  font-size: 14px;
+  color: #dcddde;
+}
+
+.settings-view__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid #2c2c2c;
+}
+
+.settings-view__name {
+  color: #dcddde;
+  font-size: 13px;
+}
+
+.settings-view__desc {
+  color: #8a8a8a;
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.recent-files {
+  height: 100%;
+  overflow: auto;
+  padding: 4px 0;
+  font-size: 13px;
+}
+
+.recent-files--empty {
+  padding: 16px;
+  color: #8a8a8a;
+}
+
+.recent-files__row {
+  padding: 3px 12px;
+  cursor: pointer;
+  color: #dcddde;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recent-files__row:hover {
+  background: #2c2c2c;
+}
