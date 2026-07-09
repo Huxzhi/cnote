@@ -21,22 +21,22 @@ test('loadInitial enables by default; disabled state persists across managers', 
   let loads = 0;
   let unloads = 0;
   class P extends Plugin {
+    static manifest = { id: 'p1', name: 'P1', description: '' };
     onload() { loads += 1; }
     onunload() { unloads += 1; }
   }
-  const def = { id: 'p1', name: 'P1', description: '', create: (a) => new P(a) };
 
-  const m1 = new PluginManager(app, storage, [def]);
+  const m1 = new PluginManager(app, storage, [P]);
   await m1.loadInitial();
   assert.equal(loads, 1);
   assert.equal(m1.isEnabled('p1'), true);
-  assert.deepEqual(m1.list(), [{ definition: def, enabled: true }]);
+  assert.deepEqual(m1.list(), [{ manifest: P.manifest, enabled: true }]);
 
   m1.disable('p1');
   assert.equal(unloads, 1);
   assert.equal(JSON.parse(storage.getItem(PLUGINS_STORAGE_KEY)).p1, false);
 
-  const m2 = new PluginManager(app, storage, [def]);
+  const m2 = new PluginManager(app, storage, [P]);
   await m2.loadInitial();
   assert.equal(loads, 1); // 禁用状态被记住，不再自动启用
   assert.equal(m2.isEnabled('p1'), false);
@@ -46,14 +46,13 @@ test('enable is idempotent; disable cleans registered views and event subscripti
   const { ws, app } = makeApp();
   let layoutEvents = 0;
   class P extends Plugin {
+    static manifest = { id: 'p', name: 'P', description: '' };
     onload() {
       this.registerView('pv', () => ({ el: {} }));
       this.register(this.app.workspace.on('layout-change', () => { layoutEvents += 1; }));
     }
   }
-  const m = new PluginManager(app, new MemoryStorage(), [
-    { id: 'p', name: 'P', description: '', create: (a) => new P(a) },
-  ]);
+  const m = new PluginManager(app, new MemoryStorage(), [P]);
   await m.enable('p');
   await m.enable('p'); // 幂等：第二次不会重复 registerView（否则会抛重复注册错）
 
@@ -74,10 +73,10 @@ test('a throwing onload rolls back to disabled and persists', async () => {
   const { app } = makeApp();
   const storage = new MemoryStorage();
   class Bad extends Plugin {
+    static manifest = { id: 'bad', name: 'Bad', description: '' };
     onload() { throw new Error('boom'); }
   }
-  const def = { id: 'bad', name: 'Bad', description: '', create: (a) => new Bad(a) };
-  const m = new PluginManager(app, storage, [def]);
+  const m = new PluginManager(app, storage, [Bad]);
   await m.enable('bad'); // 不应 rethrow（console.error 属预期输出）
   assert.equal(m.isEnabled('bad'), false);
   assert.equal(JSON.parse(storage.getItem(PLUGINS_STORAGE_KEY)).bad, false);

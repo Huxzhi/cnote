@@ -28,8 +28,12 @@ actions — is disposed automatically on unload, Obsidian-style.
   auto-cleanup helpers `registerView(type, factory)` and
   `addRibbonIcon(action)`.
 - **`PluginManager`** (`src/plugins.ts`): takes an `App`, a
-  `StorageLike`, and a list of
-  `PluginDefinition { id, name, description, create(app): Plugin }`.
+  `StorageLike`, and a list of **plugin classes** (`PluginClass` — a
+  `Plugin` subclass constructor carrying `static manifest:
+  PluginManifest { id, name, description }`). The class is the
+  registration unit; the manager instantiates via `new Cls(app)`. An
+  explicit list is still required because a bundled browser app has no
+  runtime module scan — an unimported class is tree-shaken away.
   `enable(id)` instantiates + `onload`s; `disable(id)` calls
   `onunload?()` then `unload()`. Enabled state persists under
   `cnote:plugins` (`Record<string, boolean>`, default **enabled**).
@@ -70,6 +74,12 @@ export class App extends Events<AppEvents> {
 }
 
 // src/plugins.ts
+export interface PluginManifest {
+  id: string;
+  name: string;
+  description: string;
+}
+
 export abstract class Plugin extends Component {
   readonly app: App;
   constructor(app: App);
@@ -79,16 +89,15 @@ export abstract class Plugin extends Component {
   protected addRibbonIcon(action: RibbonAction): void;                 // 卸载时自动移除
 }
 
-export interface PluginDefinition {
-  id: string;
-  name: string;
-  description: string;
-  create(app: App): Plugin;
+// 插件类即注册单元：Plugin 子类构造函数 + 静态 manifest
+export interface PluginClass {
+  readonly manifest: PluginManifest;
+  new (app: App): Plugin;
 }
 
 export class PluginManager extends Events<{ change: () => void }> {
-  constructor(app: App, storage: StorageLike, definitions: PluginDefinition[]);
-  list(): Array<{ definition: PluginDefinition; enabled: boolean }>;
+  constructor(app: App, storage: StorageLike, classes: PluginClass[]);
+  list(): Array<{ manifest: PluginManifest; enabled: boolean }>;
   isEnabled(id: string): boolean;
   enable(id: string): Promise<void>;   // 幂等；onload 抛错时回滚为禁用并记录 console.error
   disable(id: string): void;           // 幂等

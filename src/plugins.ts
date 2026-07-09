@@ -28,25 +28,30 @@ export abstract class Plugin extends Component {
   }
 }
 
-export interface PluginDefinition {
+export interface PluginManifest {
   id: string;
   name: string;
   description: string;
-  create(app: App): Plugin;
+}
+
+// 插件类本身即注册单元：带静态 manifest 元数据的构造函数。
+export interface PluginClass {
+  readonly manifest: PluginManifest;
+  new (app: App): Plugin;
 }
 
 export class PluginManager extends Events<{ change: () => void }> {
   private app: App;
   private storage: StorageLike;
-  private definitions: PluginDefinition[];
+  private classes: PluginClass[];
   private active = new Map<string, Plugin>();
   private stored: Record<string, boolean>;
 
-  constructor(app: App, storage: StorageLike, definitions: PluginDefinition[]) {
+  constructor(app: App, storage: StorageLike, classes: PluginClass[]) {
     super();
     this.app = app;
     this.storage = storage;
-    this.definitions = definitions;
+    this.classes = classes;
     this.stored = this.loadStored();
   }
 
@@ -70,10 +75,10 @@ export class PluginManager extends Events<{ change: () => void }> {
     }
   }
 
-  list(): Array<{ definition: PluginDefinition; enabled: boolean }> {
-    return this.definitions.map((definition) => ({
-      definition,
-      enabled: this.isEnabled(definition.id),
+  list(): Array<{ manifest: PluginManifest; enabled: boolean }> {
+    return this.classes.map((cls) => ({
+      manifest: cls.manifest,
+      enabled: this.isEnabled(cls.manifest.id),
     }));
   }
 
@@ -83,16 +88,16 @@ export class PluginManager extends Events<{ change: () => void }> {
 
   /** 启动时调用：未存储过的插件默认启用 */
   async loadInitial(): Promise<void> {
-    for (const definition of this.definitions) {
-      if (this.stored[definition.id] ?? true) await this.enable(definition.id);
+    for (const cls of this.classes) {
+      if (this.stored[cls.manifest.id] ?? true) await this.enable(cls.manifest.id);
     }
   }
 
   async enable(id: string): Promise<void> {
     if (this.active.has(id)) return;
-    const definition = this.definitions.find((d) => d.id === id);
-    if (!definition) throw new Error(`未知插件: "${id}"`);
-    const plugin = definition.create(this.app);
+    const cls = this.classes.find((c) => c.manifest.id === id);
+    if (!cls) throw new Error(`未知插件: "${id}"`);
+    const plugin = new cls(this.app);
     try {
       await plugin.onload();
     } catch (err) {

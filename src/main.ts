@@ -12,7 +12,7 @@ import { createFileTreeView } from './views/fileTree.ts'
 import { openSettingsModal } from './views/settings.ts'
 import { App } from './app.ts'
 import { PluginManager } from './plugins.ts'
-import { recentFilesPlugin } from './plugins/recentFiles.ts'
+import { RecentFilesPlugin } from './plugins/recentFiles.ts'
 import { Settings } from 'lucide'
 
 const appRoot = document.querySelector<HTMLDivElement>('#app')!
@@ -76,7 +76,7 @@ ws.registerView(
 
 // ---- 插件宿主 ----
 
-const pluginManager = new PluginManager(app, window.localStorage, [recentFilesPlugin])
+const pluginManager = new PluginManager(app, window.localStorage, [RecentFilesPlugin])
 ws.addRibbonAction({
   id: 'settings',
   title: '设置',

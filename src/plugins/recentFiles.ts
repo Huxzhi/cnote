@@ -1,11 +1,15 @@
 import { Plugin } from '../plugins.ts';
-import type { PluginDefinition } from '../plugins.ts';
-import type { App } from '../app.ts';
 
 const MAX_RECENT = 20;
 
 // 演示插件：记录本次会话打开过的 Markdown 文件（不持久化）。
-class RecentFilesPlugin extends Plugin {
+export class RecentFilesPlugin extends Plugin {
+  static manifest = {
+    id: 'recent-files',
+    name: '最近文件',
+    description: '记录本次会话打开过的 Markdown 文件，点击可重新打开。',
+  };
+
   private paths: string[] = [];
   private renderers = new Set<() => void>();
 
@@ -58,10 +62,3 @@ class RecentFilesPlugin extends Plugin {
     }
   }
 }
-
-export const recentFilesPlugin: PluginDefinition = {
-  id: 'recent-files',
-  name: '最近文件',
-  description: '记录本次会话打开过的 Markdown 文件，点击可重新打开。',
-  create: (app: App) => new RecentFilesPlugin(app),
-};

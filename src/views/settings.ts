@@ -14,23 +14,23 @@ export function openSettingsModal(root: HTMLElement, manager: PluginManager): vo
     heading.className = 'settings-view__heading';
     heading.textContent = '插件';
     modal.contentEl.appendChild(heading);
-    for (const { definition, enabled } of manager.list()) {
+    for (const { manifest, enabled } of manager.list()) {
       const row = document.createElement('div');
       row.className = 'settings-view__row';
       const info = document.createElement('div');
       const name = document.createElement('div');
       name.className = 'settings-view__name';
-      name.textContent = definition.name;
+      name.textContent = manifest.name;
       const desc = document.createElement('div');
       desc.className = 'settings-view__desc';
-      desc.textContent = definition.description;
+      desc.textContent = manifest.description;
       info.append(name, desc);
       const toggle = document.createElement('input');
       toggle.type = 'checkbox';
       toggle.checked = enabled;
       toggle.addEventListener('change', () => {
-        if (toggle.checked) void manager.enable(definition.id);
-        else manager.disable(definition.id);
+        if (toggle.checked) void manager.enable(manifest.id);
+        else manager.disable(manifest.id);
       });
       row.append(info, toggle);
       modal.contentEl.appendChild(row);
