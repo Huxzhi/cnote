@@ -1,5 +1,6 @@
 import { mountViews } from './views.ts';
 import { Events } from '../events.ts';
+import type { IconNode } from 'lucide';
 
 // =====================================================================
 // 树模型（纯函数）— split / tabs / leaf 递归布局树，不含任何 DOM
@@ -432,6 +433,13 @@ export interface CreateLeafOptions {
 
 export type CreateLeafTarget = { region: RegionKind } | { split: Edge };
 
+export interface RibbonAction {
+  id: string;
+  title: string;
+  icon: IconNode;
+  onClick: () => void;
+}
+
 // layout-change 的变更范围：视图层据此只重渲染受影响的部分，
 // 折叠一个侧栏不会重建其余区域的 DOM。
 export type LayoutPart = RegionKind | 'ribbon' | 'statusbar';
@@ -454,6 +462,7 @@ export class Workspace extends Events<WorkspaceEvents> {
   private instances = new Map<string, ViewInstance>();
   private lastActiveTabs: Record<RegionKind, string | null> = { left: null, main: null, right: null };
   private statusText = { left: '', right: '' };
+  private ribbonActions: RibbonAction[] = [];
 
   constructor(storage: StorageLike) {
     super();
@@ -471,6 +480,34 @@ export class Workspace extends Events<WorkspaceEvents> {
     // 迟到注册也能生效：createWorkspace() 会立即渲染已恢复的布局，
     // 之后注册的视图类型靠这次重渲染替换掉占位内容。
     this.commit(false);
+  }
+
+  /** 注销视图类型：销毁该类型的所有实例，对应 leaf 退回占位；未注册则静默 */
+  unregisterView(type: string): void {
+    if (!this.factories.delete(type)) return;
+    for (const leafId of [...this.instances.keys()]) {
+      if (this.getLeaf(leafId)?.view.type === type) this.destroyInstance(leafId);
+    }
+    this.commit(false);
+  }
+
+  /** 添加 ribbon 动作；返回移除函数。重复 id 抛错 */
+  addRibbonAction(action: RibbonAction): () => void {
+    if (this.ribbonActions.some((a) => a.id === action.id)) {
+      throw new Error(`Ribbon action "${action.id}" already exists`);
+    }
+    this.ribbonActions.push(action);
+    this.commit(false, ['ribbon']);
+    return () => {
+      const index = this.ribbonActions.indexOf(action);
+      if (index === -1) return;
+      this.ribbonActions.splice(index, 1);
+      this.commit(false, ['ribbon']);
+    };
+  }
+
+  getRibbonActions(): readonly RibbonAction[] {
+    return this.ribbonActions;
   }
 
   // 懒创建：leaf 首次被渲染为活动 tab 时由视图层调用。返回 null 表示该

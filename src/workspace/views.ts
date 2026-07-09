@@ -86,21 +86,21 @@ function renderRibbon(ws: Workspace, root: HTMLElement, switcher: SwitcherHandle
   root.innerHTML = '';
   const hidden = ws.getRibbonHiddenItems();
   const leftCollapsed = ws.getRegionState('left').collapsed;
-  const items = [
+  const builtins = [
     {
       id: 'toggle-left-sidebar',
-      iconNode: leftCollapsed ? PanelLeftOpen : PanelLeftClose,
+      icon: leftCollapsed ? PanelLeftOpen : PanelLeftClose,
       title: '折叠/展开左侧栏',
       onClick: () => ws.toggleSidebar('left'),
     },
-    { id: 'workspaces', iconNode: Layers, title: '工作区', onClick: () => switcher.toggle() },
+    { id: 'workspaces', icon: Layers, title: '工作区', onClick: () => switcher.toggle() },
   ];
-  for (const item of items) {
+  for (const item of [...builtins, ...ws.getRibbonActions()]) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'workspace-ribbon__icon';
     btn.title = item.title;
-    btn.appendChild(icon(item.iconNode));
+    btn.appendChild(icon(item.icon));
     btn.hidden = Boolean(hidden[item.id]);
     btn.addEventListener('click', item.onClick);
     btn.addEventListener('contextmenu', (e) => {

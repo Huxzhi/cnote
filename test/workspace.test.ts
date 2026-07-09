@@ -487,3 +487,31 @@ test('registerView emits a non-persisting full layout-change', () => {
   assert.equal(changes.at(-1), 'all');
   assert.equal(storage.getItem(STORAGE_KEY), savedBefore);
 });
+
+test('unregisterView destroys instances and falls back to placeholder until re-registered', () => {
+  const { ws } = makeWs();
+  let destroyed = 0;
+  ws.registerView('x', () => ({ el: {}, destroy: () => { destroyed += 1; } }));
+  const id = ws.createLeaf({ type: 'x', title: 'a' });
+  assert.ok(ws.getOrCreateViewInstance(id));
+  ws.unregisterView('x');
+  assert.equal(destroyed, 1);
+  assert.equal(ws.getOrCreateViewInstance(id), null);
+  ws.unregisterView('x'); // 幂等：未注册时静默
+  ws.registerView('x', () => ({ el: {} }));
+  assert.ok(ws.getOrCreateViewInstance(id)); // 重新注册后升级回来
+});
+
+test('addRibbonAction: list, duplicate throws, remover works, scoped ribbon change', () => {
+  const { ws } = makeWs();
+  const changes = [];
+  ws.on('layout-change', (c) => changes.push(c.parts));
+  const remove = ws.addRibbonAction({ id: 'a1', title: 'T', icon: null, onClick: () => {} });
+  assert.deepEqual(changes.at(-1), ['ribbon']);
+  assert.equal(ws.getRibbonActions().length, 1);
+  assert.throws(() => ws.addRibbonAction({ id: 'a1', title: 'T2', icon: null, onClick: () => {} }));
+  remove();
+  assert.equal(ws.getRibbonActions().length, 0);
+  assert.deepEqual(changes.at(-1), ['ribbon']);
+  remove(); // 再次调用无副作用
+});
