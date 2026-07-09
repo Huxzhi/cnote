@@ -43,15 +43,19 @@ export interface PluginClass {
 export class PluginManager extends Events<{ change: () => void }> {
   private app: App;
   private storage: StorageLike;
-  private classes: PluginClass[];
+  private plugins: PluginClass[];
+  private corePlugins: PluginClass[];
   private active = new Map<string, Plugin>();
   private stored: Record<string, boolean>;
 
-  constructor(app: App, storage: StorageLike, classes: PluginClass[]) {
+  // corePlugins 始终加载、不进设置列表、不可禁用（如编辑器、文件树）；
+  // plugins 是用户可在设置里启停的可选插件。
+  constructor(app: App, storage: StorageLike, plugins: PluginClass[], corePlugins: PluginClass[] = []) {
     super();
     this.app = app;
     this.storage = storage;
-    this.classes = classes;
+    this.plugins = plugins;
+    this.corePlugins = corePlugins;
     this.stored = this.loadStored();
   }
 
@@ -75,8 +79,9 @@ export class PluginManager extends Events<{ change: () => void }> {
     }
   }
 
+  // 设置列表只展示可选插件；核心插件对用户不可见、不可禁用
   list(): Array<{ manifest: PluginManifest; enabled: boolean }> {
-    return this.classes.map((cls) => ({
+    return this.plugins.map((cls) => ({
       manifest: cls.manifest,
       enabled: this.isEnabled(cls.manifest.id),
     }));
@@ -86,29 +91,37 @@ export class PluginManager extends Events<{ change: () => void }> {
     return this.active.has(id);
   }
 
-  /** 启动时调用：未存储过的插件默认启用 */
+  /** 启动时调用：核心插件无条件加载，可选插件按存储状态（默认启用） */
   async loadInitial(): Promise<void> {
-    for (const cls of this.classes) {
-      if (this.stored[cls.manifest.id] ?? true) await this.enable(cls.manifest.id);
+    for (const cls of this.corePlugins) await this.load(cls, false);
+    for (const cls of this.plugins) {
+      if (this.stored[cls.manifest.id] ?? true) await this.load(cls, false);
     }
   }
 
   async enable(id: string): Promise<void> {
-    if (this.active.has(id)) return;
-    const cls = this.classes.find((c) => c.manifest.id === id);
+    const cls = this.plugins.find((c) => c.manifest.id === id);
     if (!cls) throw new Error(`未知插件: "${id}"`);
+    await this.load(cls, true);
+  }
+
+  // persist=true 时把启停结果写入存储（用户显式启用/onload 失败）；
+  // 初始加载 persist=false，不覆盖已存储的默认值。
+  private async load(cls: PluginClass, persist: boolean): Promise<void> {
+    const id = cls.manifest.id;
+    if (this.active.has(id)) return;
     const plugin = new cls(this.app);
     try {
       await plugin.onload();
     } catch (err) {
       plugin.unload(); // 回滚 onload 中已注册的部分
-      this.persist(id, false);
+      if (persist) this.persist(id, false);
       console.error(`插件 "${id}" 启用失败:`, err);
       this.trigger('change');
       return;
     }
     this.active.set(id, plugin);
-    this.persist(id, true);
+    if (persist) this.persist(id, true);
     this.trigger('change');
   }
 

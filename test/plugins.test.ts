@@ -81,3 +81,23 @@ test('a throwing onload rolls back to disabled and persists', async () => {
   assert.equal(m.isEnabled('bad'), false);
   assert.equal(JSON.parse(storage.getItem(PLUGINS_STORAGE_KEY)).bad, false);
 });
+
+test('core plugins load unconditionally, stay out of the settings list, ignore stored disable', async () => {
+  const { app } = makeApp();
+  const storage = new MemoryStorage();
+  storage.setItem(PLUGINS_STORAGE_KEY, JSON.stringify({ core: false })); // 即便被记为禁用
+  let coreLoads = 0;
+  class Core extends Plugin {
+    static manifest = { id: 'core', name: 'Core', description: '' };
+    onload() { coreLoads += 1; }
+  }
+  class Opt extends Plugin {
+    static manifest = { id: 'opt', name: 'Opt', description: '' };
+    onload() {}
+  }
+  const m = new PluginManager(app, storage, [Opt], [Core]);
+  await m.loadInitial();
+  assert.equal(coreLoads, 1);                 // 核心插件无条件加载
+  assert.equal(m.isEnabled('core'), true);
+  assert.deepEqual(m.list().map((e) => e.manifest.id), ['opt']); // 列表里没有核心插件
+});

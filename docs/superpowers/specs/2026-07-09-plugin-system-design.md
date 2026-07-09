@@ -55,9 +55,20 @@ actions — is disposed automatically on unload, Obsidian-style.
   missing. Disabling it demonstrates the full teardown: subscriptions
   gone, view unregistered, existing leaf shows the placeholder.
 
+**Core plugins.** The markdown editor and file explorer are themselves
+`Plugin` subclasses (`MarkdownEditorPlugin`, `FileExplorerPlugin`) that
+self-register their views in `onload()` from `this.app`, loaded as
+**core** plugins: always on, hidden from the settings list, not
+user-disableable (disabling the only editor would strand `.md` files).
+This removes the hand-assembled `registerView` wiring from `main.ts` —
+every view now registers itself in its own class. The FSA picker /
+stored-handle entry lives in `FileExplorerPlugin` (only its tree UI
+needs it), keeping `App` backend-agnostic.
+
 Out of scope: dynamic loading of third-party code (manifest /
 `import()` / marketplace), plugin settings pages beyond the
-enable/disable list, plugin-to-plugin APIs.
+enable/disable list, plugin-to-plugin APIs, surfacing core plugins as
+toggleable in settings.
 
 ## Key interfaces
 
@@ -96,12 +107,13 @@ export interface PluginClass {
 }
 
 export class PluginManager extends Events<{ change: () => void }> {
-  constructor(app: App, storage: StorageLike, classes: PluginClass[]);
-  list(): Array<{ manifest: PluginManifest; enabled: boolean }>;
+  // corePlugins 始终加载、不进设置列表、不可禁用；plugins 用户可启停
+  constructor(app: App, storage: StorageLike, plugins: PluginClass[], corePlugins?: PluginClass[]);
+  list(): Array<{ manifest: PluginManifest; enabled: boolean }>; // 仅可选插件
   isEnabled(id: string): boolean;
   enable(id: string): Promise<void>;   // 幂等；onload 抛错时回滚为禁用并记录 console.error
   disable(id: string): void;           // 幂等
-  loadInitial(): Promise<void>;
+  loadInitial(): Promise<void>;        // 核心无条件；可选按存储（默认启用）
 }
 
 // workspace.ts 新增
