@@ -35,11 +35,14 @@ actions — is disposed automatically on unload, Obsidian-style.
   `cnote:plugins` (`Record<string, boolean>`, default **enabled**).
   `loadInitial()` enables everything not explicitly disabled. Extends
   `Events<{ change: () => void }>` so UI can re-render.
-- **Settings view** (`src/views/settings.ts`, core view type
-  `'settings'`): lists plugins with name/description and an
-  enable/disable checkbox wired to the manager; subscribes to `change`.
-  Opened via a ribbon action (lucide `Settings` icon) that dedupes to an
-  existing settings tab (via `app`-level open helper).
+- **Settings modal** (`src/views/settings.ts` + `src/views/modal.ts`,
+  core): lists plugins with name/description and an enable/disable
+  checkbox wired to the manager; subscribes to `change`. Rendered as a
+  dismissible modal (not a workspace leaf — settings state is never
+  persisted to the workspace), mounted as the last child of the app root
+  element so it is unobstructed; closes on backdrop click or Esc. Opened
+  via a ribbon action (lucide `Settings` icon). `Modal` is a small
+  reusable overlay helper (`open`/`close`/`onClose`).
 - **Demo plugin** (`src/plugins/recentFiles.ts`): "最近文件" —
   registers view type `'recent-files'`, subscribes
   `workspace.on('active-leaf-change')` to record opened markdown paths

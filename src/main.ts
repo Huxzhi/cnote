@@ -9,7 +9,7 @@ import {
 } from './vault/fsAccess.ts'
 import { createMarkdownEditorView } from './views/editor.ts'
 import { createFileTreeView } from './views/fileTree.ts'
-import { createSettingsView } from './views/settings.ts'
+import { openSettingsModal } from './views/settings.ts'
 import { App } from './app.ts'
 import { PluginManager } from './plugins.ts'
 import { recentFilesPlugin } from './plugins/recentFiles.ts'
@@ -77,12 +77,11 @@ ws.registerView(
 // ---- 插件宿主 ----
 
 const pluginManager = new PluginManager(app, window.localStorage, [recentFilesPlugin])
-ws.registerView('settings', createSettingsView(pluginManager))
 ws.addRibbonAction({
   id: 'settings',
   title: '设置',
   icon: Settings,
-  onClick: () => app.openViewTab('settings', '设置'),
+  onClick: () => openSettingsModal(appRoot, pluginManager),
 })
 void pluginManager.loadInitial()
 
