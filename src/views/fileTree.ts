@@ -1,6 +1,7 @@
 import type { Vault, VaultEntry } from '../vault/vault.ts';
 import { joinPath, dirname, isValidName } from '../vault/vault.ts';
 import type { ViewFactory } from '../workspace/workspace.ts';
+import { Component } from '../events.ts';
 import {
   createElement as createLucideElement,
   ChevronDown,
@@ -22,10 +23,6 @@ export interface FileTreeContext {
   openStoredVault(): Promise<boolean>;
   openNewVault(): Promise<boolean>;
   openFile(path: string): void;
-  /** 已打开文件被重命名后由 main 处理 leaf（先建新再关旧） */
-  didRenameFile(oldPath: string, newPath: string): void;
-  /** 删除前由 main 关闭对应 leaf（编辑器的 stat 守卫兜底） */
-  willDeleteFile(path: string): void;
 }
 
 type Editing =
@@ -52,7 +49,42 @@ export function createFileTreeView(ctx: FileTreeContext): ViewFactory {
     let editing: Editing = null;
     let errorText = '';
 
-    ctx.onVaultChanged(() => void refreshAll());
+    // 树的刷新由 vault 事件驱动；换库时重绑订阅
+    const vaultSubs = new Component();
+
+    function bindVaultEvents(): void {
+      vaultSubs.unload();
+      const vault = ctx.getVault();
+      if (!vault) return;
+      const refreshParent = (path: string) => void refreshDirs([dirname(path)]);
+      vaultSubs.register(vault.on('create', refreshParent));
+      vaultSubs.register(vault.on('delete', refreshParent));
+      vaultSubs.register(
+        vault.on('rename', (oldPath, newPath) => void refreshDirs([dirname(oldPath), dirname(newPath)])),
+      );
+    }
+
+    // 只刷新受影响、且当前已在展示的目录层
+    async function refreshDirs(dirs: string[]): Promise<void> {
+      const vault = ctx.getVault();
+      if (!vault) return;
+      for (const dir of new Set(dirs)) {
+        if (dir === '' || children.has(dir)) {
+          try {
+            await listDir(dir);
+          } catch {
+            children.delete(dir);
+            expanded.delete(dir);
+          }
+        }
+      }
+      render();
+    }
+
+    ctx.onVaultChanged(() => {
+      bindVaultEvents();
+      void refreshAll();
+    });
 
     async function listDir(dir: string): Promise<void> {
       const vault = ctx.getVault();
@@ -320,7 +352,6 @@ export function createFileTreeView(ctx: FileTreeContext): ViewFactory {
           const newPath = joinPath(dirname(renameTarget.path), name);
           if (newPath !== renameTarget.path) {
             await vault.rename(renameTarget.path, newPath);
-            if (renameTarget.kind === 'file') ctx.didRenameFile(renameTarget.path, newPath);
             if (renameTarget.kind === 'folder') {
               // 展开/缓存键跟着改
               for (const d of [...expanded]) {
@@ -353,7 +384,6 @@ export function createFileTreeView(ctx: FileTreeContext): ViewFactory {
       if (!vault) return;
       const hint = entry.kind === 'folder' ? '（含其中所有内容）' : '';
       if (!window.confirm(`删除 "${entry.path}"${hint}？`)) return;
-      if (entry.kind === 'file') ctx.willDeleteFile(entry.path);
       try {
         await vault.remove(entry.path);
         if (selected?.path === entry.path) selected = null;
@@ -366,12 +396,13 @@ export function createFileTreeView(ctx: FileTreeContext): ViewFactory {
       }
     }
 
+    bindVaultEvents();
     void refreshAll();
 
     return {
       el,
       destroy() {
-        /* 无外部资源 */
+        vaultSubs.unload();
       },
     };
   };
