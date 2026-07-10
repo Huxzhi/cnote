@@ -1,0 +1,157 @@
+import type { StorageLike } from './workspace/workspace.ts';
+
+export const APPEARANCE_STORAGE_KEY = 'cnote:appearance';
+
+export type ThemeId = 'dark' | 'light' | 'sepia' | 'contrast';
+
+export interface ThemeDefinition {
+  id: ThemeId;
+  name: string;
+  values: Record<string, string>;
+}
+
+interface AppearanceConfig {
+  theme: ThemeId;
+}
+
+export const THEMES: ThemeDefinition[] = [
+  {
+    id: 'dark',
+    name: '深色',
+    values: {
+      '--color-bg': '#1e1e1e',
+      '--color-main-bg': '#191919',
+      '--color-main-content': '#1e1e1e',
+      '--color-sidebar-bg': '#252525',
+      '--color-sidebar-content': '#262626',
+      '--color-surface': '#262626',
+      '--color-surface-raised': '#2c2c2c',
+      '--color-surface-hover': '#363636',
+      '--color-surface-active': '#3a3a3a',
+      '--color-border': '#363636',
+      '--color-border-subtle': '#2c2c2c',
+      '--color-text': '#dcddde',
+      '--color-text-muted': '#8a8a8a',
+      '--color-accent': '#7f6df2',
+      '--color-accent-contrast': '#ffffff',
+      '--color-danger': '#e06c75',
+      '--color-overlay': 'rgba(0, 0, 0, 0.5)',
+      '--color-drop-overlay': 'rgba(127, 109, 242, 0.25)',
+      '--shadow-modal': '0 8px 32px rgba(0, 0, 0, 0.5)',
+      '--shadow-popover': '0 4px 16px rgba(0, 0, 0, 0.4)',
+    },
+  },
+  {
+    id: 'light',
+    name: '浅色',
+    values: {
+      '--color-bg': '#f7f7f4',
+      '--color-main-bg': '#fbfbf8',
+      '--color-main-content': '#ffffff',
+      '--color-sidebar-bg': '#ecece6',
+      '--color-sidebar-content': '#efefea',
+      '--color-surface': '#efefea',
+      '--color-surface-raised': '#ffffff',
+      '--color-surface-hover': '#e3e3dc',
+      '--color-surface-active': '#d8d8d0',
+      '--color-border': '#d1d1c8',
+      '--color-border-subtle': '#e4e4dc',
+      '--color-text': '#242424',
+      '--color-text-muted': '#6e6e66',
+      '--color-accent': '#476fd6',
+      '--color-accent-contrast': '#ffffff',
+      '--color-danger': '#b93a45',
+      '--color-overlay': 'rgba(0, 0, 0, 0.28)',
+      '--color-drop-overlay': 'rgba(71, 111, 214, 0.18)',
+      '--shadow-modal': '0 8px 32px rgba(0, 0, 0, 0.18)',
+      '--shadow-popover': '0 4px 16px rgba(0, 0, 0, 0.16)',
+    },
+  },
+  {
+    id: 'sepia',
+    name: '暖纸',
+    values: {
+      '--color-bg': '#f4efe4',
+      '--color-main-bg': '#fbf4e8',
+      '--color-main-content': '#fffaf1',
+      '--color-sidebar-bg': '#e6dac8',
+      '--color-sidebar-content': '#e9dfd0',
+      '--color-surface': '#e9dfd0',
+      '--color-surface-raised': '#fffaf1',
+      '--color-surface-hover': '#ded2c1',
+      '--color-surface-active': '#d2c3ae',
+      '--color-border': '#cdbfae',
+      '--color-border-subtle': '#e2d6c7',
+      '--color-text': '#352d25',
+      '--color-text-muted': '#776b5d',
+      '--color-accent': '#2f7f78',
+      '--color-accent-contrast': '#ffffff',
+      '--color-danger': '#a04747',
+      '--color-overlay': 'rgba(37, 28, 18, 0.28)',
+      '--color-drop-overlay': 'rgba(47, 127, 120, 0.18)',
+      '--shadow-modal': '0 8px 32px rgba(54, 41, 27, 0.2)',
+      '--shadow-popover': '0 4px 16px rgba(54, 41, 27, 0.18)',
+    },
+  },
+  {
+    id: 'contrast',
+    name: '高对比',
+    values: {
+      '--color-bg': '#050505',
+      '--color-main-bg': '#030303',
+      '--color-main-content': '#050505',
+      '--color-sidebar-bg': '#101010',
+      '--color-sidebar-content': '#121212',
+      '--color-surface': '#101010',
+      '--color-surface-raised': '#181818',
+      '--color-surface-hover': '#2b2b2b',
+      '--color-surface-active': '#383838',
+      '--color-border': '#6f6f6f',
+      '--color-border-subtle': '#333333',
+      '--color-text': '#ffffff',
+      '--color-text-muted': '#c8c8c8',
+      '--color-accent': '#00a3ff',
+      '--color-accent-contrast': '#001018',
+      '--color-danger': '#ff6675',
+      '--color-overlay': 'rgba(0, 0, 0, 0.68)',
+      '--color-drop-overlay': 'rgba(0, 163, 255, 0.25)',
+      '--shadow-modal': '0 8px 32px rgba(0, 0, 0, 0.7)',
+      '--shadow-popover': '0 4px 16px rgba(0, 0, 0, 0.65)',
+    },
+  },
+];
+
+export function normalizeThemeId(value: unknown): ThemeId {
+  return THEMES.some((theme) => theme.id === value) ? (value as ThemeId) : 'dark';
+}
+
+export function readAppearance(storage: StorageLike): AppearanceConfig {
+  try {
+    const raw = storage.getItem(APPEARANCE_STORAGE_KEY);
+    if (!raw) return { theme: 'dark' };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return { theme: normalizeThemeId(parsed.theme) };
+  } catch {
+    return { theme: 'dark' };
+  }
+}
+
+export function writeAppearance(storage: StorageLike, appearance: AppearanceConfig): void {
+  storage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(appearance));
+}
+
+export function applyTheme(themeId: ThemeId, target?: HTMLElement): void {
+  const element = target ?? globalThis.document?.documentElement;
+  if (!element) return;
+  const theme = THEMES.find((item) => item.id === themeId) ?? THEMES[0];
+  element.dataset.theme = theme.id;
+  for (const [name, value] of Object.entries(theme.values)) {
+    element.style.setProperty(name, value);
+  }
+}
+
+export function setTheme(storage: StorageLike, themeId: ThemeId): void {
+  const theme = normalizeThemeId(themeId);
+  writeAppearance(storage, { theme });
+  applyTheme(theme);
+}

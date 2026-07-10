@@ -188,7 +188,9 @@ function renderSplit(
 
 function renderTabs(ws: Workspace, node: TabsNode, showRightToggle: boolean): HTMLElement {
   const container = div('pane-tabs');
+  const bar = div('pane-tabs__bar');
   const strip = div('pane-tabs__strip');
+  attachHorizontalWheelScroll(strip);
 
   for (const leaf of node.children) {
     const tabEl = div('pane-tabs__tab');
@@ -230,7 +232,7 @@ function renderTabs(ws: Workspace, node: TabsNode, showRightToggle: boolean): HT
     toggle.title = '折叠/展开右侧栏';
     toggle.appendChild(icon(rightCollapsed ? PanelRightOpen : PanelRightClose));
     toggle.addEventListener('click', () => ws.toggleSidebar('right'));
-    strip.appendChild(toggle);
+    bar.appendChild(toggle);
   }
 
   const content = div('pane-tabs__content');
@@ -250,8 +252,26 @@ function renderTabs(ws: Workspace, node: TabsNode, showRightToggle: boolean): HT
 
   attachContentDropTarget(ws, content, node);
 
-  container.append(strip, content);
+  bar.prepend(strip);
+  container.append(bar, content);
   return container;
+}
+
+function attachHorizontalWheelScroll(strip: HTMLElement): void {
+  strip.addEventListener(
+    'wheel',
+    (e) => {
+      if (strip.scrollWidth <= strip.clientWidth) return;
+
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (delta === 0) return;
+
+      const before = strip.scrollLeft;
+      strip.scrollLeft += delta;
+      if (strip.scrollLeft !== before) e.preventDefault();
+    },
+    { passive: false },
+  );
 }
 
 // =====================================================================

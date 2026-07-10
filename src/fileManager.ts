@@ -1,0 +1,115 @@
+import { Component } from './events.ts'
+import { basename } from './vault/vault.ts'
+import type { Vault } from './vault/vault.ts'
+import type { LeafView, Workspace } from './workspace/workspace.ts'
+
+/**
+ * 文件打开与文件生命周期协调。
+ * Vault 仍由 App 持有；本服务只把文件事件映射为 Workspace 中的 leaf 变化。
+ */
+export class FileManager {
+  private readonly workspace: Workspace
+  private readonly vaultSubscriptions = new Component()
+  private readonly fileViewTypes = new Map<string, string>()
+
+  constructor(workspace: Workspace) {
+    this.workspace = workspace
+  }
+
+  setVault(vault: Vault | null): void {
+    this.vaultSubscriptions.unload()
+    if (!vault) return
+    this.vaultSubscriptions.register(
+      vault.on('rename', (oldPath, newPath) => this.renameOpenLeaves(oldPath, newPath)),
+    )
+    this.vaultSubscriptions.register(
+      vault.on('delete', (path) => this.closeDeletedLeaves(path)),
+    )
+  }
+
+  dispose(): void {
+    this.vaultSubscriptions.unload()
+    this.fileViewTypes.clear()
+  }
+
+  registerFileViewType(extension: string, viewType: string): () => void {
+    const key = normalizeExtension(extension)
+    if (this.fileViewTypes.has(key)) {
+      throw new Error(`File extension "${key}" already registered`)
+    }
+    this.fileViewTypes.set(key, viewType)
+    return () => {
+      if (this.fileViewTypes.get(key) === viewType) this.fileViewTypes.delete(key)
+    }
+  }
+
+  openFile(path: string): void {
+    const viewType = this.viewTypeForPath(path)
+    const existing = this.findOpenLeaf(path, viewType)
+    if (existing) {
+      this.workspace.setActiveLeaf(existing.id)
+      return
+    }
+    this.workspace.createLeaf({ type: viewType, title: basename(path), state: { path } })
+  }
+
+  private renameOpenLeaves(oldPath: string, newPath: string): void {
+    for (const leaf of this.workspace.listLeaves()) {
+      const path = filePathOf(leaf.view)
+      if (!path || !matchesPathOrDescendant(path, oldPath)) continue
+      const nextPath = newPath + path.slice(oldPath.length)
+      this.workspace.updateLeafView(leaf.id, {
+        type: this.viewTypeForPath(nextPath),
+        title: basename(nextPath),
+        state: withPath(leaf.view.state, nextPath),
+      })
+    }
+  }
+
+  private closeDeletedLeaves(path: string): void {
+    for (const leaf of this.workspace.listLeaves()) {
+      const leafPath = filePathOf(leaf.view)
+      if (leafPath && matchesPathOrDescendant(leafPath, path)) {
+        this.workspace.closeLeaf(leaf.id)
+      }
+    }
+  }
+
+  private viewTypeForPath(path: string): string {
+    return this.fileViewTypes.get(extensionOf(path)) ?? 'markdown'
+  }
+
+  private findOpenLeaf(path: string, type: string) {
+    return this.workspace
+      .listLeaves()
+      .find((leaf) => leaf.view.type === type && filePathOf(leaf.view) === path)
+  }
+}
+
+function filePathOf(view: LeafView): string | null {
+  const state = view.state
+  if (!state || typeof state !== 'object') return null
+  const path = (state as { path?: unknown }).path
+  return typeof path === 'string' ? path : null
+}
+
+function withPath(state: unknown, path: string): { path: string } {
+  if (state && typeof state === 'object' && !Array.isArray(state)) {
+    return { ...(state as Record<string, unknown>), path }
+  }
+  return { path }
+}
+
+function matchesPathOrDescendant(path: string, target: string): boolean {
+  return path === target || path.startsWith(`${target}/`)
+}
+
+function extensionOf(path: string): string {
+  const name = basename(path)
+  const dot = name.lastIndexOf('.')
+  return dot === -1 ? '' : name.slice(dot + 1).toLowerCase()
+}
+
+function normalizeExtension(extension: string): string {
+  return extension.replace(/^\./, '').toLowerCase()
+}

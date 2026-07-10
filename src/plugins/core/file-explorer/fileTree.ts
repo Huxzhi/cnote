@@ -14,10 +14,11 @@ import { Component } from '../../../events.ts'
 import type { Vault, VaultEntry } from '../../../vault/vault.ts'
 import { dirname, isValidName, joinPath } from '../../../vault/vault.ts'
 import type { ViewFactory } from '../../../workspace/workspace.ts'
+import { View } from '../../../workspace/view.ts'
 
 export interface FileTreeContext {
   getVault(): Vault | null
-  onVaultChanged(cb: () => void): void
+  onVaultChanged(cb: () => void): () => void
   getStoredVaultName(): Promise<string | null>
   /** 需用户手势；成功打开返回 true */
   openStoredVault(): Promise<boolean>
@@ -39,7 +40,7 @@ function icon(node: IconNode): SVGElement {
 
 // 文件树视图：惰性展开（点开才 list 该层）+ 完整 CRUD。
 export function createFileTreeView(ctx: FileTreeContext): ViewFactory {
-  return () => {
+  return (leaf) => {
     const el = document.createElement('div')
     el.className = 'file-tree'
 
@@ -85,7 +86,7 @@ export function createFileTreeView(ctx: FileTreeContext): ViewFactory {
       render()
     }
 
-    ctx.onVaultChanged(() => {
+    const unwatchVault = ctx.onVaultChanged(() => {
       bindVaultEvents()
       void refreshAll()
     })
@@ -432,11 +433,11 @@ export function createFileTreeView(ctx: FileTreeContext): ViewFactory {
     bindVaultEvents()
     void refreshAll()
 
-    return {
-      el,
-      destroy() {
+    return new View(leaf, el, {
+      onClose() {
+        unwatchVault()
         vaultSubs.unload()
       },
-    }
+    })
   }
 }

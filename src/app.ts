@@ -1,91 +1,204 @@
-import { Events, Component } from './events.ts';
-import type { Vault } from './vault/vault.ts';
-import { basename } from './vault/vault.ts';
-import type { PluginDataStore } from './vault/config.ts';
-import type { Workspace } from './workspace/workspace.ts';
+import { Settings } from 'lucide'
+import { Events } from './events.ts'
+import { FileManager } from './fileManager.ts'
+import { MetadataCache } from './metadata/metadataCache.ts'
+import { MarkdownEditorPlugin } from './plugins/core/editor/markdownEditor.ts'
+import { FileExplorerPlugin } from './plugins/core/file-explorer/fileExplorer.ts'
+import { ImageViewerPlugin } from './plugins/core/image-viewer/imageViewerPlugin.ts'
+import { PluginManager } from './plugins/plugins.ts'
+import { RecentFilesPlugin } from './plugins/recent-files/recentFiles.ts'
+import { applyTheme, readAppearance } from './theme.ts'
+import { VaultConfigStore, type PluginDataStore } from './vault/config.ts'
+import { reopenStoredVault } from './vault/fsAccess.ts'
+import { MemoryVault, type Vault } from './vault/vault.ts'
+import { openSettingsModal } from './views/settings.ts'
+import { renderVaultGate } from './views/vaultGate.ts'
+import { createWorkspace, Workspace } from './workspace/workspace.ts'
 
 export type AppEvents = {
-  'vault-changed': (vault: Vault | null) => void;
-};
+  'vault-changed': (vault: Vault | null) => void
+}
 
-// 应用上下文：把 workspace、vault 与应用级动作捆给视图与插件。
+// 应用根：管理 Vault session；每次打开/切换 Vault 都重建其下的工作区与插件。
 export class App extends Events<AppEvents> {
-  readonly workspace: Workspace;
-  private vault: Vault | null = null;
-  private vaultSubs = new Component();
-  private pluginData: PluginDataStore | null;
+  private readonly container: HTMLElement | null
+  private workspaceInstance: Workspace | null = null
+  private metadataCacheInstance: MetadataCache | null = null
+  private fileManagerInstance: FileManager | null = null
+  private vault: Vault | null = null
+  private pluginData: PluginDataStore | null = null
+  private pluginManager: PluginManager | null = null
+  private config: VaultConfigStore | null = null
+  private pluginApis = new Map<string, unknown>()
 
-  constructor(workspace: Workspace, pluginData: PluginDataStore | null = null) {
-    super();
-    this.workspace = workspace;
-    this.pluginData = pluginData;
+  constructor(container: HTMLElement)
+  constructor(workspace: Workspace, pluginData?: PluginDataStore | null)
+  constructor(target: HTMLElement | Workspace, pluginData: PluginDataStore | null = null) {
+    super()
+    if (target instanceof Workspace) {
+      this.container = null
+      this.initializeSession(target, pluginData)
+    } else {
+      this.container = target
+    }
+  }
+
+  get workspace(): Workspace {
+    return this.requireSession(this.workspaceInstance, 'workspace')
+  }
+
+  get metadataCache(): MetadataCache {
+    return this.requireSession(this.metadataCacheInstance, 'metadata cache')
+  }
+
+  get fileManager(): FileManager {
+    return this.requireSession(this.fileManagerInstance, 'file manager')
+  }
+
+  async start(): Promise<void> {
+    if (!this.container) throw new Error('测试模式 App 不支持 start()')
+
+    if (new URLSearchParams(location.search).get('vault') === 'memory') {
+      await this.openVault(new MemoryVault({
+        'welcome.md': '# 欢迎\n\n这是内存 vault。',
+        'notes/a.md': '# A',
+      }))
+      return
+    }
+
+    try {
+      const vault = await reopenStoredVault()
+      if (vault) {
+        await this.openVault(vault)
+        return
+      }
+    } catch {
+      // 没有可静默恢复的 Vault 时显示选择门控。
+    }
+    renderVaultGate(this.container, (vault) => void this.openVault(vault))
+  }
+
+  async openVault(vault: Vault): Promise<void> {
+    if (!this.container) {
+      this.setVault(vault)
+      return
+    }
+
+    await this.closeVaultSession()
+    const config = new VaultConfigStore(vault)
+    await config.ensureBaseDirs()
+    await config.ensureDefaults()
+    await config.load()
+    applyTheme(readAppearance(config).theme)
+
+    this.container.innerHTML = ''
+    const workspace = createWorkspace(this.container, config)
+    workspace.setStatusBar('left', 'cnote workspace')
+    this.initializeSession(workspace, config)
+    this.config = config
+    this.setVault(vault)
+
+    const manager = new PluginManager(
+      this,
+      config,
+      [RecentFilesPlugin],
+      [MarkdownEditorPlugin, FileExplorerPlugin, ImageViewerPlugin],
+    )
+    this.pluginManager = manager
+    workspace.addRibbonAction({
+      id: 'settings',
+      title: '设置',
+      icon: Settings,
+      onClick: () => openSettingsModal(this.container!, manager, config),
+    })
+    await manager.loadInitial()
+    void this.metadataCache.rebuild()
   }
 
   readPluginData(id: string): Promise<unknown | null> {
-    return this.pluginData ? this.pluginData.readPluginData(id) : Promise.resolve(null);
+    return this.pluginData ? this.pluginData.readPluginData(id) : Promise.resolve(null)
   }
 
   writePluginData(id: string, data: unknown): Promise<void> {
-    return this.pluginData ? this.pluginData.writePluginData(id, data) : Promise.resolve();
+    return this.pluginData ? this.pluginData.writePluginData(id, data) : Promise.resolve()
+  }
+
+  registerPluginApi<T>(id: string, api: T): () => void {
+    if (this.pluginApis.has(id)) throw new Error(`Plugin API "${id}" already registered`)
+    this.pluginApis.set(id, api)
+    return () => {
+      if (this.pluginApis.get(id) === api) this.pluginApis.delete(id)
+    }
+  }
+
+  getPluginApi<T>(id: string): T | null {
+    return (this.pluginApis.get(id) as T | undefined) ?? null
+  }
+
+  registerFileViewType(extension: string, viewType: string): () => void {
+    return this.fileManager.registerFileViewType(extension, viewType)
   }
 
   getVault(): Vault | null {
-    return this.vault;
+    return this.vault
   }
 
   setVault(vault: Vault): void {
-    this.vault = vault;
-    this.bindLeafCoordination(vault);
-    this.trigger('vault-changed', vault);
+    this.vault = vault
+    this.metadataCache.setVault(vault)
+    this.fileManager.setVault(vault)
+    this.trigger('vault-changed', vault)
   }
 
-  // 已打开 leaf 与文件事件的协调（重命名跟随、删除关闭），换库时重绑
-  private bindLeafCoordination(vault: Vault): void {
-    this.vaultSubs.unload();
-    this.vaultSubs.register(
-      vault.on('rename', (oldPath, newPath) => {
-        const open = this.findMarkdownLeaf(oldPath);
-        if (!open) return;
-        // 先建新 leaf 再关旧的：旧的若是主区最后一个 tab，先关会 no-op 留下脏 tab
-        this.workspace.createLeaf({ type: 'markdown', title: basename(newPath), state: { path: newPath } });
-        this.workspace.closeLeaf(open.id);
-      }),
-    );
-    this.vaultSubs.register(
-      vault.on('delete', (path) => {
-        const open = this.findMarkdownLeaf(path);
-        if (open) this.workspace.closeLeaf(open.id); // 事件在删除之后：编辑器 stat 守卫让冲刷安全落空
-      }),
-    );
+  dispose(): void {
+    this.pluginManager?.disposeAll()
+    this.pluginManager = null
+    this.disposeSession()
   }
 
-  private findMarkdownLeaf(path: string) {
-    return this.workspace
-      .listLeaves()
-      .find(
-        (l) =>
-          l.view.type === 'markdown' &&
-          (l.view.state as { path?: string } | null)?.path === path,
-      );
-  }
-
-  /** 已打开则激活，否则在主区新建 markdown leaf */
+  /** 已打开则激活，否则在主区新建对应类型的 leaf。 */
   openFile(path: string): void {
-    const existing = this.findMarkdownLeaf(path);
-    if (existing) {
-      this.workspace.setActiveLeaf(existing.id);
-      return;
-    }
-    this.workspace.createLeaf({ type: 'markdown', title: basename(path), state: { path } });
+    this.fileManager.openFile(path)
   }
 
   /** 单例视图 tab 的去重打开（设置页等） */
   openViewTab(type: string, title: string): void {
-    const existing = this.workspace.listLeaves().find((l) => l.view.type === type);
+    const existing = this.workspace.listLeaves().find((leaf) => leaf.view.type === type)
     if (existing) {
-      this.workspace.setActiveLeaf(existing.id);
-      return;
+      this.workspace.setActiveLeaf(existing.id)
+      return
     }
-    this.workspace.createLeaf({ type, title, state: null });
+    this.workspace.createLeaf({ type, title, state: null })
+  }
+
+  private initializeSession(workspace: Workspace, pluginData: PluginDataStore | null): void {
+    this.workspaceInstance = workspace
+    this.pluginData = pluginData
+    this.metadataCacheInstance = new MetadataCache(this)
+    this.fileManagerInstance = new FileManager(workspace)
+  }
+
+  private async closeVaultSession(): Promise<void> {
+    await this.config?.flush()
+    this.pluginManager?.disposeAll()
+    this.pluginManager = null
+    this.config = null
+    this.disposeSession()
+  }
+
+  private disposeSession(): void {
+    this.fileManagerInstance?.dispose()
+    this.metadataCacheInstance?.dispose()
+    this.workspaceInstance = null
+    this.fileManagerInstance = null
+    this.metadataCacheInstance = null
+    this.pluginData = null
+    this.pluginApis.clear()
+    this.vault = null
+  }
+
+  private requireSession<T>(value: T | null, name: string): T {
+    if (!value) throw new Error(`App 尚未打开 Vault，无法访问 ${name}`)
+    return value
   }
 }

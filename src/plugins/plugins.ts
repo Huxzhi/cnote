@@ -43,6 +43,16 @@ export abstract class Plugin extends Component {
   protected saveData(data: unknown): Promise<void> {
     return this.app.writePluginData(this.manifest.id, data)
   }
+
+  /** 对外暴露插件 API；插件卸载时自动撤销 */
+  protected registerApi<T>(api: T): void {
+    this.register(this.app.registerPluginApi(this.manifest.id, api))
+  }
+
+  /** 注册文件后缀对应的视图类型；插件卸载时自动撤销 */
+  protected registerFileViewType(extension: string, viewType: string): void {
+    this.register(this.app.registerFileViewType(extension, viewType))
+  }
 }
 
 export interface PluginManifest {

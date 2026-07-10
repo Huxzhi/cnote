@@ -1,4 +1,5 @@
 import { Plugin } from '../plugins.ts'
+import { View } from '../../workspace/view.ts'
 
 const MAX_RECENT = 20
 
@@ -15,7 +16,7 @@ export class RecentFilesPlugin extends Plugin {
 
   async onload(): Promise<void> {
     this.paths = (await this.loadData<string[]>()) ?? []
-    this.registerView('recent-files', () => {
+    this.registerView('recent-files', (leaf) => {
       const el = document.createElement('div')
       el.className = 'recent-files'
       const renderList = () => {
@@ -37,12 +38,11 @@ export class RecentFilesPlugin extends Plugin {
       }
       this.renderers.add(renderList)
       renderList()
-      return {
-        el,
-        destroy: () => {
+      return new View(leaf, el, {
+        onClose: () => {
           this.renderers.delete(renderList)
         },
-      }
+      })
     })
 
     this.register(

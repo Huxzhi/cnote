@@ -38,6 +38,8 @@ export interface Vault {
   list(dirPath: string): Promise<VaultEntry[]>;
   /** 文件不存在时 reject */
   read(path: string): Promise<string>;
+  /** 文件不存在时 reject；用于图片等二进制预览 */
+  readBinary(path: string): Promise<Uint8Array>;
   /** 文件不存在则创建（父目录必须已存在） */
   write(path: string, content: string): Promise<void>;
   /** 不存在返回 null */
@@ -120,6 +122,10 @@ export class MemoryVault extends Events<VaultEvents> implements Vault {
     const file = this.files.get(path);
     if (!file) throw new Error(`文件不存在: "${path}"`);
     return file.content;
+  }
+
+  async readBinary(path: string): Promise<Uint8Array> {
+    return new TextEncoder().encode(await this.read(path));
   }
 
   async write(path: string, content: string): Promise<void> {

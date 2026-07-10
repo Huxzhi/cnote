@@ -1,5 +1,6 @@
 import { mountViews } from './views.ts';
 import { Events } from '../events.ts';
+import { View } from './view.ts';
 import type { IconNode } from 'lucide';
 
 // =====================================================================
@@ -416,14 +417,7 @@ export interface LeafHandle {
   setTitle(title: string): void;
 }
 
-export interface ViewInstance {
-  el: HTMLElement;
-  setState?(state: unknown): void;
-  getState?(): unknown;
-  destroy?(): void;
-}
-
-export type ViewFactory = (leaf: LeafHandle) => ViewInstance;
+export type ViewFactory = (leaf: LeafHandle) => View;
 
 export interface CreateLeafOptions {
   type: string;
@@ -459,7 +453,7 @@ export class Workspace extends Events<WorkspaceEvents> {
   private storage: StorageLike;
   private root: RootState;
   private factories = new Map<string, ViewFactory>();
-  private instances = new Map<string, ViewInstance>();
+  private instances = new Map<string, View>();
   private lastActiveTabs: Record<RegionKind, string | null> = { left: null, main: null, right: null };
   private statusText = { left: '', right: '' };
   private ribbonActions: RibbonAction[] = [];
@@ -512,7 +506,7 @@ export class Workspace extends Events<WorkspaceEvents> {
 
   // 懒创建：leaf 首次被渲染为活动 tab 时由视图层调用。返回 null 表示该
   // 类型未注册（视图层据此渲染占位内容）。
-  getOrCreateViewInstance(leafId: string): ViewInstance | null {
+  getOrCreateViewInstance(leafId: string): View | null {
     const existing = this.instances.get(leafId);
     if (existing) return existing;
     const leafNode = this.getLeaf(leafId);
@@ -526,14 +520,15 @@ export class Workspace extends Events<WorkspaceEvents> {
     };
     const instance = factory(handle);
     this.instances.set(leafId, instance);
-    instance.setState?.(leafNode.view.state);
+    instance.setState(leafNode.view.state);
+    instance.onOpen();
     return instance;
   }
 
   private destroyInstance(leafId: string): void {
     const instance = this.instances.get(leafId);
     if (!instance) return;
-    instance.destroy?.();
+    instance.destroy();
     this.instances.delete(leafId);
   }
 
@@ -625,10 +620,22 @@ export class Workspace extends Events<WorkspaceEvents> {
   }
 
   setLeafTitle(leafId: string, title: string): void {
+    this.updateLeafView(leafId, { title });
+  }
+
+  /** 更新已打开 leaf 的持久化 view 数据，并同步已创建的运行时实例。 */
+  updateLeafView(leafId: string, patch: Partial<LeafView>): void {
     const kind = this.findLeafRegion(leafId);
     if (!kind) return;
+    const previous = this.getLeaf(leafId);
+    if (!previous) return;
     const ws = getActiveWorkspace(this.root);
-    ws[kind].root = updateLeaf(ws[kind].root, leafId, { title });
+    ws[kind].root = updateLeaf(ws[kind].root, leafId, patch);
+    if (patch.type !== undefined && patch.type !== previous.view.type) {
+      this.destroyInstance(leafId);
+    } else if ('state' in patch) {
+      this.instances.get(leafId)?.setState(patch.state);
+    }
     this.commit(true, [kind]);
   }
 
@@ -671,10 +678,11 @@ export class Workspace extends Events<WorkspaceEvents> {
   private harvestViewStates(): void {
     const ws = getActiveWorkspace(this.root);
     for (const [leafId, instance] of this.instances) {
-      if (!instance.getState) continue;
+      const state = instance.getState();
+      if (state === undefined) continue;
       const kind = this.findLeafRegion(leafId);
       if (!kind) continue;
-      ws[kind].root = updateLeaf(ws[kind].root, leafId, { state: instance.getState() });
+      ws[kind].root = updateLeaf(ws[kind].root, leafId, { state });
     }
   }
 

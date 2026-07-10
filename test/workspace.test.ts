@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { View } from '../src/workspace/view.ts';
 import {
   createLeaf,
   createTabs,
@@ -201,10 +202,14 @@ function makeWs() {
   return { ws: new Workspace(storage), storage };
 }
 
+function makeView(leaf, hooks = {}) {
+  return new View(leaf, {} as HTMLElement, hooks);
+}
+
 test('registerView rejects duplicate types', () => {
   const { ws } = makeWs();
-  ws.registerView('markdown', () => ({ el: {} }));
-  assert.throws(() => ws.registerView('markdown', () => ({ el: {} })));
+  ws.registerView('markdown', (leaf) => makeView(leaf));
+  assert.throws(() => ws.registerView('markdown', (leaf) => makeView(leaf)));
 });
 
 test('createLeaf default: appended to main active group and activated; emits active-leaf-change', () => {
@@ -255,7 +260,7 @@ test('setActiveLeaf activates the tab, expands a collapsed sidebar, emits', () =
 test('closeLeaf destroys the instance and removes the leaf; last leaf is a no-op', () => {
   const { ws } = makeWs();
   let destroyed = 0;
-  ws.registerView('markdown', () => ({ el: {}, destroy: () => { destroyed += 1; } }));
+  ws.registerView('markdown', (leaf) => makeView(leaf, { onClose: () => { destroyed += 1; } }));
   const id = ws.createLeaf({ type: 'markdown', title: 'a' });
   ws.getOrCreateViewInstance(id);
   ws.closeLeaf(id);
@@ -276,13 +281,29 @@ test('setLeafTitle updates the leaf and persists', () => {
   assert.equal(reloaded.getLeaf(id).view.title, 'new');
 });
 
+test('updateLeafView updates persisted state and an existing view instance', () => {
+  const { ws } = makeWs();
+  const states = [];
+  let destroyed = 0;
+  ws.registerView('markdown', (leaf) => makeView(leaf, {
+    setState: (state) => states.push(state),
+    onClose: () => { destroyed += 1 },
+  }));
+  const id = ws.createLeaf({ type: 'markdown', title: 'a.md', state: { path: 'a.md' } });
+  ws.getOrCreateViewInstance(id);
+  ws.updateLeafView(id, { type: 'image', title: 'a.png', state: { path: 'a.png' } });
+  assert.deepEqual(ws.getLeaf(id).view, { type: 'image', title: 'a.png', state: { path: 'a.png' } });
+  assert.deepEqual(states, [{ path: 'a.md' }]);
+  assert.equal(destroyed, 1);
+});
+
 test('getOrCreateViewInstance: lazy, cached, calls setState, null when unregistered', () => {
   const { ws } = makeWs();
   const stateCalls = [];
   let created = 0;
   ws.registerView('markdown', (handle) => {
     created += 1;
-    return { el: {}, setState: (s) => stateCalls.push([handle.id, s]) };
+    return makeView(handle, { setState: (s) => stateCalls.push([handle.id, s]) });
   });
   const id = ws.createLeaf({ type: 'markdown', title: 'a', state: { f: 1 } });
   const inst1 = ws.getOrCreateViewInstance(id);
@@ -300,7 +321,7 @@ test('LeafHandle getTitle/setTitle work through the tree', () => {
   let handleRef;
   ws.registerView('markdown', (handle) => {
     handleRef = handle;
-    return { el: {} };
+    return makeView(handle);
   });
   const id = ws.createLeaf({ type: 'markdown', title: 't1' });
   ws.getOrCreateViewInstance(id);
@@ -312,7 +333,7 @@ test('LeafHandle getTitle/setTitle work through the tree', () => {
 test('persistence harvests getState from instantiated views on commit', () => {
   const { ws, storage } = makeWs();
   let current = { pos: 1 };
-  ws.registerView('markdown', () => ({ el: {}, getState: () => current }));
+  ws.registerView('markdown', (leaf) => makeView(leaf, { getState: () => current }));
   const id = ws.createLeaf({ type: 'markdown', title: 'a', state: { pos: 0 } });
   ws.getOrCreateViewInstance(id);
   current = { pos: 42 };
@@ -413,7 +434,7 @@ test('setSidebarWidth clamps; toggleSidebar flips; setRibbonItemHidden persists;
 test('workspace management: add/switch/delete; switching destroys view instances', () => {
   const { ws } = makeWs();
   let destroyed = 0;
-  ws.registerView('x', () => ({ el: {}, destroy: () => { destroyed += 1; } }));
+  ws.registerView('x', (leaf) => makeView(leaf, { onClose: () => { destroyed += 1; } }));
   const id = ws.createLeaf({ type: 'x', title: 'a' });
   ws.getOrCreateViewInstance(id);
 
@@ -433,7 +454,7 @@ test('workspace management: add/switch/delete; switching destroys view instances
 
 test('switching workspaces harvests view states before destroying instances', () => {
   const { ws } = makeWs();
-  ws.registerView('x', () => ({ el: {}, getState: () => ({ pos: 7 }) }));
+  ws.registerView('x', (leaf) => makeView(leaf, { getState: () => ({ pos: 7 }) }));
   const id = ws.createLeaf({ type: 'x', title: 'a', state: { pos: 0 } });
   ws.getOrCreateViewInstance(id);
   ws.addWorkspace('work');
@@ -483,7 +504,7 @@ test('registerView emits a non-persisting full layout-change', () => {
   const savedBefore = storage.getItem(STORAGE_KEY);
   const changes = [];
   ws.on('layout-change', (c) => changes.push(c.parts));
-  ws.registerView('late-view', () => ({ el: {} }));
+  ws.registerView('late-view', (leaf) => makeView(leaf));
   assert.equal(changes.at(-1), 'all');
   assert.equal(storage.getItem(STORAGE_KEY), savedBefore);
 });
@@ -491,14 +512,14 @@ test('registerView emits a non-persisting full layout-change', () => {
 test('unregisterView destroys instances and falls back to placeholder until re-registered', () => {
   const { ws } = makeWs();
   let destroyed = 0;
-  ws.registerView('x', () => ({ el: {}, destroy: () => { destroyed += 1; } }));
+  ws.registerView('x', (leaf) => makeView(leaf, { onClose: () => { destroyed += 1; } }));
   const id = ws.createLeaf({ type: 'x', title: 'a' });
   assert.ok(ws.getOrCreateViewInstance(id));
   ws.unregisterView('x');
   assert.equal(destroyed, 1);
   assert.equal(ws.getOrCreateViewInstance(id), null);
   ws.unregisterView('x'); // 幂等：未注册时静默
-  ws.registerView('x', () => ({ el: {} }));
+  ws.registerView('x', (leaf) => makeView(leaf));
   assert.ok(ws.getOrCreateViewInstance(id)); // 重新注册后升级回来
 });
 

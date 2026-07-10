@@ -1,14 +1,32 @@
-import { markdown } from '@codemirror/lang-markdown'
-import { oneDark } from '@codemirror/theme-one-dark'
+import { syntaxHighlighting } from '@codemirror/language'
 import { EditorView, basicSetup } from 'codemirror'
 import type { Vault } from '../../../vault/vault.ts'
 import type { ViewFactory, Workspace } from '../../../workspace/workspace.ts'
+import { View } from '../../../workspace/view.ts'
+import type { FileMeta } from '../../../metadata/types.ts'
+import type { LinkResolution } from '../../../metadata/metadataCache.ts'
+import { createEditorCompletion } from './cm6/editorCompletion.ts'
+import {
+  createEmbedPreviewPlugin,
+  embedTheme,
+  refreshEmbedPreviews,
+} from './cm6/embedExtension.ts'
+import { frontmatterField } from './cm6/frontmatterField.ts'
+import { headingsField } from './cm6/headingsField.ts'
+import { inlineTagsField, inlineTagDecoField } from './cm6/inlineTagsField.ts'
+import { livePreviewExtension } from './cm6/livePreviewExtension.ts'
+import { outLinksField } from './cm6/outLinksField.ts'
+import { darkHighlightStyle, darkTheme } from './cm6/cmTheme.ts'
+import { markdownSyntaxExtension } from './parseMarkdown.ts'
 
 export interface EditorContext {
   getVault(): Vault | null
+  getFileMetas(): Record<string, FileMeta>
+  resolveLink(target: string): LinkResolution
   workspace: Workspace
+  onMetadataChanged(cb: () => void): () => void
   /** vault 打开/切换后通知（用于恢复布局时 vault 迟到的场景） */
-  onVaultChanged(cb: () => void): void
+  onVaultChanged(cb: () => void): () => void
 }
 
 interface MarkdownLeafState {
@@ -18,7 +36,7 @@ interface MarkdownLeafState {
 // Markdown 编辑视图：CodeMirror 6 + 防抖自动保存。
 // 内容只存在 vault 里，工作区持久化的 leaf state 仅存 { path }。
 export function createMarkdownEditorView(ctx: EditorContext): ViewFactory {
-  return () => {
+  return (leaf) => {
     const el = document.createElement('div')
     el.className = 'markdown-editor'
     const message = document.createElement('div')
@@ -29,6 +47,9 @@ export function createMarkdownEditorView(ctx: EditorContext): ViewFactory {
     let cm: EditorView | null = null
     let saveTimer: number | null = null
     let loadVersion = 0
+    const unwatchMetadata = ctx.onMetadataChanged(() => {
+      cm?.dispatch({ effects: refreshEmbedPreviews.of(undefined) })
+    })
 
     function showMessage(text: string): void {
       message.textContent = text
@@ -84,10 +105,27 @@ export function createMarkdownEditorView(ctx: EditorContext): ViewFactory {
       if (!cm) {
         cm = new EditorView({
           doc: content,
+          selection: { anchor: content.length },
           extensions: [
             basicSetup,
-            markdown(),
-            oneDark,
+            [
+              markdownSyntaxExtension,
+              syntaxHighlighting(darkHighlightStyle),
+              darkTheme,
+              frontmatterField,
+              inlineTagsField,
+              inlineTagDecoField,
+              headingsField,
+              outLinksField,
+              livePreviewExtension,
+              createEmbedPreviewPlugin({
+                getVault: () => ctx.getVault(),
+                resolveLink: (target) => ctx.resolveLink(target),
+              }),
+              embedTheme,
+              createEditorCompletion(() => ctx.getFileMetas()),
+              EditorView.lineWrapping,
+            ],
             EditorView.updateListener.of((update) => {
               if (update.docChanged) armSave()
             }),
@@ -97,18 +135,19 @@ export function createMarkdownEditorView(ctx: EditorContext): ViewFactory {
       } else {
         cm.dispatch({
           changes: { from: 0, to: cm.state.doc.length, insert: content },
+          selection: { anchor: content.length },
+          scrollIntoView: true,
         })
         cancelPendingSave() // 载入不算编辑
       }
     }
 
-    ctx.onVaultChanged(() => {
+    const unwatchVault = ctx.onVaultChanged(() => {
       // 恢复布局时 vault 可能迟到；就绪后补一次加载
       if (!cm && path !== '') void load(path)
     })
 
-    return {
-      el,
+    return new View(leaf, el, {
       setState(state: unknown) {
         const s = state as MarkdownLeafState | null
         if (s && typeof s.path === 'string' && s.path !== '') void load(s.path)
@@ -117,13 +156,15 @@ export function createMarkdownEditorView(ctx: EditorContext): ViewFactory {
       getState() {
         return { path }
       },
-      destroy() {
+      onClose() {
+        unwatchMetadata()
+        unwatchVault()
         if (saveTimer !== null) {
           cancelPendingSave()
           void save() // 有未落盘的编辑才冲刷
         }
         cm?.destroy()
       },
-    }
+    })
   }
 }

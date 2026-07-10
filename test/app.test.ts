@@ -42,14 +42,41 @@ test('openFile dedupes; openViewTab dedupes', () => {
   assert.equal(ws.listLeaves().filter((l) => l.view.type === 'settings').length, 1);
 });
 
-test('renaming an open file moves its leaf; deleting closes it', async () => {
+test('openFile routes registered extensions to their view type', () => {
   const { ws, app } = makeApp();
-  const vault = new MemoryVault({ 'a.md': 'A', 'b.md': 'B' });
+  const unregister = app.registerFileViewType('png', 'image');
+
+  app.openFile('photo.png');
+  app.openFile('photo.png');
+  app.openFile('note.md');
+
+  assert.equal(ws.listLeaves().filter((l) => l.view.type === 'image').length, 1);
+  assert.deepEqual(
+    ws.listLeaves().filter((l) => l.view.type === 'image').map((l) => l.view.state?.path),
+    ['photo.png'],
+  );
+  assert.deepEqual(markdownPaths(ws), ['note.md']);
+
+  unregister();
+  app.openFile('other.png');
+  assert.deepEqual(markdownPaths(ws), ['note.md', 'other.png']);
+});
+
+test('renaming open files updates their leaves in place; deleting closes them', async () => {
+  const { ws, app } = makeApp();
+  const vault = new MemoryVault({ 'a.md': 'A', 'b.md': 'B', 'dir/note.md': 'N' });
   app.setVault(vault);
   app.openFile('a.md');
+  const aLeaf = ws.listLeaves().find((leaf) => leaf.view.state?.path === 'a.md');
   await vault.rename('a.md', 'c.md');
   assert.deepEqual(markdownPaths(ws), ['c.md']);
+  assert.equal(ws.listLeaves().find((leaf) => leaf.view.state?.path === 'c.md')?.id, aLeaf?.id);
+
+  app.openFile('dir/note.md');
+  await vault.rename('dir', 'renamed');
+  assert.ok(ws.listLeaves().some((leaf) => leaf.view.state?.path === 'renamed/note.md'));
+
   app.openFile('b.md');
   await vault.remove('b.md');
-  assert.deepEqual(markdownPaths(ws), ['c.md']);
+  assert.ok(!ws.listLeaves().some((leaf) => leaf.view.state?.path === 'b.md'));
 });

@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Workspace } from '../src/workspace/workspace.ts';
+import { View } from '../src/workspace/view.ts';
 import { App } from '../src/app.ts';
 import { Plugin, PluginManager, PLUGINS_STORAGE_KEY } from '../src/plugins/plugins.ts';
+import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.ts';
 
 class MemoryStorage {
   store = new Map();
@@ -48,7 +50,7 @@ test('enable is idempotent; disable cleans registered views and event subscripti
   class P extends Plugin {
     static manifest = { id: 'p', name: 'P', description: '' };
     onload() {
-      this.registerView('pv', () => ({ el: {} }));
+      this.registerView('pv', (leaf) => new View(leaf, {} as HTMLElement));
       this.register(this.app.workspace.on('layout-change', () => { layoutEvents += 1; }));
     }
   }
@@ -140,4 +142,24 @@ test('disposeAll unloads active plugins without touching persisted enabled-state
   assert.equal(unloads, 1);
   assert.equal(m.isEnabled('c'), false);
   assert.equal(storage.getItem(PLUGINS_STORAGE_KEY), null); // disposeAll 不写存储
+});
+
+test('core editor plugin exposes markdown parse API and unregisters it on dispose', async () => {
+  const { app } = makeApp();
+  const m = new PluginManager(app, new MemoryStorage(), [], [MarkdownEditorPlugin]);
+
+  assert.equal(app.getPluginApi('markdown-editor'), null);
+  await m.loadInitial();
+
+  const api = app.getPluginApi('markdown-editor');
+  assert.ok(api);
+  const parsed = api.parseMarkdown('# 标题\n\n#tag [[Note#Part|显示名]]\n- [ ] task');
+  assert.deepEqual(parsed.inlineTags, ['tag']);
+  assert.equal(parsed.outLinks[0].target, 'Note.md');
+  assert.equal(parsed.outLinks[0].anchor, 'Part');
+  assert.equal(parsed.outLinks[0].alias, '显示名');
+  assert.equal(parsed.lists[0].task, true);
+
+  m.disposeAll();
+  assert.equal(app.getPluginApi('markdown-editor'), null);
 });

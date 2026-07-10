@@ -106,6 +106,12 @@ class FsAccessVault extends Events<VaultEvents> implements Vault {
     return file.text();
   }
 
+  async readBinary(path: string): Promise<Uint8Array> {
+    const fh = await this.fileHandle(path);
+    const file = await fh.getFile();
+    return new Uint8Array(await file.arrayBuffer());
+  }
+
   async write(path: string, content: string): Promise<void> {
     const existed = (await this.stat(path)) !== null;
     const fh = await this.fileHandle(path, true);
