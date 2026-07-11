@@ -1,10 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Workspace } from '../src/workspace/workspace.ts';
-import { View } from '../src/workspace/view.ts';
-import { App } from '../src/app.ts';
+import { View } from '../src/workspace/View.ts';
+import { App } from '../src/App.ts';
 import { Plugin, PluginManager, PLUGINS_STORAGE_KEY } from '../src/plugins/plugins.ts';
 import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.ts';
+
+globalThis.document ??= {
+  createElement: () => ({ className: '' }),
+};
 
 class MemoryStorage {
   store = new Map();
@@ -50,7 +54,7 @@ test('enable is idempotent; disable cleans registered views and event subscripti
   class P extends Plugin {
     static manifest = { id: 'p', name: 'P', description: '' };
     onload() {
-      this.registerView('pv', (leaf) => new View(leaf, {} as HTMLElement));
+      this.registerView('pv', (leaf) => new View(leaf));
       this.register(this.app.workspace.on('layout-change', () => { layoutEvents += 1; }));
     }
   }

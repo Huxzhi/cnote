@@ -1,5 +1,5 @@
 import { Plugin } from '../../plugins.ts'
-import { createMarkdownEditorView } from './editorView.ts'
+import { MarkdownView } from './editorView.ts'
 import {
   createMarkdownParser,
   parseFromState,
@@ -22,7 +22,7 @@ export class MarkdownEditorPlugin extends Plugin {
     })
     this.registerView(
       'markdown',
-      createMarkdownEditorView({
+      (leaf) => new MarkdownView(leaf, {
         getVault: () => this.app.getVault(),
         getFileMetas: () => this.app.metadataCache.getFileMetas(),
         resolveLink: (target) => this.app.metadataCache.resolveLink(target),

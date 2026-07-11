@@ -1,19 +1,13 @@
+import type { App } from '../App.ts'
 import { Events } from '../events.ts'
-import type { App } from '../app.ts'
-import type { FileStat, Vault, VaultEntry } from '../vault/vault.ts'
-import { basename } from '../vault/vault.ts'
-import type {
-  FileMeta,
-  ListItem,
-  WikiLinkInfo,
-} from './types.ts'
-import {
-  parseFrontmatter,
-} from '../plugins/core/editor/parseFrontmatter.ts'
+import { parseFrontmatter } from '../plugins/core/editor/parseFrontmatter.ts'
 import type {
   MarkdownEditorApi,
   MarkdownParser,
 } from '../plugins/core/editor/parseMarkdown.ts'
+import type { FileStat, Vault, VaultEntry } from '../vault/vault.ts'
+import { basename } from '../vault/vault.ts'
+import type { FileMeta, ListItem, WikiLinkInfo } from './types.ts'
 
 export interface CachedFile {
   path: string
@@ -78,7 +72,10 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.unsubscribers = [
       vault.on('create', (path) => void this.refreshPath(path)),
       vault.on('modify', (path) => void this.refreshPath(path)),
-      vault.on('rename', (oldPath, newPath) => void this.renamePath(oldPath, newPath)),
+      vault.on(
+        'rename',
+        (oldPath, newPath) => void this.renamePath(oldPath, newPath),
+      ),
       vault.on('delete', (path) => this.deletePath(path)),
     ]
   }
@@ -151,13 +148,17 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (!raw) return { kind: 'missing' }
     const withoutAnchor = raw.split('#', 1)[0]
     const candidates = new Map<string, LinkCandidate>()
-    const add = (paths: Iterable<string> | undefined, via: LinkCandidate['via']) => {
+    const add = (
+      paths: Iterable<string> | undefined,
+      via: LinkCandidate['via'],
+    ) => {
       if (!paths) return
       for (const path of paths) candidates.set(path, { path, via })
     }
 
     const exactPath = this.canonicalMarkdownPath(withoutAnchor)
-    if (this.files.has(exactPath)) return { kind: 'resolved', path: exactPath, via: 'path' }
+    if (this.files.has(exactPath))
+      return { kind: 'resolved', path: exactPath, via: 'path' }
 
     add(this.byStem.get(normalizeKey(withoutAnchor)), 'stem')
     add(this.byName.get(normalizeKey(withoutAnchor)), 'filename')
@@ -165,22 +166,32 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       const only = [...candidates.values()][0]
       return { kind: 'resolved', path: only.path, via: only.via }
     }
-    if (candidates.size > 1) return { kind: 'ambiguous', candidates: [...candidates.values()] }
+    if (candidates.size > 1)
+      return { kind: 'ambiguous', candidates: [...candidates.values()] }
 
     add(this.byAlias.get(normalizeKey(withoutAnchor)), 'alias')
     if (candidates.size === 1) {
       const only = [...candidates.values()][0]
       return { kind: 'resolved', path: only.path, via: only.via }
     }
-    if (candidates.size > 1) return { kind: 'ambiguous', candidates: [...candidates.values()] }
+    if (candidates.size > 1)
+      return { kind: 'ambiguous', candidates: [...candidates.values()] }
     return { kind: 'missing' }
   }
 
   private createParser(): MarkdownParser | null {
-    return this.app.getPluginApi<MarkdownEditorApi>(MARKDOWN_EDITOR_API_ID)?.createParser() ?? null
+    return (
+      this.app
+        .getPluginApi<MarkdownEditorApi>(MARKDOWN_EDITOR_API_ID)
+        ?.createParser() ?? null
+    )
   }
 
   private async refreshPath(path: string): Promise<void> {
+    if (isHiddenPath(path)) {
+      this.deletePath(path)
+      return
+    }
     const vault = this.vault
     const parser = this.createParser()
     if (!vault || !parser) return
@@ -210,7 +221,10 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   ): Promise<void> {
     const file = this.buildCachedFile(path, stat)
     const previous = this.files.get(path)
-    if (previous?.versionKey === file.versionKey && this.markdown.has(path) === isMarkdownPath(path)) {
+    if (
+      previous?.versionKey === file.versionKey &&
+      this.markdown.has(path) === isMarkdownPath(path)
+    ) {
       return
     }
 
@@ -234,7 +248,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
         lists: parsed.lists,
       }
       this.markdown.set(path, md)
-      for (const alias of aliases) this.addToMap(this.byAlias, normalizeKey(alias), path)
+      for (const alias of aliases)
+        this.addToMap(this.byAlias, normalizeKey(alias), path)
     }
   }
 
@@ -257,7 +272,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     }
     const md = this.markdown.get(path)
     if (md) {
-      for (const alias of md.aliases) this.removeFromMap(this.byAlias, normalizeKey(alias), path)
+      for (const alias of md.aliases)
+        this.removeFromMap(this.byAlias, normalizeKey(alias), path)
       this.markdown.delete(path)
     }
   }
@@ -279,8 +295,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     const out: VaultEntry[] = []
     for (const entry of await vault.list(dir)) {
       out.push(entry)
-      if (entry.kind === 'folder' && !isHiddenConfigPath(entry.path)) {
-        out.push(...await this.walk(vault, entry.path))
+      if (entry.kind === 'folder' && !isHiddenPath(entry.path)) {
+        out.push(...(await this.walk(vault, entry.path)))
       }
     }
     return out
@@ -307,13 +323,21 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     return target.endsWith('.md') ? target : `${target}.md`
   }
 
-  private addToMap(map: Map<string, Set<string>>, key: string, path: string): void {
+  private addToMap(
+    map: Map<string, Set<string>>,
+    key: string,
+    path: string,
+  ): void {
     const set = map.get(key) ?? new Set<string>()
     set.add(path)
     map.set(key, set)
   }
 
-  private removeFromMap(map: Map<string, Set<string>>, key: string, path: string): void {
+  private removeFromMap(
+    map: Map<string, Set<string>>,
+    key: string,
+    path: string,
+  ): void {
     const set = map.get(key)
     if (!set) return
     set.delete(path)
@@ -325,8 +349,8 @@ function isMarkdownPath(path: string): boolean {
   return path.toLowerCase().endsWith('.md')
 }
 
-function isHiddenConfigPath(path: string): boolean {
-  return path === '.cnote' || path.startsWith('.cnote/')
+function isHiddenPath(path: string): boolean {
+  return path.split('/').some((segment) => segment.startsWith('.'))
 }
 
 function normalizeKey(value: string): string {
@@ -334,7 +358,15 @@ function normalizeKey(value: string): string {
 }
 
 function extractAliases(value: unknown): string[] {
-  if (Array.isArray(value)) return value.map(String).map((s) => s.trim()).filter(Boolean)
-  if (typeof value === 'string') return value.split(',').map((s) => s.trim()).filter(Boolean)
+  if (Array.isArray(value))
+    return value
+      .map(String)
+      .map((s) => s.trim())
+      .filter(Boolean)
+  if (typeof value === 'string')
+    return value
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
   return []
 }

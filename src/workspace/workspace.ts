@@ -1,46 +1,62 @@
-import { mountViews } from './views.ts';
-import { Events } from '../events.ts';
-import { View } from './view.ts';
-import type { IconNode } from 'lucide';
+import type { IconNode } from 'lucide'
+import { Events } from '../events.ts'
+import { View } from './View.ts'
+import { mountViews } from './views.ts'
 
 // =====================================================================
 // 树模型（纯函数）— split / tabs / leaf 递归布局树，不含任何 DOM
 // =====================================================================
 
-export type Direction = 'horizontal' | 'vertical';
-export type Edge = 'top' | 'bottom' | 'left' | 'right';
+export type Direction = 'horizontal' | 'vertical'
+export type Edge = 'top' | 'bottom' | 'left' | 'right'
 
-export interface LeafView {
-  type: string;
-  title: string;
-  state: unknown;
+/** 可持久化的 View 描述；运行时 View 实例不进入布局状态。 */
+export interface ViewState {
+  type: string
+  title: string
+  state: unknown
 }
 
+/** WorkspaceLeaf.setViewState 接受的运行时状态，接近 Obsidian ViewState。 */
+export interface OpenViewState {
+  type: string
+  state?: unknown
+  title?: string
+  active?: boolean
+  pinned?: boolean
+  group?: string | null
+}
+
+/** @deprecated 使用 ViewState。 */
+export type LeafView = ViewState
+
 export interface LeafNode {
-  id: string;
-  type: 'leaf';
-  view: LeafView;
+  id: string
+  type: 'leaf'
+  view: ViewState
+  pinned?: boolean
+  group?: string
 }
 
 export interface TabsNode {
-  id: string;
-  type: 'tabs';
-  children: LeafNode[];
-  activeId: string;
+  id: string
+  type: 'tabs'
+  children: LeafNode[]
+  activeId: string
 }
 
 export interface SplitNode {
-  id: string;
-  type: 'split';
-  direction: Direction;
-  children: PaneNode[];
-  sizes: number[];
+  id: string
+  type: 'split'
+  direction: Direction
+  children: PaneNode[]
+  sizes: number[]
 }
 
-export type PaneNode = SplitNode | TabsNode;
+export type PaneNode = SplitNode | TabsNode
 
-export function createLeaf(view: LeafView): LeafNode {
-  return { id: crypto.randomUUID(), type: 'leaf', view: { ...view } };
+export function createLeaf(view: ViewState): LeafNode {
+  return { id: crypto.randomUUID(), type: 'leaf', view: { ...view } }
 }
 
 export function createTabs(leaves: LeafNode[]): TabsNode {
@@ -49,71 +65,80 @@ export function createTabs(leaves: LeafNode[]): TabsNode {
     type: 'tabs',
     children: leaves,
     activeId: leaves[0]?.id ?? '',
-  };
+  }
 }
 
-export function createSplit(direction: Direction, children: PaneNode[]): SplitNode {
-  const count = children.length;
+export function createSplit(
+  direction: Direction,
+  children: PaneNode[],
+): SplitNode {
+  const count = children.length
   return {
     id: crypto.randomUUID(),
     type: 'split',
     direction,
     children,
     sizes: children.map(() => 1 / count),
-  };
+  }
 }
 
 export function findTabsNode(root: PaneNode, tabsId: string): TabsNode | null {
-  if (root.type === 'tabs') return root.id === tabsId ? root : null;
+  if (root.type === 'tabs') return root.id === tabsId ? root : null
   for (const child of root.children) {
-    const found = findTabsNode(child, tabsId);
-    if (found) return found;
+    const found = findTabsNode(child, tabsId)
+    if (found) return found
   }
-  return null;
+  return null
 }
 
 export function findLeafOwner(root: PaneNode, leafId: string): TabsNode | null {
   if (root.type === 'tabs') {
-    return root.children.some((leaf) => leaf.id === leafId) ? root : null;
+    return root.children.some((leaf) => leaf.id === leafId) ? root : null
   }
   for (const child of root.children) {
-    const found = findLeafOwner(child, leafId);
-    if (found) return found;
+    const found = findLeafOwner(child, leafId)
+    if (found) return found
   }
-  return null;
+  return null
 }
 
 export function findLeaf(root: PaneNode, leafId: string): LeafNode | null {
-  const owner = findLeafOwner(root, leafId);
-  return owner ? (owner.children.find((leaf) => leaf.id === leafId) ?? null) : null;
+  const owner = findLeafOwner(root, leafId)
+  return owner
+    ? (owner.children.find((leaf) => leaf.id === leafId) ?? null)
+    : null
 }
 
 // Splits are never empty (removal prunes them), so depth-first descent
 // always terminates at a tabs node.
 export function findFirstTabs(root: PaneNode): TabsNode {
-  return root.type === 'tabs' ? root : findFirstTabs(root.children[0]);
+  return root.type === 'tabs' ? root : findFirstTabs(root.children[0])
 }
 
 export function removeLeaf(root: PaneNode, leafId: string): PaneNode | null {
   if (root.type === 'tabs') {
-    const children = root.children.filter((leaf) => leaf.id !== leafId);
-    if (children.length === 0) return null;
-    const activeId = root.activeId === leafId ? children[0].id : root.activeId;
-    return { ...root, children, activeId };
+    const children = root.children.filter((leaf) => leaf.id !== leafId)
+    if (children.length === 0) return null
+    const activeId = root.activeId === leafId ? children[0].id : root.activeId
+    return { ...root, children, activeId }
   }
-  const newChildren: PaneNode[] = [];
-  const newSizes: number[] = [];
+  const newChildren: PaneNode[] = []
+  const newSizes: number[] = []
   root.children.forEach((child, i) => {
-    const result = removeLeaf(child, leafId);
+    const result = removeLeaf(child, leafId)
     if (result) {
-      newChildren.push(result);
-      newSizes.push(root.sizes[i]);
+      newChildren.push(result)
+      newSizes.push(root.sizes[i])
     }
-  });
-  if (newChildren.length === 0) return null;
-  if (newChildren.length === 1) return newChildren[0];
-  const total = newSizes.reduce((a, b) => a + b, 0);
-  return { ...root, children: newChildren, sizes: newSizes.map((s) => s / total) };
+  })
+  if (newChildren.length === 0) return null
+  if (newChildren.length === 1) return newChildren[0]
+  const total = newSizes.reduce((a, b) => a + b, 0)
+  return {
+    ...root,
+    children: newChildren,
+    sizes: newSizes.map((s) => s / total),
+  }
 }
 
 export function insertLeafIntoTabs(
@@ -123,15 +148,17 @@ export function insertLeafIntoTabs(
   index: number,
 ): PaneNode {
   if (root.type === 'tabs') {
-    if (root.id !== tabsId) return root;
-    const children = [...root.children];
-    children.splice(index, 0, leaf);
-    return { ...root, children, activeId: leaf.id };
+    if (root.id !== tabsId) return root
+    const children = [...root.children]
+    children.splice(index, 0, leaf)
+    return { ...root, children, activeId: leaf.id }
   }
   return {
     ...root,
-    children: root.children.map((child) => insertLeafIntoTabs(child, tabsId, leaf, index)),
-  };
+    children: root.children.map((child) =>
+      insertLeafIntoTabs(child, tabsId, leaf, index),
+    ),
+  }
 }
 
 export function splitTabs(
@@ -141,17 +168,20 @@ export function splitTabs(
   leaf: LeafNode,
 ): PaneNode {
   if (root.type === 'tabs') {
-    if (root.id !== targetTabsId) return root;
-    const direction: Direction = edge === 'left' || edge === 'right' ? 'horizontal' : 'vertical';
-    const newTabs = createTabs([leaf]);
-    const first = edge === 'left' || edge === 'top';
-    const children = first ? [newTabs, root] : [root, newTabs];
-    return createSplit(direction, children);
+    if (root.id !== targetTabsId) return root
+    const direction: Direction =
+      edge === 'left' || edge === 'right' ? 'horizontal' : 'vertical'
+    const newTabs = createTabs([leaf])
+    const first = edge === 'left' || edge === 'top'
+    const children = first ? [newTabs, root] : [root, newTabs]
+    return createSplit(direction, children)
   }
   return {
     ...root,
-    children: root.children.map((child) => splitTabs(child, targetTabsId, edge, leaf)),
-  };
+    children: root.children.map((child) =>
+      splitTabs(child, targetTabsId, edge, leaf),
+    ),
+  }
 }
 
 export function reorderTab(
@@ -161,53 +191,103 @@ export function reorderTab(
   toIndex: number,
 ): PaneNode {
   if (root.type === 'tabs') {
-    if (root.id !== tabsId) return root;
-    const fromIndex = root.children.findIndex((leaf) => leaf.id === leafId);
-    if (fromIndex === -1) return root;
-    const children = [...root.children];
-    const [moved] = children.splice(fromIndex, 1);
-    const adjustedIndex = toIndex > fromIndex ? toIndex - 1 : toIndex;
-    children.splice(adjustedIndex, 0, moved);
-    return { ...root, children };
+    if (root.id !== tabsId) return root
+    const fromIndex = root.children.findIndex((leaf) => leaf.id === leafId)
+    if (fromIndex === -1) return root
+    const children = [...root.children]
+    const [moved] = children.splice(fromIndex, 1)
+    const adjustedIndex = toIndex > fromIndex ? toIndex - 1 : toIndex
+    children.splice(adjustedIndex, 0, moved)
+    return { ...root, children }
   }
-  return { ...root, children: root.children.map((child) => reorderTab(child, tabsId, leafId, toIndex)) };
+  return {
+    ...root,
+    children: root.children.map((child) =>
+      reorderTab(child, tabsId, leafId, toIndex),
+    ),
+  }
 }
 
-export function resizeSplit(root: PaneNode, splitId: string, sizes: number[]): PaneNode {
+export function resizeSplit(
+  root: PaneNode,
+  splitId: string,
+  sizes: number[],
+): PaneNode {
   if (root.type === 'split') {
-    if (root.id === splitId) return { ...root, sizes };
-    return { ...root, children: root.children.map((child) => resizeSplit(child, splitId, sizes)) };
+    if (root.id === splitId) return { ...root, sizes }
+    return {
+      ...root,
+      children: root.children.map((child) =>
+        resizeSplit(child, splitId, sizes),
+      ),
+    }
   }
-  return root;
+  return root
 }
 
-export function activateTab(root: PaneNode, tabsId: string, leafId: string): PaneNode {
+export function activateTab(
+  root: PaneNode,
+  tabsId: string,
+  leafId: string,
+): PaneNode {
   if (root.type === 'tabs') {
-    if (root.id !== tabsId) return root;
-    return { ...root, activeId: leafId };
+    if (root.id !== tabsId) return root
+    return { ...root, activeId: leafId }
   }
-  return { ...root, children: root.children.map((child) => activateTab(child, tabsId, leafId)) };
+  return {
+    ...root,
+    children: root.children.map((child) => activateTab(child, tabsId, leafId)),
+  }
 }
 
 export function collectLeaves(root: PaneNode): LeafNode[] {
-  if (root.type === 'tabs') return [...root.children];
-  return root.children.flatMap((child) => collectLeaves(child));
+  if (root.type === 'tabs') return [...root.children]
+  return root.children.flatMap((child) => collectLeaves(child))
+}
+
+export function collectActiveLeafIds(root: PaneNode): string[] {
+  if (root.type === 'tabs') return root.activeId ? [root.activeId] : []
+  return root.children.flatMap((child) => collectActiveLeafIds(child))
 }
 
 export function updateLeaf(
   root: PaneNode,
   leafId: string,
-  patch: Partial<LeafView>,
+  patch: Partial<ViewState>,
 ): PaneNode {
   if (root.type === 'tabs') {
     return {
       ...root,
       children: root.children.map((leaf) =>
-        leaf.id === leafId ? { ...leaf, view: { ...leaf.view, ...patch } } : leaf,
+        leaf.id === leafId
+          ? { ...leaf, view: { ...leaf.view, ...patch } }
+          : leaf,
       ),
-    };
+    }
   }
-  return { ...root, children: root.children.map((child) => updateLeaf(child, leafId, patch)) };
+  return {
+    ...root,
+    children: root.children.map((child) => updateLeaf(child, leafId, patch)),
+  }
+}
+
+export function updateLeafMeta(
+  root: PaneNode,
+  leafId: string,
+  patch: Pick<LeafNode, 'pinned' | 'group'>,
+): PaneNode {
+  if (root.type === 'tabs') {
+    return {
+      ...root,
+      children: root.children.map((leaf) =>
+        leaf.id === leafId ? { ...leaf, ...patch } : leaf,
+      ),
+    }
+  }
+  return {
+    ...root,
+    children: root.children.map((child) => updateLeafMeta(child, leafId, patch)),
+  }
 }
 
 // =====================================================================
@@ -215,49 +295,53 @@ export function updateLeaf(
 // =====================================================================
 
 export interface RegionState {
-  root: PaneNode;
-  width: number;
-  collapsed: boolean;
+  root: PaneNode
+  width: number
+  collapsed: boolean
 }
 
 export interface RibbonState {
-  hiddenItems: Record<string, boolean>;
+  hiddenItems: Record<string, boolean>
 }
 
 export interface StoredWorkspace {
-  main: RegionState;
-  left: RegionState;
-  right: RegionState;
-  ribbon: RibbonState;
-  mtime: number;
+  main: RegionState
+  left: RegionState
+  right: RegionState
+  ribbon: RibbonState
+  mtime: number
 }
 
 export interface RootState {
-  workspaces: Record<string, StoredWorkspace>;
-  active: string;
+  workspaces: Record<string, StoredWorkspace>
+  active: string
 }
 
 export interface StorageLike {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
 }
 
-export const STORAGE_KEY = 'cnote:workspace';
-export const SIDEBAR_MIN_WIDTH = 200;
-export const SIDEBAR_MAX_WIDTH = 600;
-export const DEFAULT_WORKSPACE_NAME = 'default';
-export const PLACEHOLDER_VIEW_TYPE = 'placeholder';
+export const STORAGE_KEY = 'cnote:workspace'
+export const SIDEBAR_MIN_WIDTH = 200
+export const SIDEBAR_MAX_WIDTH = 600
+export const DEFAULT_WORKSPACE_NAME = 'default'
+export const PLACEHOLDER_VIEW_TYPE = 'placeholder'
 
 export function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max);
+  return Math.min(Math.max(value, min), max)
 }
 
 function placeholderLeaf(title: string): LeafNode {
-  return createLeaf({ type: PLACEHOLDER_VIEW_TYPE, title, state: null });
+  return createLeaf({ type: PLACEHOLDER_VIEW_TYPE, title, state: null })
 }
 
 function buildDefaultRegion(titles: string[], width: number): RegionState {
-  return { root: createTabs(titles.map(placeholderLeaf)), width, collapsed: false };
+  return {
+    root: createTabs(titles.map(placeholderLeaf)),
+    width,
+    collapsed: false,
+  }
 }
 
 function buildDefaultWorkspace(): StoredWorkspace {
@@ -267,28 +351,33 @@ function buildDefaultWorkspace(): StoredWorkspace {
     main: buildDefaultRegion(['Untitled'], 0),
     ribbon: { hiddenItems: {} },
     mtime: 0,
-  };
+  }
 }
 
 export function buildDefaultRootState(): RootState {
   return {
     workspaces: { [DEFAULT_WORKSPACE_NAME]: buildDefaultWorkspace() },
     active: DEFAULT_WORKSPACE_NAME,
-  };
+  }
 }
 
 function isLeafNode(value: unknown): value is LeafNode {
-  if (typeof value !== 'object' || value === null) return false;
-  const v = value as Record<string, unknown>;
-  if (typeof v.id !== 'string' || v.type !== 'leaf') return false;
-  if (typeof v.view !== 'object' || v.view === null) return false;
-  const view = v.view as Record<string, unknown>;
-  return typeof view.type === 'string' && typeof view.title === 'string';
+  if (typeof value !== 'object' || value === null) return false
+  const v = value as Record<string, unknown>
+  if (typeof v.id !== 'string' || v.type !== 'leaf') return false
+  if (typeof v.view !== 'object' || v.view === null) return false
+  const view = v.view as Record<string, unknown>
+  return (
+    typeof view.type === 'string' &&
+    typeof view.title === 'string' &&
+    (v.pinned === undefined || typeof v.pinned === 'boolean') &&
+    (v.group === undefined || typeof v.group === 'string')
+  )
 }
 
 function isTabsNode(value: unknown): value is TabsNode {
-  if (typeof value !== 'object' || value === null) return false;
-  const v = value as Record<string, unknown>;
+  if (typeof value !== 'object' || value === null) return false
+  const v = value as Record<string, unknown>
   return (
     v.type === 'tabs' &&
     typeof v.id === 'string' &&
@@ -296,13 +385,13 @@ function isTabsNode(value: unknown): value is TabsNode {
     v.children.length > 0 &&
     v.children.every(isLeafNode) &&
     typeof v.activeId === 'string'
-  );
+  )
 }
 
 function isPaneNode(value: unknown): value is PaneNode {
-  if (typeof value !== 'object' || value === null) return false;
-  const v = value as Record<string, unknown>;
-  if (v.type === 'tabs') return isTabsNode(value);
+  if (typeof value !== 'object' || value === null) return false
+  const v = value as Record<string, unknown>
+  if (v.type === 'tabs') return isTabsNode(value)
   if (v.type === 'split') {
     return (
       typeof v.id === 'string' &&
@@ -312,21 +401,25 @@ function isPaneNode(value: unknown): value is PaneNode {
       v.children.every(isPaneNode) &&
       Array.isArray(v.sizes) &&
       v.sizes.every((size) => typeof size === 'number')
-    );
+    )
   }
-  return false;
+  return false
 }
 
 function isRegionState(value: unknown): value is RegionState {
-  if (typeof value !== 'object' || value === null) return false;
-  const v = value as Record<string, unknown>;
-  return isPaneNode(v.root) && typeof v.width === 'number' && typeof v.collapsed === 'boolean';
+  if (typeof value !== 'object' || value === null) return false
+  const v = value as Record<string, unknown>
+  return (
+    isPaneNode(v.root) &&
+    typeof v.width === 'number' &&
+    typeof v.collapsed === 'boolean'
+  )
 }
 
 function isStoredWorkspace(value: unknown): value is StoredWorkspace {
-  if (typeof value !== 'object' || value === null) return false;
-  const v = value as Record<string, unknown>;
-  const ribbon = v.ribbon as Record<string, unknown> | null;
+  if (typeof value !== 'object' || value === null) return false
+  const v = value as Record<string, unknown>
+  const ribbon = v.ribbon as Record<string, unknown> | null
   return (
     isRegionState(v.main) &&
     isRegionState(v.left) &&
@@ -335,330 +428,469 @@ function isStoredWorkspace(value: unknown): value is StoredWorkspace {
     ribbon !== null &&
     typeof ribbon.hiddenItems === 'object' &&
     typeof v.mtime === 'number'
-  );
+  )
 }
 
 function isRootState(value: unknown): value is RootState {
-  if (typeof value !== 'object' || value === null) return false;
-  const v = value as Record<string, unknown>;
-  if (typeof v.active !== 'string' || typeof v.workspaces !== 'object' || v.workspaces === null) {
-    return false;
+  if (typeof value !== 'object' || value === null) return false
+  const v = value as Record<string, unknown>
+  if (
+    typeof v.active !== 'string' ||
+    typeof v.workspaces !== 'object' ||
+    v.workspaces === null
+  ) {
+    return false
   }
-  const workspaces = v.workspaces as Record<string, unknown>;
-  const names = Object.keys(workspaces);
-  if (names.length === 0 || !names.includes(v.active)) return false;
-  return names.every((name) => isStoredWorkspace(workspaces[name]));
+  const workspaces = v.workspaces as Record<string, unknown>
+  const names = Object.keys(workspaces)
+  if (names.length === 0 || !names.includes(v.active)) return false
+  return names.every((name) => isStoredWorkspace(workspaces[name]))
 }
 
 export function loadState(storage: StorageLike): RootState {
   try {
-    const raw = storage.getItem(STORAGE_KEY);
-    if (!raw) return buildDefaultRootState();
-    const parsed: unknown = JSON.parse(raw);
-    return isRootState(parsed) ? parsed : buildDefaultRootState();
+    const raw = storage.getItem(STORAGE_KEY)
+    if (!raw) return buildDefaultRootState()
+    const parsed: unknown = JSON.parse(raw)
+    return isRootState(parsed) ? parsed : buildDefaultRootState()
   } catch {
-    return buildDefaultRootState();
+    return buildDefaultRootState()
   }
 }
 
 export function saveState(storage: StorageLike, state: RootState): void {
   try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(state));
+    storage.setItem(STORAGE_KEY, JSON.stringify(state))
   } catch {
     // ignore write failures (e.g. private-browsing storage quota)
   }
 }
 
 export function getActiveWorkspace(root: RootState): StoredWorkspace {
-  return root.workspaces[root.active];
+  return root.workspaces[root.active]
 }
 
-export function activateWorkspaceState(root: RootState, name: string): RootState {
+export function activateWorkspaceState(
+  root: RootState,
+  name: string,
+): RootState {
   if (!(name in root.workspaces)) {
-    throw new Error(`Workspace "${name}" does not exist`);
+    throw new Error(`Workspace "${name}" does not exist`)
   }
-  return { ...root, active: name };
+  return { ...root, active: name }
 }
 
 export function addWorkspaceState(root: RootState, name: string): RootState {
   if (!name || name in root.workspaces) {
-    throw new Error(`Invalid or duplicate workspace name "${name}"`);
+    throw new Error(`Invalid or duplicate workspace name "${name}"`)
   }
   return {
     workspaces: { ...root.workspaces, [name]: buildDefaultWorkspace() },
     active: name,
-  };
+  }
 }
 
 export function removeWorkspaceState(root: RootState, name: string): RootState {
-  const names = Object.keys(root.workspaces);
+  const names = Object.keys(root.workspaces)
   if (names.length <= 1) {
-    throw new Error('Cannot delete the only remaining workspace');
+    throw new Error('Cannot delete the only remaining workspace')
   }
   if (!(name in root.workspaces)) {
-    throw new Error(`Workspace "${name}" does not exist`);
+    throw new Error(`Workspace "${name}" does not exist`)
   }
-  const workspaces = { ...root.workspaces };
-  delete workspaces[name];
-  const active = root.active === name ? [...Object.keys(workspaces)].sort()[0] : root.active;
-  return { workspaces, active };
+  const workspaces = { ...root.workspaces }
+  delete workspaces[name]
+  const active =
+    root.active === name ? [...Object.keys(workspaces)].sort()[0] : root.active
+  return { workspaces, active }
 }
 
 // =====================================================================
 // Workspace — 单一 Store + 对外 API（视图注册表 / leaf 操作 / 事件）
 // =====================================================================
 
-export type RegionKind = 'left' | 'main' | 'right';
-export type SidebarKind = 'left' | 'right';
+export type RegionKind = 'left' | 'main' | 'right'
+export type SidebarKind = 'left' | 'right'
 
-export interface LeafHandle {
-  id: string;
-  getTitle(): string;
-  setTitle(title: string): void;
-}
-
-export type ViewFactory = (leaf: LeafHandle) => View;
+export type ViewFactory = (leaf: WorkspaceLeaf) => View
 
 export interface CreateLeafOptions {
-  type: string;
-  title: string;
-  state?: unknown;
+  type: string
+  title: string
+  state?: unknown
 }
 
-export type CreateLeafTarget = { region: RegionKind } | { split: Edge };
+export type CreateLeafTarget = { region: RegionKind } | { split: Edge }
 
 export interface RibbonAction {
-  id: string;
-  title: string;
-  icon: IconNode;
-  onClick: () => void;
+  id: string
+  title: string
+  icon: IconNode
+  onClick: () => void
 }
 
 // layout-change 的变更范围：视图层据此只重渲染受影响的部分，
 // 折叠一个侧栏不会重建其余区域的 DOM。
-export type LayoutPart = RegionKind | 'ribbon' | 'statusbar';
+export type LayoutPart = RegionKind | 'ribbon' | 'statusbar'
 
 export interface LayoutChange {
-  parts: LayoutPart[] | 'all';
+  parts: LayoutPart[] | 'all'
 }
 
 export type WorkspaceEvents = {
-  'active-leaf-change': (leafId: string) => void;
-  'layout-change': (change: LayoutChange) => void;
-};
+  'active-leaf-change': (leaf: WorkspaceLeaf | null) => void
+  'file-open': (path: string, leaf: WorkspaceLeaf) => void
+  'layout-change': (change: LayoutChange) => void
+}
 
-const REGION_KINDS: RegionKind[] = ['left', 'main', 'right'];
+export type LeafTarget = boolean | 'tab' | 'split'
+export type LinkOpener = (path: string, leaf: WorkspaceLeaf) => void | Promise<void>
+
+const REGION_KINDS: RegionKind[] = ['left', 'main', 'right']
 
 export class Workspace extends Events<WorkspaceEvents> {
-  private storage: StorageLike;
-  private root: RootState;
-  private factories = new Map<string, ViewFactory>();
-  private instances = new Map<string, View>();
-  private lastActiveTabs: Record<RegionKind, string | null> = { left: null, main: null, right: null };
-  private statusText = { left: '', right: '' };
-  private ribbonActions: RibbonAction[] = [];
+  private storage: StorageLike
+  private root: RootState
+  private factories = new Map<string, ViewFactory>()
+  private instances = new Map<string, View>()
+  private activeViewIds = new Set<string>()
+  private lastActiveTabs: Record<RegionKind, string | null> = {
+    left: null,
+    main: null,
+    right: null,
+  }
+  private statusText = { left: '', right: '' }
+  private ribbonActions: RibbonAction[] = []
+  private activeLeafId: string | null = null
+  private linkOpener: LinkOpener | null = null
+  private layoutReadyCallbacks = new Set<() => void>()
+  private ephemeralStates = new Map<string, unknown>()
+  layoutReady = false
 
   constructor(storage: StorageLike) {
-    super();
-    this.storage = storage;
-    this.root = loadState(storage);
+    super()
+    this.storage = storage
+    this.root = loadState(storage)
+    this.activeLeafId = this.findInitialActiveLeafId()
+  }
+
+  /** 最近获得用户焦点的唯一 leaf，区别于各分屏中同时可见的活动 tab。 */
+  get activeLeaf(): WorkspaceLeaf | null {
+    const id = this.activeLeafId
+    if (!id || !this.getLeafById(id)) return null
+    return this.instances.get(id)?.leaf ?? new WorkspaceLeaf(this, id)
   }
 
   // ----- 视图注册表 -----
 
   registerView(type: string, factory: ViewFactory): void {
     if (this.factories.has(type)) {
-      throw new Error(`View type "${type}" already registered`);
+      throw new Error(`View type "${type}" already registered`)
     }
-    this.factories.set(type, factory);
+    this.factories.set(type, factory)
     // 迟到注册也能生效：createWorkspace() 会立即渲染已恢复的布局，
     // 之后注册的视图类型靠这次重渲染替换掉占位内容。
-    this.commit(false);
+    this.commit(false)
   }
 
   /** 注销视图类型：销毁该类型的所有实例，对应 leaf 退回占位；未注册则静默 */
   unregisterView(type: string): void {
-    if (!this.factories.delete(type)) return;
+    if (!this.factories.delete(type)) return
     for (const leafId of [...this.instances.keys()]) {
-      if (this.getLeaf(leafId)?.view.type === type) this.destroyInstance(leafId);
+      if (this.getLeafById(leafId)?.view.type === type) this.destroyInstance(leafId)
     }
-    this.commit(false);
+    this.commit(false)
   }
 
   /** 添加 ribbon 动作；返回移除函数。重复 id 抛错 */
   addRibbonAction(action: RibbonAction): () => void {
     if (this.ribbonActions.some((a) => a.id === action.id)) {
-      throw new Error(`Ribbon action "${action.id}" already exists`);
+      throw new Error(`Ribbon action "${action.id}" already exists`)
     }
-    this.ribbonActions.push(action);
-    this.commit(false, ['ribbon']);
+    this.ribbonActions.push(action)
+    this.commit(false, ['ribbon'])
     return () => {
-      const index = this.ribbonActions.indexOf(action);
-      if (index === -1) return;
-      this.ribbonActions.splice(index, 1);
-      this.commit(false, ['ribbon']);
-    };
+      const index = this.ribbonActions.indexOf(action)
+      if (index === -1) return
+      this.ribbonActions.splice(index, 1)
+      this.commit(false, ['ribbon'])
+    }
   }
 
   getRibbonActions(): readonly RibbonAction[] {
-    return this.ribbonActions;
+    return this.ribbonActions
   }
 
   // 懒创建：leaf 首次被渲染为活动 tab 时由视图层调用。返回 null 表示该
   // 类型未注册（视图层据此渲染占位内容）。
   getOrCreateViewInstance(leafId: string): View | null {
-    const existing = this.instances.get(leafId);
-    if (existing) return existing;
-    const leafNode = this.getLeaf(leafId);
-    if (!leafNode) return null;
-    const factory = this.factories.get(leafNode.view.type);
-    if (!factory) return null;
-    const handle: LeafHandle = {
-      id: leafId,
-      getTitle: () => this.getLeaf(leafId)?.view.title ?? '',
-      setTitle: (title: string) => this.setLeafTitle(leafId, title),
-    };
-    const instance = factory(handle);
-    this.instances.set(leafId, instance);
-    instance.setState(leafNode.view.state);
-    instance.onOpen();
-    return instance;
+    const existing = this.instances.get(leafId)
+    if (existing) return existing
+    const leafNode = this.getLeafById(leafId)
+    if (!leafNode) return null
+    const factory = this.factories.get(leafNode.view.type)
+    if (!factory) return null
+    const instance = factory(new WorkspaceLeaf(this, leafId))
+    this.instances.set(leafId, instance)
+    instance.setState(leafNode.view.state)
+    instance.onOpen()
+    this.activateInstance(leafId, instance)
+    return instance
   }
 
   private destroyInstance(leafId: string): void {
-    const instance = this.instances.get(leafId);
-    if (!instance) return;
-    instance.destroy();
-    this.instances.delete(leafId);
+    const instance = this.instances.get(leafId)
+    if (!instance) return
+    if (this.activeViewIds.delete(leafId)) instance.onDeactivate()
+    instance.destroy()
+    this.instances.delete(leafId)
   }
 
   // ----- 查找 -----
 
-  getLeaf(leafId: string): LeafNode | null {
+  /** 按持久化 ID 查询布局模型。 */
+  getLeafById(leafId: string): LeafNode | null {
     for (const kind of REGION_KINDS) {
-      const found = findLeaf(getActiveWorkspace(this.root)[kind].root, leafId);
-      if (found) return found;
+      const found = findLeaf(getActiveWorkspace(this.root)[kind].root, leafId)
+      if (found) return found
     }
-    return null;
+    return null
+  }
+
+
+  /**
+   * 获取一个运行时 leaf。false 复用活动 leaf；true/'tab' 新建标签；
+   * 'split' 在主区活动组旁新建分屏。
+   */
+  getLeaf(newLeaf: LeafTarget = false): WorkspaceLeaf {
+    if (newLeaf === false && this.activeLeaf && !this.activeLeaf.isPinned()) {
+      return this.activeLeaf
+    }
+    const target = newLeaf === 'split' ? { split: 'right' as const } : undefined
+    const id = this.createLeaf(
+      { type: PLACEHOLDER_VIEW_TYPE, title: 'Untitled', state: null },
+      target,
+    )
+    return new WorkspaceLeaf(this, id)
+  }
+
+  /** 由 App 注入文件解析/打开实现，Workspace 本身不依赖 Vault。 */
+  setLinkOpener(opener: LinkOpener | null): void {
+    this.linkOpener = opener
+  }
+
+  async openLinkText(
+    linktext: string,
+    _sourcePath = '',
+    newLeaf: LeafTarget | WorkspaceLeaf = false,
+  ): Promise<WorkspaceLeaf> {
+    if (!this.linkOpener) throw new Error('Workspace 尚未配置文件打开器')
+    const leaf = newLeaf instanceof WorkspaceLeaf ? newLeaf : this.getLeaf(newLeaf)
+    await this.linkOpener(linktext, leaf)
+    this.trigger('file-open', linktext, leaf)
+    return leaf
+  }
+
+  onLayoutReady(callback: () => void): () => void {
+    if (this.layoutReady) {
+      callback()
+      return () => {}
+    }
+    this.layoutReadyCallbacks.add(callback)
+    return () => this.layoutReadyCallbacks.delete(callback)
+  }
+
+  markLayoutReady(): void {
+    if (this.layoutReady) return
+    this.layoutReady = true
+    const callbacks = [...this.layoutReadyCallbacks]
+    this.layoutReadyCallbacks.clear()
+    for (const callback of callbacks) callback()
+  }
+
+  getActiveViewOfType<T extends View>(viewType: abstract new (...args: any[]) => T): T | null {
+    const id = this.activeLeafId
+    const instance = id ? this.instances.get(id) : null
+    return instance instanceof viewType ? instance : null
+  }
+
+  getViewOfLeaf(leafId: string): View | null {
+    return this.instances.get(leafId) ?? null
+  }
+
+  getLeafEphemeralState(leafId: string): unknown {
+    return this.ephemeralStates.get(leafId) ?? null
+  }
+
+  setLeafEphemeralState(leafId: string, state: unknown): void {
+    if (!this.getLeafById(leafId)) return
+    if (state === null || state === undefined) this.ephemeralStates.delete(leafId)
+    else this.ephemeralStates.set(leafId, state)
+  }
+
+  setLeafPinned(leafId: string, pinned: boolean): void {
+    this.updateLeafMetaState(leafId, { pinned })
+  }
+
+  setLeafGroup(leafId: string, group: string | null): void {
+    this.updateLeafMetaState(leafId, { group: group ?? undefined })
+  }
+
+  private updateLeafMetaState(
+    leafId: string,
+    patch: Pick<LeafNode, 'pinned' | 'group'>,
+  ): void {
+    const kind = this.findLeafRegion(leafId)
+    if (!kind) return
+    const ws = getActiveWorkspace(this.root)
+    ws[kind].root = updateLeafMeta(ws[kind].root, leafId, patch)
+    this.commit(true, [kind])
   }
 
   listLeaves(): Array<{ id: string; region: RegionKind; view: LeafView }> {
-    const result: Array<{ id: string; region: RegionKind; view: LeafView }> = [];
-    const ws = getActiveWorkspace(this.root);
+    const result: Array<{ id: string; region: RegionKind; view: LeafView }> = []
+    const ws = getActiveWorkspace(this.root)
     for (const kind of REGION_KINDS) {
       for (const leaf of collectLeaves(ws[kind].root)) {
-        result.push({ id: leaf.id, region: kind, view: leaf.view });
+        result.push({ id: leaf.id, region: kind, view: leaf.view })
       }
     }
-    return result;
+    return result
   }
 
   private findLeafRegion(leafId: string): RegionKind | null {
     for (const kind of REGION_KINDS) {
-      if (findLeafOwner(getActiveWorkspace(this.root)[kind].root, leafId)) return kind;
+      if (findLeafOwner(getActiveWorkspace(this.root)[kind].root, leafId))
+        return kind
     }
-    return null;
+    return null
   }
 
   private activeTabsOf(kind: RegionKind): TabsNode {
-    const regionRoot = getActiveWorkspace(this.root)[kind].root;
-    const lastId = this.lastActiveTabs[kind];
+    const regionRoot = getActiveWorkspace(this.root)[kind].root
+    const lastId = this.lastActiveTabs[kind]
     if (lastId) {
-      const found = findTabsNode(regionRoot, lastId);
-      if (found) return found;
+      const found = findTabsNode(regionRoot, lastId)
+      if (found) return found
     }
-    return findFirstTabs(regionRoot);
+    return findFirstTabs(regionRoot)
   }
 
   // ----- leaf API -----
 
   createLeaf(options: CreateLeafOptions, target?: CreateLeafTarget): string {
-    const leaf = createLeaf({ type: options.type, title: options.title, state: options.state ?? null });
-    const ws = getActiveWorkspace(this.root);
-    let kind: RegionKind = 'main';
-    if (target && 'region' in target) kind = target.region;
+    const leaf = createLeaf({
+      type: options.type,
+      title: options.title,
+      state: options.state ?? null,
+    })
+    const ws = getActiveWorkspace(this.root)
+    let kind: RegionKind = 'main'
+    if (target && 'region' in target) kind = target.region
     if (target && 'split' in target) {
-      const tabs = this.activeTabsOf('main');
-      ws.main.root = splitTabs(ws.main.root, tabs.id, target.split, leaf);
+      const tabs = this.activeTabsOf('main')
+      ws.main.root = splitTabs(ws.main.root, tabs.id, target.split, leaf)
     } else {
-      const tabs = this.activeTabsOf(kind);
-      ws[kind].root = insertLeafIntoTabs(ws[kind].root, tabs.id, leaf, tabs.children.length);
+      const tabs = this.activeTabsOf(kind)
+      ws[kind].root = insertLeafIntoTabs(
+        ws[kind].root,
+        tabs.id,
+        leaf,
+        tabs.children.length,
+      )
     }
-    this.lastActiveTabs[kind] = findLeafOwner(ws[kind].root, leaf.id)!.id;
-    this.commit(true, [kind]);
-    this.trigger('active-leaf-change', leaf.id);
-    return leaf.id;
+    this.lastActiveTabs[kind] = findLeafOwner(ws[kind].root, leaf.id)!.id
+    this.activeLeafId = leaf.id
+    this.commit(true, [kind])
+    this.triggerActiveLeafChange()
+    return leaf.id
   }
 
   setActiveLeaf(leafId: string): void {
-    const kind = this.findLeafRegion(leafId);
-    if (!kind) return;
-    const ws = getActiveWorkspace(this.root);
-    const owner = findLeafOwner(ws[kind].root, leafId)!;
-    ws[kind].root = activateTab(ws[kind].root, owner.id, leafId);
-    const parts: LayoutPart[] = [kind];
+    const kind = this.findLeafRegion(leafId)
+    if (!kind) return
+    const ws = getActiveWorkspace(this.root)
+    const owner = findLeafOwner(ws[kind].root, leafId)!
+    ws[kind].root = activateTab(ws[kind].root, owner.id, leafId)
+    const parts: LayoutPart[] = [kind]
     if (kind !== 'main' && ws[kind].collapsed) {
-      ws[kind].collapsed = false;
+      ws[kind].collapsed = false
       // 折叠钮图标随折叠状态翻转：左钮在 ribbon，右钮在主区标签条
-      parts.push(kind === 'left' ? 'ribbon' : 'main');
+      parts.push(kind === 'left' ? 'ribbon' : 'main')
     }
-    this.lastActiveTabs[kind] = owner.id;
-    this.commit(true, parts);
-    this.trigger('active-leaf-change', leafId);
+    this.lastActiveTabs[kind] = owner.id
+    this.activeLeafId = leafId
+    this.commit(true, parts)
+    this.triggerActiveLeafChange()
   }
 
   closeLeaf(leafId: string): void {
-    const kind = this.findLeafRegion(leafId);
-    if (!kind) return;
-    const ws = getActiveWorkspace(this.root);
-    const result = removeLeaf(ws[kind].root, leafId);
+    const kind = this.findLeafRegion(leafId)
+    if (!kind) return
+    const ws = getActiveWorkspace(this.root)
+    const result = removeLeaf(ws[kind].root, leafId)
     // 关闭一个区域仅剩的 leaf 是刻意 no-op：RegionState.root 无法表示空树。
-    if (!result) return;
-    this.destroyInstance(leafId);
-    ws[kind].root = result;
-    this.commit(true, [kind]);
+    if (!result) return
+    this.destroyInstance(leafId)
+    this.ephemeralStates.delete(leafId)
+    ws[kind].root = result
+    const activeChanged = this.activeLeafId === leafId
+    if (activeChanged) {
+      this.activeLeafId = findFirstTabs(result).activeId
+    }
+    this.commit(true, [kind])
+    if (activeChanged) this.triggerActiveLeafChange()
   }
 
   setLeafTitle(leafId: string, title: string): void {
-    this.updateLeafView(leafId, { title });
+    this.updateLeafView(leafId, { title })
   }
 
   /** 更新已打开 leaf 的持久化 view 数据，并同步已创建的运行时实例。 */
-  updateLeafView(leafId: string, patch: Partial<LeafView>): void {
-    const kind = this.findLeafRegion(leafId);
-    if (!kind) return;
-    const previous = this.getLeaf(leafId);
-    if (!previous) return;
-    const ws = getActiveWorkspace(this.root);
-    ws[kind].root = updateLeaf(ws[kind].root, leafId, patch);
+  updateLeafView(leafId: string, patch: Partial<ViewState>): void {
+    const kind = this.findLeafRegion(leafId)
+    if (!kind) return
+    const previous = this.getLeafById(leafId)
+    if (!previous) return
+    const ws = getActiveWorkspace(this.root)
+    ws[kind].root = updateLeaf(ws[kind].root, leafId, patch)
     if (patch.type !== undefined && patch.type !== previous.view.type) {
-      this.destroyInstance(leafId);
+      this.destroyInstance(leafId)
     } else if ('state' in patch) {
-      this.instances.get(leafId)?.setState(patch.state);
+      this.instances.get(leafId)?.setState(patch.state)
     }
-    this.commit(true, [kind]);
+    this.commit(true, [kind])
+  }
+
+  /** View 自己写入状态时使用，避免把同一状态再回灌给当前实例。 */
+  setLeafViewState(leafId: string, state: unknown): void {
+    const kind = this.findLeafRegion(leafId)
+    if (!kind) return
+    const ws = getActiveWorkspace(this.root)
+    ws[kind].root = updateLeaf(ws[kind].root, leafId, { state })
+    this.commit(true, [kind])
   }
 
   // ----- 状态访问（视图层使用）-----
 
   getRegionState(kind: RegionKind): RegionState {
-    return getActiveWorkspace(this.root)[kind];
+    return getActiveWorkspace(this.root)[kind]
   }
 
   getRibbonHiddenItems(): Record<string, boolean> {
-    return getActiveWorkspace(this.root).ribbon.hiddenItems;
+    return getActiveWorkspace(this.root).ribbon.hiddenItems
   }
 
   getStatusText(): { left: string; right: string } {
-    return { ...this.statusText };
+    return { ...this.statusText }
   }
 
   getWorkspaceNames(): string[] {
-    return Object.keys(this.root.workspaces).sort();
+    return Object.keys(this.root.workspaces).sort()
   }
 
   getActiveWorkspaceName(): string {
-    return this.root.active;
+    return this.root.active
   }
 
   // ----- 提交 -----
@@ -667,163 +899,334 @@ export class Workspace extends Events<WorkspaceEvents> {
   // parts 声明本次变更影响的范围，视图层据此做局部重渲染。
   private commit(persist = true, parts: LayoutPart[] | 'all' = 'all'): void {
     if (persist) {
-      this.harvestViewStates();
-      getActiveWorkspace(this.root).mtime = Date.now();
-      saveState(this.storage, this.root);
+      getActiveWorkspace(this.root).mtime = Date.now()
+      saveState(this.storage, this.root)
     }
-    const change: LayoutChange = { parts };
-    this.trigger('layout-change', change);
+    const change: LayoutChange = { parts }
+    this.syncActiveViews()
+    this.trigger('layout-change', change)
   }
 
-  private harvestViewStates(): void {
-    const ws = getActiveWorkspace(this.root);
-    for (const [leafId, instance] of this.instances) {
-      const state = instance.getState();
-      if (state === undefined) continue;
-      const kind = this.findLeafRegion(leafId);
-      if (!kind) continue;
-      ws[kind].root = updateLeaf(ws[kind].root, leafId, { state });
+  private findInitialActiveLeafId(): string | null {
+    const workspace = getActiveWorkspace(this.root)
+    return findFirstTabs(workspace.main.root).activeId || null
+  }
+
+  private triggerActiveLeafChange(): void {
+    this.trigger('active-leaf-change', this.activeLeaf)
+  }
+
+  private syncActiveViews(): void {
+    const next = new Set<string>()
+    const workspace = getActiveWorkspace(this.root)
+    for (const kind of REGION_KINDS) {
+      for (const id of collectActiveLeafIds(workspace[kind].root)) next.add(id)
     }
+    for (const id of [...this.activeViewIds]) {
+      if (next.has(id)) continue
+      this.instances.get(id)?.onDeactivate()
+      this.activeViewIds.delete(id)
+    }
+    for (const id of next) {
+      const instance = this.instances.get(id)
+      if (instance) this.activateInstance(id, instance)
+    }
+  }
+
+  private activateInstance(leafId: string, instance: View): void {
+    if (this.activeViewIds.has(leafId) || !this.isLeafActive(leafId)) return
+    this.activeViewIds.add(leafId)
+    instance.onActivate()
+  }
+
+  private isLeafActive(leafId: string): boolean {
+    const workspace = getActiveWorkspace(this.root)
+    return REGION_KINDS.some((kind) =>
+      collectActiveLeafIds(workspace[kind].root).includes(leafId),
+    )
   }
 
   // ----- 视图层手势 -----
 
   addPlaceholderLeaf(tabsId: string): void {
-    const kind = this.findTabsRegion(tabsId);
-    if (!kind) return;
-    const ws = getActiveWorkspace(this.root);
-    const tabs = findTabsNode(ws[kind].root, tabsId)!;
+    const kind = this.findTabsRegion(tabsId)
+    if (!kind) return
+    const ws = getActiveWorkspace(this.root)
+    const tabs = findTabsNode(ws[kind].root, tabsId)!
     const leaf = createLeaf({
       type: PLACEHOLDER_VIEW_TYPE,
       title: `Untitled ${tabs.children.length + 1}`,
       state: null,
-    });
-    ws[kind].root = insertLeafIntoTabs(ws[kind].root, tabsId, leaf, tabs.children.length);
-    this.lastActiveTabs[kind] = tabsId;
-    this.commit(true, [kind]);
-    this.trigger('active-leaf-change', leaf.id);
+    })
+    ws[kind].root = insertLeafIntoTabs(
+      ws[kind].root,
+      tabsId,
+      leaf,
+      tabs.children.length,
+    )
+    this.lastActiveTabs[kind] = tabsId
+    this.activeLeafId = leaf.id
+    this.commit(true, [kind])
+    this.triggerActiveLeafChange()
   }
 
   private findTabsRegion(tabsId: string): RegionKind | null {
     for (const kind of REGION_KINDS) {
-      if (findTabsNode(getActiveWorkspace(this.root)[kind].root, tabsId)) return kind;
+      if (findTabsNode(getActiveWorkspace(this.root)[kind].root, tabsId))
+        return kind
     }
-    return null;
+    return null
   }
 
   moveLeaf(leafId: string, targetTabsId: string, index: number): void {
-    const sourceKind = this.findLeafRegion(leafId);
-    const targetKind = this.findTabsRegion(targetTabsId);
-    if (!sourceKind || !targetKind) return;
-    const ws = getActiveWorkspace(this.root);
-    const owner = findLeafOwner(ws[sourceKind].root, leafId)!;
+    const sourceKind = this.findLeafRegion(leafId)
+    const targetKind = this.findTabsRegion(targetTabsId)
+    if (!sourceKind || !targetKind) return
+    const ws = getActiveWorkspace(this.root)
+    const owner = findLeafOwner(ws[sourceKind].root, leafId)!
     if (owner.id === targetTabsId) {
-      ws[sourceKind].root = reorderTab(ws[sourceKind].root, targetTabsId, leafId, index);
-      this.commit(true, [sourceKind]);
-      return;
+      ws[sourceKind].root = reorderTab(
+        ws[sourceKind].root,
+        targetTabsId,
+        leafId,
+        index,
+      )
+      this.commit(true, [sourceKind])
+      return
     }
-    const leaf = findLeaf(ws[sourceKind].root, leafId)!;
-    const removed = removeLeaf(ws[sourceKind].root, leafId);
-    if (!removed) return; // 把一个区域仅剩的 leaf 移走会让该区域空树，no-op
+    const leaf = findLeaf(ws[sourceKind].root, leafId)!
+    const removed = removeLeaf(ws[sourceKind].root, leafId)
+    if (!removed) return // 把一个区域仅剩的 leaf 移走会让该区域空树，no-op
     // 先在"移除后"的树上确认目标组还存在（防御：目标组理论上不会因这次
     // 移除被剪枝——那只发生在目标就是源组自身时，而那走的是上面的重排分支）
-    const targetTree = targetKind === sourceKind ? removed : ws[targetKind].root;
-    const targetNow = findTabsNode(targetTree, targetTabsId);
-    if (!targetNow) return;
-    ws[sourceKind].root = removed;
-    const clamped = Math.min(index, targetNow.children.length);
-    ws[targetKind].root = insertLeafIntoTabs(ws[targetKind].root, targetTabsId, leaf, clamped);
-    this.lastActiveTabs[targetKind] = targetTabsId;
-    this.commit(true, sourceKind === targetKind ? [sourceKind] : [sourceKind, targetKind]);
-    this.trigger('active-leaf-change', leafId);
+    const targetTree = targetKind === sourceKind ? removed : ws[targetKind].root
+    const targetNow = findTabsNode(targetTree, targetTabsId)
+    if (!targetNow) return
+    ws[sourceKind].root = removed
+    const clamped = Math.min(index, targetNow.children.length)
+    ws[targetKind].root = insertLeafIntoTabs(
+      ws[targetKind].root,
+      targetTabsId,
+      leaf,
+      clamped,
+    )
+    this.lastActiveTabs[targetKind] = targetTabsId
+    this.activeLeafId = leafId
+    this.commit(
+      true,
+      sourceKind === targetKind ? [sourceKind] : [sourceKind, targetKind],
+    )
+    this.triggerActiveLeafChange()
   }
 
   splitLeaf(leafId: string, targetTabsId: string, edge: Edge): void {
-    const sourceKind = this.findLeafRegion(leafId);
-    const targetKind = this.findTabsRegion(targetTabsId);
-    if (!sourceKind || !targetKind) return;
-    const ws = getActiveWorkspace(this.root);
-    const leaf = findLeaf(ws[sourceKind].root, leafId)!;
-    const removed = removeLeaf(ws[sourceKind].root, leafId);
-    if (!removed) return;
-    const targetTree = targetKind === sourceKind ? removed : ws[targetKind].root;
-    if (!findTabsNode(targetTree, targetTabsId)) return;
-    ws[sourceKind].root = removed;
-    ws[targetKind].root = splitTabs(ws[targetKind].root, targetTabsId, edge, leaf);
-    this.lastActiveTabs[targetKind] = findLeafOwner(ws[targetKind].root, leafId)!.id;
-    this.commit(true, sourceKind === targetKind ? [sourceKind] : [sourceKind, targetKind]);
-    this.trigger('active-leaf-change', leafId);
+    const sourceKind = this.findLeafRegion(leafId)
+    const targetKind = this.findTabsRegion(targetTabsId)
+    if (!sourceKind || !targetKind) return
+    const ws = getActiveWorkspace(this.root)
+    const leaf = findLeaf(ws[sourceKind].root, leafId)!
+    const removed = removeLeaf(ws[sourceKind].root, leafId)
+    if (!removed) return
+    const targetTree = targetKind === sourceKind ? removed : ws[targetKind].root
+    if (!findTabsNode(targetTree, targetTabsId)) return
+    ws[sourceKind].root = removed
+    ws[targetKind].root = splitTabs(
+      ws[targetKind].root,
+      targetTabsId,
+      edge,
+      leaf,
+    )
+    this.lastActiveTabs[targetKind] = findLeafOwner(
+      ws[targetKind].root,
+      leafId,
+    )!.id
+    this.activeLeafId = leafId
+    this.commit(
+      true,
+      sourceKind === targetKind ? [sourceKind] : [sourceKind, targetKind],
+    )
+    this.triggerActiveLeafChange()
   }
 
-  resizeSplitIn(kind: RegionKind, splitId: string, sizes: number[], persist = true): void {
-    const ws = getActiveWorkspace(this.root);
-    ws[kind].root = resizeSplit(ws[kind].root, splitId, sizes);
-    this.commit(persist, [kind]);
+  resizeSplitIn(
+    kind: RegionKind,
+    splitId: string,
+    sizes: number[],
+    persist = true,
+  ): void {
+    const ws = getActiveWorkspace(this.root)
+    ws[kind].root = resizeSplit(ws[kind].root, splitId, sizes)
+    this.commit(persist, [kind])
   }
 
   setSidebarWidth(kind: SidebarKind, width: number): void {
-    getActiveWorkspace(this.root)[kind].width = clamp(width, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
-    this.commit(true, [kind]);
+    getActiveWorkspace(this.root)[kind].width = clamp(
+      width,
+      SIDEBAR_MIN_WIDTH,
+      SIDEBAR_MAX_WIDTH,
+    )
+    this.commit(true, [kind])
   }
 
   toggleSidebar(kind: SidebarKind): void {
-    const region = getActiveWorkspace(this.root)[kind];
-    region.collapsed = !region.collapsed;
+    const region = getActiveWorkspace(this.root)[kind]
+    region.collapsed = !region.collapsed
     // 折叠钮图标随折叠状态翻转：左钮在 ribbon，右钮在主区标签条
-    this.commit(true, [kind, kind === 'left' ? 'ribbon' : 'main']);
+    this.commit(true, [kind, kind === 'left' ? 'ribbon' : 'main'])
   }
 
   setRibbonItemHidden(id: string, hidden: boolean): void {
-    getActiveWorkspace(this.root).ribbon.hiddenItems[id] = hidden;
-    this.commit(true, ['ribbon']);
+    getActiveWorkspace(this.root).ribbon.hiddenItems[id] = hidden
+    this.commit(true, ['ribbon'])
   }
 
   // 状态栏文本是临时状态：触发重渲染但不持久化。
   setStatusBar(side: 'left' | 'right', text: string): void {
-    this.statusText[side] = text;
-    this.commit(false, ['statusbar']);
+    this.statusText[side] = text
+    this.commit(false, ['statusbar'])
   }
 
   // ----- 多工作区 -----
 
   switchWorkspace(name: string): void {
-    if (name === this.root.active) return;
-    this.harvestViewStates(); // 先把当前视图状态收进当前工作区
-    this.destroyAllInstances();
-    this.root = activateWorkspaceState(this.root, name);
-    this.lastActiveTabs = { left: null, main: null, right: null };
-    this.commit();
+    if (name === this.root.active) return
+    this.destroyAllInstances()
+    this.root = activateWorkspaceState(this.root, name)
+    this.lastActiveTabs = { left: null, main: null, right: null }
+    this.activeLeafId = this.findInitialActiveLeafId()
+    this.commit()
+    this.triggerActiveLeafChange()
   }
 
   addWorkspace(name: string): void {
-    this.harvestViewStates();
-    this.destroyAllInstances();
-    this.root = addWorkspaceState(this.root, name);
-    this.lastActiveTabs = { left: null, main: null, right: null };
-    this.commit();
+    this.destroyAllInstances()
+    this.root = addWorkspaceState(this.root, name)
+    this.lastActiveTabs = { left: null, main: null, right: null }
+    this.activeLeafId = this.findInitialActiveLeafId()
+    this.commit()
+    this.triggerActiveLeafChange()
   }
 
   deleteWorkspace(name: string): void {
-    const wasActive = this.root.active === name;
-    this.root = removeWorkspaceState(this.root, name);
+    const wasActive = this.root.active === name
+    this.root = removeWorkspaceState(this.root, name)
     if (wasActive) {
-      this.destroyAllInstances();
-      this.lastActiveTabs = { left: null, main: null, right: null };
+      this.destroyAllInstances()
+      this.lastActiveTabs = { left: null, main: null, right: null }
+      this.activeLeafId = this.findInitialActiveLeafId()
     }
-    this.commit();
+    this.commit()
+    if (wasActive) this.triggerActiveLeafChange()
   }
 
   private destroyAllInstances(): void {
-    for (const leafId of [...this.instances.keys()]) this.destroyInstance(leafId);
+    for (const leafId of [...this.instances.keys()])
+      this.destroyInstance(leafId)
+    this.ephemeralStates.clear()
   }
+}
+
+/** View 与 Workspace 布局树之间的受限运行时桥。 */
+export class WorkspaceLeaf {
+  readonly id: string
+  private readonly workspace: Workspace
+
+  constructor(workspace: Workspace, id: string) {
+    this.workspace = workspace
+    this.id = id
+  }
+
+  getViewType(): string | null {
+    return this.workspace.getLeafById(this.id)?.view.type ?? null
+  }
+
+  getViewState(): unknown {
+    return this.workspace.getLeafById(this.id)?.view.state ?? null
+  }
+
+  getTitle(): string {
+    return this.workspace.getLeafById(this.id)?.view.title ?? ''
+  }
+
+  setViewState(viewState: OpenViewState | unknown): void {
+    if (isOpenViewState(viewState)) {
+      const current = this.workspace.getLeafById(this.id)
+      if (!current) return
+      this.workspace.updateLeafView(this.id, {
+        type: viewState.type,
+        title: viewState.title ?? current.view.title,
+        state: viewState.state ?? null,
+      })
+      if (viewState.pinned !== undefined) this.setPinned(viewState.pinned)
+      if (viewState.group !== undefined) this.setGroup(viewState.group)
+      if (viewState.active) this.setActive()
+      return
+    }
+    this.workspace.setLeafViewState(this.id, viewState)
+  }
+
+  setTitle(title: string): void {
+    this.workspace.setLeafTitle(this.id, title)
+  }
+
+  getView(): View | null {
+    return this.workspace.getViewOfLeaf(this.id)
+  }
+
+  setActive(): void {
+    this.workspace.setActiveLeaf(this.id)
+  }
+
+  getEphemeralState(): unknown {
+    return this.workspace.getLeafEphemeralState(this.id)
+  }
+
+  setEphemeralState(state: unknown): void {
+    this.workspace.setLeafEphemeralState(this.id, state)
+  }
+
+  isPinned(): boolean {
+    return this.workspace.getLeafById(this.id)?.pinned ?? false
+  }
+
+  setPinned(pinned: boolean): void {
+    this.workspace.setLeafPinned(this.id, pinned)
+  }
+
+  getGroup(): string | null {
+    return this.workspace.getLeafById(this.id)?.group ?? null
+  }
+
+  setGroup(group: string | null): void {
+    this.workspace.setLeafGroup(this.id, group)
+  }
+
+  openFile(path: string): Promise<void> {
+    return this.workspace.openLinkText(path, '', this).then(() => undefined)
+  }
+
+  detach(): void {
+    this.workspace.closeLeaf(this.id)
+  }
+}
+
+function isOpenViewState(value: unknown): value is OpenViewState {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as Record<string, unknown>).type === 'string'
+  )
 }
 
 // =====================================================================
 // 入口 — 创建 Store 并挂载视图层
 // =====================================================================
 
-export function createWorkspace(container: HTMLElement, storage: StorageLike): Workspace {
-  const workspace = new Workspace(storage);
-  mountViews(workspace, container);
-  return workspace;
+export function createWorkspace(
+  container: HTMLElement,
+  storage: StorageLike,
+): Workspace {
+  const workspace = new Workspace(storage)
+  mountViews(workspace, container)
+  return workspace
 }

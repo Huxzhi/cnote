@@ -1,4 +1,4 @@
-import type { App } from '../app.ts'
+import type { App } from '../App.ts'
 import { Component, Events } from '../events.ts'
 import type {
   RibbonAction,

@@ -5,6 +5,7 @@ import { MetadataCache } from './metadata/metadataCache.ts'
 import { MarkdownEditorPlugin } from './plugins/core/editor/markdownEditor.ts'
 import { FileExplorerPlugin } from './plugins/core/file-explorer/fileExplorer.ts'
 import { ImageViewerPlugin } from './plugins/core/image-viewer/imageViewerPlugin.ts'
+import { CalendarPlugin } from './plugins/calendar/calendar.ts'
 import { PluginManager } from './plugins/plugins.ts'
 import { RecentFilesPlugin } from './plugins/recent-files/recentFiles.ts'
 import { applyTheme, readAppearance } from './theme.ts'
@@ -101,7 +102,7 @@ export class App extends Events<AppEvents> {
     const manager = new PluginManager(
       this,
       config,
-      [RecentFilesPlugin],
+      [RecentFilesPlugin, CalendarPlugin],
       [MarkdownEditorPlugin, FileExplorerPlugin, ImageViewerPlugin],
     )
     this.pluginManager = manager
@@ -112,6 +113,7 @@ export class App extends Events<AppEvents> {
       onClick: () => openSettingsModal(this.container!, manager, config),
     })
     await manager.loadInitial()
+    workspace.markLayoutReady()
     void this.metadataCache.rebuild()
   }
 
@@ -176,6 +178,9 @@ export class App extends Events<AppEvents> {
     this.pluginData = pluginData
     this.metadataCacheInstance = new MetadataCache(this)
     this.fileManagerInstance = new FileManager(workspace)
+    workspace.setLinkOpener((path, leaf) => {
+      this.fileManager.openFile(path, leaf)
+    })
   }
 
   private async closeVaultSession(): Promise<void> {
@@ -187,6 +192,7 @@ export class App extends Events<AppEvents> {
   }
 
   private disposeSession(): void {
+    this.workspaceInstance?.setLinkOpener(null)
     this.fileManagerInstance?.dispose()
     this.metadataCacheInstance?.dispose()
     this.workspaceInstance = null

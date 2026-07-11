@@ -1,7 +1,7 @@
 import { Component } from './events.ts'
 import { basename } from './vault/vault.ts'
 import type { Vault } from './vault/vault.ts'
-import type { LeafView, Workspace } from './workspace/workspace.ts'
+import type { LeafView, Workspace, WorkspaceLeaf } from './workspace/workspace.ts'
 
 /**
  * 文件打开与文件生命周期协调。
@@ -43,14 +43,28 @@ export class FileManager {
     }
   }
 
-  openFile(path: string): void {
+  openFile(path: string, target?: WorkspaceLeaf): WorkspaceLeaf {
     const viewType = this.viewTypeForPath(path)
+    if (target) {
+      target.setViewState({
+        type: viewType,
+        title: basename(path),
+        state: { path },
+        active: true,
+      })
+      return target
+    }
     const existing = this.findOpenLeaf(path, viewType)
     if (existing) {
       this.workspace.setActiveLeaf(existing.id)
-      return
+      return this.workspace.activeLeaf!
     }
-    this.workspace.createLeaf({ type: viewType, title: basename(path), state: { path } })
+    this.workspace.createLeaf({
+      type: viewType,
+      title: basename(path),
+      state: { path },
+    })
+    return this.workspace.activeLeaf!
   }
 
   private renameOpenLeaves(oldPath: string, newPath: string): void {

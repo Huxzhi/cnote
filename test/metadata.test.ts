@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { App } from '../src/app.ts';
+import { App } from '../src/App.ts';
 import { PluginManager } from '../src/plugins/plugins.ts';
 import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.ts';
 import { MemoryVault } from '../src/vault/vault.ts';
@@ -31,6 +31,7 @@ test('metadata cache indexes markdown through the editor parser API', async () =
     'Note.md': '---\naliases:\n  - Alias\n---\n\n# H\n\n#tag [[Other#Part|Label]]\n- [ ] task',
     'Other.md': '# Other',
     'asset.png': 'binary',
+    '.private/hidden.md': '---\ndated: 2026-07-10\n---',
   });
 
   const note = app.metadataCache.getFileCache('Note.md');
@@ -41,6 +42,7 @@ test('metadata cache indexes markdown through the editor parser API', async () =
   assert.equal(note.links[0].anchor, 'Part');
   assert.equal(note.lists.some((item) => item.task), true);
   assert.equal(app.metadataCache.getFile('asset.png')?.name, 'asset.png');
+  assert.equal(app.metadataCache.getFileCache('.private/hidden.md'), null);
 });
 
 test('metadata cache resolves stems before lower-priority aliases', async () => {

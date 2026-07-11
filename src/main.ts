@@ -1,6 +1,6 @@
-import './workspace/workspace.css'
+import { App } from './App.ts'
 import './views/views.css'
-import { App } from './app.ts'
+import './workspace/workspace.css'
 
 const appRoot = document.querySelector<HTMLDivElement>('#app')!
 const app = new App(appRoot)

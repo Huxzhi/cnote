@@ -1,6 +1,6 @@
 import { Plugin } from '../../plugins.ts'
 import {
-  createImageViewerView,
+  ImageView,
   IMAGE_EXTENSIONS,
 } from './imageViewer.ts'
 
@@ -14,7 +14,7 @@ export class ImageViewerPlugin extends Plugin {
   onload(): void {
     this.registerView(
       'image',
-      createImageViewerView({
+      (leaf) => new ImageView(leaf, {
         getVault: () => this.app.getVault(),
       }),
     )

@@ -13,8 +13,8 @@ import {
 import { Component } from '../../../events.ts'
 import type { Vault, VaultEntry } from '../../../vault/vault.ts'
 import { dirname, isValidName, joinPath } from '../../../vault/vault.ts'
-import type { ViewFactory } from '../../../workspace/workspace.ts'
-import { View } from '../../../workspace/view.ts'
+import { ItemView } from '../../../workspace/ItemView.ts'
+import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
 
 export interface FileTreeContext {
   getVault(): Vault | null
@@ -39,10 +39,13 @@ function icon(node: IconNode): SVGElement {
 }
 
 // 文件树视图：惰性展开（点开才 list 该层）+ 完整 CRUD。
-export function createFileTreeView(ctx: FileTreeContext): ViewFactory {
-  return (leaf) => {
-    const el = document.createElement('div')
-    el.className = 'file-tree'
+export class FileTreeView extends ItemView {
+  private readonly vaultSubs = new Component()
+
+  constructor(leaf: WorkspaceLeaf, ctx: FileTreeContext) {
+    super(leaf)
+    this.el.className = 'workspace-view file-tree'
+    const el = this.el
 
     const expanded = new Set<string>()
     const children = new Map<string, VaultEntry[]>()
@@ -51,7 +54,7 @@ export function createFileTreeView(ctx: FileTreeContext): ViewFactory {
     let errorText = ''
 
     // 树的刷新由 vault 事件驱动；换库时重绑订阅
-    const vaultSubs = new Component()
+    const vaultSubs = this.vaultSubs
 
     function bindVaultEvents(): void {
       vaultSubs.unload()
@@ -433,11 +436,14 @@ export function createFileTreeView(ctx: FileTreeContext): ViewFactory {
     bindVaultEvents()
     void refreshAll()
 
-    return new View(leaf, el, {
-      onClose() {
-        unwatchVault()
-        vaultSubs.unload()
-      },
-    })
+    this.register(() => unwatchVault())
+  }
+
+  getViewType(): string {
+    return 'file-tree'
+  }
+
+  onClose(): void {
+    this.vaultSubs.unload()
   }
 }

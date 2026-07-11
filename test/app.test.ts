@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Workspace } from '../src/workspace/workspace.ts';
-import { App } from '../src/app.ts';
+import { App } from '../src/App.ts';
 import { MemoryVault } from '../src/vault/vault.ts';
 
 class MemoryStorage {
@@ -60,6 +60,29 @@ test('openFile routes registered extensions to their view type', () => {
   unregister();
   app.openFile('other.png');
   assert.deepEqual(markdownPaths(ws), ['note.md', 'other.png']);
+});
+
+test('WorkspaceLeaf.openFile and Workspace.openLinkText delegate to FileManager', async () => {
+  const { ws, app } = makeApp();
+  app.registerFileViewType('png', 'image');
+  const opened = [];
+  ws.on('file-open', (path, openedLeaf) => opened.push([path, openedLeaf.id]));
+
+  const leaf = ws.getLeaf('tab');
+  await leaf.openFile('photo.png');
+  assert.deepEqual(ws.getLeafById(leaf.id).view, {
+    type: 'image',
+    title: 'photo.png',
+    state: { path: 'photo.png' },
+  });
+
+  const splitLeaf = await ws.openLinkText('note.md', '', 'split');
+  assert.equal(ws.getLeafById(splitLeaf.id).view.type, 'markdown');
+  assert.deepEqual(ws.getLeafById(splitLeaf.id).view.state, { path: 'note.md' });
+  assert.deepEqual(opened, [
+    ['photo.png', leaf.id],
+    ['note.md', splitLeaf.id],
+  ]);
 });
 
 test('renaming open files updates their leaves in place; deleting closes them', async () => {

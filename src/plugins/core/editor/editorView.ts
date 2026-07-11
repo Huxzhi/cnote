@@ -1,10 +1,11 @@
 import { syntaxHighlighting } from '@codemirror/language'
 import { EditorView, basicSetup } from 'codemirror'
-import type { Vault } from '../../../vault/vault.ts'
-import type { ViewFactory, Workspace } from '../../../workspace/workspace.ts'
-import { View } from '../../../workspace/view.ts'
-import type { FileMeta } from '../../../metadata/types.ts'
 import type { LinkResolution } from '../../../metadata/metadataCache.ts'
+import type { FileMeta } from '../../../metadata/types.ts'
+import type { Vault } from '../../../vault/vault.ts'
+import { ItemView } from '../../../workspace/ItemView.ts'
+import type { Workspace, WorkspaceLeaf } from '../../../workspace/workspace.ts'
+import { darkHighlightStyle, darkTheme } from './cm6/cmTheme.ts'
 import { createEditorCompletion } from './cm6/editorCompletion.ts'
 import {
   createEmbedPreviewPlugin,
@@ -13,10 +14,9 @@ import {
 } from './cm6/embedExtension.ts'
 import { frontmatterField } from './cm6/frontmatterField.ts'
 import { headingsField } from './cm6/headingsField.ts'
-import { inlineTagsField, inlineTagDecoField } from './cm6/inlineTagsField.ts'
+import { inlineTagDecoField, inlineTagsField } from './cm6/inlineTagsField.ts'
 import { livePreviewExtension } from './cm6/livePreviewExtension.ts'
 import { outLinksField } from './cm6/outLinksField.ts'
-import { darkHighlightStyle, darkTheme } from './cm6/cmTheme.ts'
 import { markdownSyntaxExtension } from './parseMarkdown.ts'
 
 export interface EditorContext {
@@ -35,10 +35,14 @@ interface MarkdownLeafState {
 
 // Markdown 编辑视图：CodeMirror 6 + 防抖自动保存。
 // 内容只存在 vault 里，工作区持久化的 leaf state 仅存 { path }。
-export function createMarkdownEditorView(ctx: EditorContext): ViewFactory {
-  return (leaf) => {
-    const el = document.createElement('div')
-    el.className = 'markdown-editor'
+export class MarkdownView extends ItemView {
+  private setStateHandler: (state: unknown) => void = () => {}
+  private closeHandler: () => void = () => {}
+
+  constructor(leaf: WorkspaceLeaf, ctx: EditorContext) {
+    super(leaf)
+    this.el.className = 'workspace-view markdown-editor'
+    const el = this.el
     const message = document.createElement('div')
     message.className = 'markdown-editor__message'
     el.appendChild(message)
@@ -147,24 +151,31 @@ export function createMarkdownEditorView(ctx: EditorContext): ViewFactory {
       if (!cm && path !== '') void load(path)
     })
 
-    return new View(leaf, el, {
-      setState(state: unknown) {
-        const s = state as MarkdownLeafState | null
-        if (s && typeof s.path === 'string' && s.path !== '') void load(s.path)
-        else showMessage('无效的文件路径')
-      },
-      getState() {
-        return { path }
-      },
-      onClose() {
-        unwatchMetadata()
-        unwatchVault()
-        if (saveTimer !== null) {
-          cancelPendingSave()
-          void save() // 有未落盘的编辑才冲刷
-        }
-        cm?.destroy()
-      },
-    })
+    this.setStateHandler = (state: unknown) => {
+      const s = state as MarkdownLeafState | null
+      if (s && typeof s.path === 'string' && s.path !== '') void load(s.path)
+      else showMessage('无效的文件路径')
+    }
+    this.closeHandler = () => {
+      unwatchMetadata()
+      unwatchVault()
+      if (saveTimer !== null) {
+        cancelPendingSave()
+        void save() // 有未落盘的编辑才冲刷
+      }
+      cm?.destroy()
+    }
+  }
+
+  getViewType(): string {
+    return 'markdown'
+  }
+
+  setState(state: unknown): void {
+    this.setStateHandler(state)
+  }
+
+  onClose(): void {
+    this.closeHandler()
   }
 }

@@ -4,7 +4,7 @@ import {
   reopenStoredVault,
 } from '../../../vault/fsAccess.ts'
 import { Plugin } from '../../plugins.ts'
-import { createFileTreeView } from './fileTree.ts'
+import { FileTreeView } from './fileTree.ts'
 
 // 核心插件：注册左侧栏文件树，并负责“选择/重开文件夹”的入口（File
 // System Access 后端只有文件树 UI 需要，所以放在这里而非 App）。
@@ -18,7 +18,7 @@ export class FileExplorerPlugin extends Plugin {
   onload(): void {
     this.registerView(
       'file-tree',
-      createFileTreeView({
+      (leaf) => new FileTreeView(leaf, {
         getVault: () => this.app.getVault(),
         onVaultChanged: (cb) => this.app.on('vault-changed', cb),
         getStoredVaultName: async () => {

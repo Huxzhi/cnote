@@ -1,6 +1,6 @@
 import type { Vault } from '../../../vault/vault.ts'
-import type { ViewFactory } from '../../../workspace/workspace.ts'
-import { View } from '../../../workspace/view.ts'
+import { ItemView } from '../../../workspace/ItemView.ts'
+import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
 
 export const IMAGE_EXTENSIONS = [
   'png',
@@ -22,10 +22,14 @@ interface ImageLeafState {
   path: string
 }
 
-export function createImageViewerView(ctx: ImageViewerContext): ViewFactory {
-  return (leaf) => {
-    const el = document.createElement('div')
-    el.className = 'image-viewer'
+export class ImageView extends ItemView {
+  private setStateHandler: (state: unknown) => void = () => {}
+  private closeHandler: () => void = () => {}
+
+  constructor(leaf: WorkspaceLeaf, ctx: ImageViewerContext) {
+    super(leaf)
+    this.el.className = 'workspace-view image-viewer'
+    const el = this.el
 
     const img = document.createElement('img')
     img.className = 'image-viewer__img'
@@ -58,7 +62,9 @@ export function createImageViewerView(ctx: ImageViewerContext): ViewFactory {
         const bytes = await vault.readBinary(path)
         if (version !== loadVersion) return
         clearObjectUrl()
-        objectUrl = URL.createObjectURL(new Blob([toArrayBuffer(bytes)], { type: mimeTypeForPath(path) }))
+        objectUrl = URL.createObjectURL(
+          new Blob([toArrayBuffer(bytes)], { type: mimeTypeForPath(path) }),
+        )
         img.src = objectUrl
         img.alt = path
         delete el.dataset.message
@@ -67,17 +73,27 @@ export function createImageViewerView(ctx: ImageViewerContext): ViewFactory {
       }
     }
 
-    return new View(leaf, el, {
-      setState(state: unknown) {
-        const s = state as ImageLeafState | null
-        if (s && typeof s.path === 'string' && s.path !== '') void load(s.path)
-        else showMessage('无效的图片路径')
-      },
-      onClose() {
-        loadVersion++
-        clearObjectUrl()
-      },
-    })
+    this.setStateHandler = (state: unknown) => {
+      const s = state as ImageLeafState | null
+      if (s && typeof s.path === 'string' && s.path !== '') void load(s.path)
+      else showMessage('无效的图片路径')
+    }
+    this.closeHandler = () => {
+      loadVersion++
+      clearObjectUrl()
+    }
+  }
+
+  getViewType(): string {
+    return 'image'
+  }
+
+  setState(state: unknown): void {
+    this.setStateHandler(state)
+  }
+
+  onClose(): void {
+    this.closeHandler()
   }
 }
 
