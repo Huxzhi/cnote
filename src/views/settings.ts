@@ -1,8 +1,7 @@
-import { Component } from '../events.ts'
+import { Modal } from '../components/Modal.ts'
 import type { PluginManager } from '../plugins/plugins.ts'
 import type { StorageLike } from '../workspace/workspace.ts'
 import { readAppearance, setTheme, THEMES, type ThemeId } from '../theme.ts'
-import { Modal } from './modal.ts'
 
 // 设置：以模态框呈现（不保存到工作区）。
 export function openSettingsModal(
@@ -12,7 +11,6 @@ export function openSettingsModal(
 ): void {
   const modal = new Modal(root)
   modal.contentEl.classList.add('settings-modal')
-  const subs = new Component()
 
   function render(): void {
     modal.contentEl.innerHTML = ''
@@ -73,8 +71,7 @@ export function openSettingsModal(
     }
   }
 
-  subs.register(manager.on('change', render))
-  modal.onClose(() => subs.unload())
+  modal.register(manager.on('change', render))
   render()
   modal.open()
 }

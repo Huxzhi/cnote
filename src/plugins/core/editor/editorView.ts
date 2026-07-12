@@ -1,9 +1,9 @@
 import { syntaxHighlighting } from '@codemirror/language'
 import { EditorView, basicSetup } from 'codemirror'
+import { ItemView } from '../../../components/ItemView.ts'
 import type { LinkResolution } from '../../../metadata/metadataCache.ts'
 import type { FileMeta } from '../../../metadata/types.ts'
 import type { Vault } from '../../../vault/vault.ts'
-import { ItemView } from '../../../workspace/ItemView.ts'
 import type { Workspace, WorkspaceLeaf } from '../../../workspace/workspace.ts'
 import { darkHighlightStyle, darkTheme } from './cm6/cmTheme.ts'
 import { createEditorCompletion } from './cm6/editorCompletion.ts'
@@ -41,8 +41,8 @@ export class MarkdownView extends ItemView {
 
   constructor(leaf: WorkspaceLeaf, ctx: EditorContext) {
     super(leaf)
-    this.el.className = 'workspace-view markdown-editor'
-    const el = this.el
+    this.containerEl.className = 'workspace-view markdown-editor'
+    const el = this.containerEl
     const message = document.createElement('div')
     message.className = 'markdown-editor__message'
     el.appendChild(message)

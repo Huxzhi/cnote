@@ -10,10 +10,10 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide'
-import { Component } from '../../../events.ts'
+import { ItemView } from '../../../components/ItemView.ts'
+import { Component } from '../../../components/Component.ts'
 import type { Vault, VaultEntry } from '../../../vault/vault.ts'
 import { dirname, isValidName, joinPath } from '../../../vault/vault.ts'
-import { ItemView } from '../../../workspace/ItemView.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
 
 export interface FileTreeContext {
@@ -44,8 +44,8 @@ export class FileTreeView extends ItemView {
 
   constructor(leaf: WorkspaceLeaf, ctx: FileTreeContext) {
     super(leaf)
-    this.el.className = 'workspace-view file-tree'
-    const el = this.el
+    this.containerEl.className = 'workspace-view file-tree'
+    const el = this.containerEl
 
     const expanded = new Set<string>()
     const children = new Map<string, VaultEntry[]>()

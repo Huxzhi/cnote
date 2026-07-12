@@ -1,5 +1,6 @@
 import type { App } from '../App.ts'
-import { Component, Events } from '../events.ts'
+import { Component } from '../components/Component.ts'
+import { Events } from '../events.ts'
 import type {
   RibbonAction,
   StorageLike,

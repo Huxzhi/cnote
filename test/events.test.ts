@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Events, Component } from '../src/events.ts';
+import { Component } from '../src/components/Component.ts';
+import { Events } from '../src/events.ts';
 
 class TestEvents extends Events {
   fire(n) { this.trigger('ping', n); }

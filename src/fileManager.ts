@@ -1,4 +1,4 @@
-import { Component } from './events.ts'
+import { Component } from './components/Component.ts'
 import { basename } from './vault/vault.ts'
 import type { Vault } from './vault/vault.ts'
 import type { LeafView, Workspace, WorkspaceLeaf } from './workspace/workspace.ts'

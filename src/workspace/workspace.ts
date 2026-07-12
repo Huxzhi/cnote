@@ -1,6 +1,7 @@
 import type { IconNode } from 'lucide'
+import { View } from '../components/View.ts'
+import type { Menu } from '../components/Menu.ts'
 import { Events } from '../events.ts'
-import { View } from './View.ts'
 import { mountViews } from './views.ts'
 
 // =====================================================================
@@ -286,7 +287,9 @@ export function updateLeafMeta(
   }
   return {
     ...root,
-    children: root.children.map((child) => updateLeafMeta(child, leafId, patch)),
+    children: root.children.map((child) =>
+      updateLeafMeta(child, leafId, patch),
+    ),
   }
 }
 
@@ -540,11 +543,15 @@ export interface LayoutChange {
 export type WorkspaceEvents = {
   'active-leaf-change': (leaf: WorkspaceLeaf | null) => void
   'file-open': (path: string, leaf: WorkspaceLeaf) => void
+  'tab-menu': (menu: Menu, leaf: WorkspaceLeaf) => void
   'layout-change': (change: LayoutChange) => void
 }
 
 export type LeafTarget = boolean | 'tab' | 'split'
-export type LinkOpener = (path: string, leaf: WorkspaceLeaf) => void | Promise<void>
+export type LinkOpener = (
+  path: string,
+  leaf: WorkspaceLeaf,
+) => void | Promise<void>
 
 const REGION_KINDS: RegionKind[] = ['left', 'main', 'right']
 
@@ -597,7 +604,8 @@ export class Workspace extends Events<WorkspaceEvents> {
   unregisterView(type: string): void {
     if (!this.factories.delete(type)) return
     for (const leafId of [...this.instances.keys()]) {
-      if (this.getLeafById(leafId)?.view.type === type) this.destroyInstance(leafId)
+      if (this.getLeafById(leafId)?.view.type === type)
+        this.destroyInstance(leafId)
     }
     this.commit(false)
   }
@@ -657,7 +665,6 @@ export class Workspace extends Events<WorkspaceEvents> {
     return null
   }
 
-
   /**
    * 获取一个运行时 leaf。false 复用活动 leaf；true/'tab' 新建标签；
    * 'split' 在主区活动组旁新建分屏。
@@ -685,7 +692,8 @@ export class Workspace extends Events<WorkspaceEvents> {
     newLeaf: LeafTarget | WorkspaceLeaf = false,
   ): Promise<WorkspaceLeaf> {
     if (!this.linkOpener) throw new Error('Workspace 尚未配置文件打开器')
-    const leaf = newLeaf instanceof WorkspaceLeaf ? newLeaf : this.getLeaf(newLeaf)
+    const leaf =
+      newLeaf instanceof WorkspaceLeaf ? newLeaf : this.getLeaf(newLeaf)
     await this.linkOpener(linktext, leaf)
     this.trigger('file-open', linktext, leaf)
     return leaf
@@ -708,7 +716,9 @@ export class Workspace extends Events<WorkspaceEvents> {
     for (const callback of callbacks) callback()
   }
 
-  getActiveViewOfType<T extends View>(viewType: abstract new (...args: any[]) => T): T | null {
+  getActiveViewOfType<T extends View>(
+    viewType: abstract new (...args: any[]) => T,
+  ): T | null {
     const id = this.activeLeafId
     const instance = id ? this.instances.get(id) : null
     return instance instanceof viewType ? instance : null
@@ -718,13 +728,19 @@ export class Workspace extends Events<WorkspaceEvents> {
     return this.instances.get(leafId) ?? null
   }
 
+  buildTabMenu(menu: Menu, leafId: string): void {
+    if (!this.getLeafById(leafId)) return
+    this.trigger('tab-menu', menu, new WorkspaceLeaf(this, leafId))
+  }
+
   getLeafEphemeralState(leafId: string): unknown {
     return this.ephemeralStates.get(leafId) ?? null
   }
 
   setLeafEphemeralState(leafId: string, state: unknown): void {
     if (!this.getLeafById(leafId)) return
-    if (state === null || state === undefined) this.ephemeralStates.delete(leafId)
+    if (state === null || state === undefined)
+      this.ephemeralStates.delete(leafId)
     else this.ephemeralStates.set(leafId, state)
   }
 

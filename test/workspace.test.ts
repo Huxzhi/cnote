@@ -1,664 +1,796 @@
-import { test } from 'node:test';
-import assert from 'node:assert/strict';
-import { View } from '../src/workspace/View.ts';
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { View } from '../src/components/View.ts'
 import {
-  createLeaf,
-  createTabs,
-  createSplit,
-  findTabsNode,
-  findLeafOwner,
-  findLeaf,
-  findFirstTabs,
-  removeLeaf,
-  insertLeafIntoTabs,
-  splitTabs,
-  reorderTab,
-  resizeSplit,
   activateTab,
-  collectActiveLeafIds,
-  updateLeaf,
-  clamp,
-  loadState,
-  saveState,
-  buildDefaultRootState,
-  getActiveWorkspace,
   activateWorkspaceState,
   addWorkspaceState,
-  removeWorkspaceState,
-  STORAGE_KEY,
-  SIDEBAR_MIN_WIDTH,
-  SIDEBAR_MAX_WIDTH,
+  buildDefaultRootState,
+  clamp,
+  collectActiveLeafIds,
+  createLeaf,
+  createSplit,
+  createTabs,
   DEFAULT_WORKSPACE_NAME,
+  findFirstTabs,
+  findLeaf,
+  findLeafOwner,
+  findTabsNode,
+  getActiveWorkspace,
+  insertLeafIntoTabs,
+  loadState,
   PLACEHOLDER_VIEW_TYPE,
+  removeLeaf,
+  removeWorkspaceState,
+  reorderTab,
+  resizeSplit,
+  saveState,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  splitTabs,
+  STORAGE_KEY,
+  updateLeaf,
   Workspace,
   WorkspaceLeaf,
-} from '../src/workspace/workspace.ts';
+} from '../src/workspace/workspace.ts'
 
 globalThis.document ??= {
   createElement: () => ({ className: '' }),
-};
+}
 
 function leaf(title) {
-  return createLeaf({ type: 'placeholder', title, state: null });
+  return createLeaf({ type: 'placeholder', title, state: null })
 }
 
 test('createLeaf produces a unique-id leaf carrying its view payload', () => {
-  const a = leaf('Files');
-  const b = leaf('Files');
-  assert.equal(a.type, 'leaf');
-  assert.deepEqual(a.view, { type: 'placeholder', title: 'Files', state: null });
-  assert.notEqual(a.id, b.id);
-});
+  const a = leaf('Files')
+  const b = leaf('Files')
+  assert.equal(a.type, 'leaf')
+  assert.deepEqual(a.view, { type: 'placeholder', title: 'Files', state: null })
+  assert.notEqual(a.id, b.id)
+})
 
 test('createTabs activates the first leaf; createSplit assigns equal sizes', () => {
-  const l = leaf('A');
-  const tabs = createTabs([l]);
-  assert.equal(tabs.activeId, l.id);
-  const split = createSplit('horizontal', [tabs, createTabs([leaf('B')])]);
-  assert.deepEqual(split.sizes, [0.5, 0.5]);
-});
+  const l = leaf('A')
+  const tabs = createTabs([l])
+  assert.equal(tabs.activeId, l.id)
+  const split = createSplit('horizontal', [tabs, createTabs([leaf('B')])])
+  assert.deepEqual(split.sizes, [0.5, 0.5])
+})
 
 test('findTabsNode / findLeafOwner / findLeaf / findFirstTabs locate nodes in nested trees', () => {
-  const lA = leaf('A');
-  const lB = leaf('B');
-  const tabsA = createTabs([lA]);
-  const tabsB = createTabs([lB]);
-  const root = createSplit('horizontal', [tabsA, createSplit('vertical', [tabsB, createTabs([leaf('C')])])]);
-  assert.equal(findTabsNode(root, tabsB.id), tabsB);
-  assert.equal(findTabsNode(root, 'missing'), null);
-  assert.equal(findLeafOwner(root, lB.id), tabsB);
-  assert.equal(findLeaf(root, lB.id), lB);
-  assert.equal(findLeaf(root, 'missing'), null);
-  assert.equal(findFirstTabs(root), tabsA);
-});
+  const lA = leaf('A')
+  const lB = leaf('B')
+  const tabsA = createTabs([lA])
+  const tabsB = createTabs([lB])
+  const root = createSplit('horizontal', [
+    tabsA,
+    createSplit('vertical', [tabsB, createTabs([leaf('C')])]),
+  ])
+  assert.equal(findTabsNode(root, tabsB.id), tabsB)
+  assert.equal(findTabsNode(root, 'missing'), null)
+  assert.equal(findLeafOwner(root, lB.id), tabsB)
+  assert.equal(findLeaf(root, lB.id), lB)
+  assert.equal(findLeaf(root, 'missing'), null)
+  assert.equal(findFirstTabs(root), tabsA)
+})
 
 test('removeLeaf drops the leaf, reassigns active, prunes empties, collapses single-child splits, renormalizes sizes', () => {
-  const lA = leaf('A');
-  const lB = leaf('B');
-  const twoTabs = createTabs([lA, lB]);
-  const afterDrop = removeLeaf(twoTabs, lA.id);
-  assert.equal(afterDrop.children.length, 1);
-  assert.equal(afterDrop.activeId, lB.id);
+  const lA = leaf('A')
+  const lB = leaf('B')
+  const twoTabs = createTabs([lA, lB])
+  const afterDrop = removeLeaf(twoTabs, lA.id)
+  assert.equal(afterDrop.children.length, 1)
+  assert.equal(afterDrop.activeId, lB.id)
 
-  const lC = leaf('C');
-  const root3 = createSplit('horizontal', [createTabs([lA]), createTabs([lB]), createTabs([lC])]);
-  const pruned = removeLeaf(root3, lA.id);
-  assert.equal(pruned.children.length, 2);
-  assert.ok(Math.abs(pruned.sizes[0] - 0.5) < 1e-9);
+  const lC = leaf('C')
+  const root3 = createSplit('horizontal', [
+    createTabs([lA]),
+    createTabs([lB]),
+    createTabs([lC]),
+  ])
+  const pruned = removeLeaf(root3, lA.id)
+  assert.equal(pruned.children.length, 2)
+  assert.ok(Math.abs(pruned.sizes[0] - 0.5) < 1e-9)
 
-  const root2 = createSplit('horizontal', [createTabs([lA]), createTabs([lB])]);
-  const collapsed = removeLeaf(root2, lA.id);
-  assert.equal(collapsed.type, 'tabs');
+  const root2 = createSplit('horizontal', [createTabs([lA]), createTabs([lB])])
+  const collapsed = removeLeaf(root2, lA.id)
+  assert.equal(collapsed.type, 'tabs')
 
-  assert.equal(removeLeaf(createTabs([lA]), lA.id), null);
-});
+  assert.equal(removeLeaf(createTabs([lA]), lA.id), null)
+})
 
 test('insertLeafIntoTabs inserts at index and activates', () => {
-  const lA = leaf('A');
-  const lC = leaf('C');
-  const tabs = createTabs([lA, lC]);
-  const lB = leaf('B');
-  const result = insertLeafIntoTabs(tabs, tabs.id, lB, 1);
-  assert.deepEqual(result.children.map((l) => l.id), [lA.id, lB.id, lC.id]);
-  assert.equal(result.activeId, lB.id);
-});
+  const lA = leaf('A')
+  const lC = leaf('C')
+  const tabs = createTabs([lA, lC])
+  const lB = leaf('B')
+  const result = insertLeafIntoTabs(tabs, tabs.id, lB, 1)
+  assert.deepEqual(
+    result.children.map((l) => l.id),
+    [lA.id, lB.id, lC.id],
+  )
+  assert.equal(result.activeId, lB.id)
+})
 
 test('splitTabs wraps the target, ordering by edge and choosing direction', () => {
-  const existing = createTabs([leaf('E')]);
-  const moved = leaf('M');
-  const right = splitTabs(existing, existing.id, 'right', moved);
-  assert.equal(right.direction, 'horizontal');
-  assert.equal(right.children[0].id, existing.id);
-  assert.equal(right.children[1].children[0].id, moved.id);
-  const top = splitTabs(existing, existing.id, 'top', moved);
-  assert.equal(top.direction, 'vertical');
-  assert.equal(top.children[0].children[0].id, moved.id);
-});
+  const existing = createTabs([leaf('E')])
+  const moved = leaf('M')
+  const right = splitTabs(existing, existing.id, 'right', moved)
+  assert.equal(right.direction, 'horizontal')
+  assert.equal(right.children[0].id, existing.id)
+  assert.equal(right.children[1].children[0].id, moved.id)
+  const top = splitTabs(existing, existing.id, 'top', moved)
+  assert.equal(top.direction, 'vertical')
+  assert.equal(top.children[0].children[0].id, moved.id)
+})
 
 test('reorderTab moves within a group; resizeSplit replaces sizes; activateTab targets one group', () => {
-  const lA = leaf('A');
-  const lB = leaf('B');
-  const lC = leaf('C');
-  const tabs = createTabs([lA, lB, lC]);
-  const reordered = reorderTab(tabs, tabs.id, lA.id, 3);
-  assert.deepEqual(reordered.children.map((l) => l.id), [lB.id, lC.id, lA.id]);
+  const lA = leaf('A')
+  const lB = leaf('B')
+  const lC = leaf('C')
+  const tabs = createTabs([lA, lB, lC])
+  const reordered = reorderTab(tabs, tabs.id, lA.id, 3)
+  assert.deepEqual(
+    reordered.children.map((l) => l.id),
+    [lB.id, lC.id, lA.id],
+  )
 
-  const split = createSplit('horizontal', [createTabs([lA]), createTabs([lB])]);
-  assert.deepEqual(resizeSplit(split, split.id, [0.3, 0.7]).sizes, [0.3, 0.7]);
+  const split = createSplit('horizontal', [createTabs([lA]), createTabs([lB])])
+  assert.deepEqual(resizeSplit(split, split.id, [0.3, 0.7]).sizes, [0.3, 0.7])
 
-  const tabsB = createTabs([lB, lC]);
-  const root = createSplit('horizontal', [createTabs([lA]), tabsB]);
-  const activated = activateTab(root, tabsB.id, lC.id);
-  assert.equal(activated.children[1].activeId, lC.id);
-  assert.equal(activated.children[0].activeId, lA.id);
-  assert.deepEqual(collectActiveLeafIds(activated), [lA.id, lC.id]);
-});
+  const tabsB = createTabs([lB, lC])
+  const root = createSplit('horizontal', [createTabs([lA]), tabsB])
+  const activated = activateTab(root, tabsB.id, lC.id)
+  assert.equal(activated.children[1].activeId, lC.id)
+  assert.equal(activated.children[0].activeId, lA.id)
+  assert.deepEqual(collectActiveLeafIds(activated), [lA.id, lC.id])
+})
 
 test('updateLeaf patches only the target leaf view', () => {
-  const lA = leaf('A');
-  const lB = leaf('B');
-  const root = createSplit('horizontal', [createTabs([lA]), createTabs([lB])]);
-  const updated = updateLeaf(root, lB.id, { title: 'B2', state: { x: 1 } });
-  assert.equal(findLeaf(updated, lB.id).view.title, 'B2');
-  assert.deepEqual(findLeaf(updated, lB.id).view.state, { x: 1 });
-  assert.equal(findLeaf(updated, lB.id).view.type, 'placeholder');
-  assert.equal(findLeaf(updated, lA.id).view.title, 'A');
-});
+  const lA = leaf('A')
+  const lB = leaf('B')
+  const root = createSplit('horizontal', [createTabs([lA]), createTabs([lB])])
+  const updated = updateLeaf(root, lB.id, { title: 'B2', state: { x: 1 } })
+  assert.equal(findLeaf(updated, lB.id).view.title, 'B2')
+  assert.deepEqual(findLeaf(updated, lB.id).view.state, { x: 1 })
+  assert.equal(findLeaf(updated, lB.id).view.type, 'placeholder')
+  assert.equal(findLeaf(updated, lA.id).view.title, 'A')
+})
 
 class MemoryStorage {
-  store = new Map();
-  getItem(key) { return this.store.has(key) ? this.store.get(key) : null; }
-  setItem(key, value) { this.store.set(key, value); }
+  store = new Map()
+  getItem(key) {
+    return this.store.has(key) ? this.store.get(key) : null
+  }
+  setItem(key, value) {
+    this.store.set(key, value)
+  }
 }
 
 test('clamp restricts to range', () => {
-  assert.equal(clamp(250, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH), 250);
-  assert.equal(clamp(50, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH), 200);
-  assert.equal(clamp(9999, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH), 600);
-});
+  assert.equal(clamp(250, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH), 250)
+  assert.equal(clamp(50, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH), 200)
+  assert.equal(clamp(9999, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH), 600)
+})
 
 test('buildDefaultRootState shape: default workspace, placeholder leaves', () => {
-  const root = buildDefaultRootState();
-  assert.equal(root.active, DEFAULT_WORKSPACE_NAME);
-  const ws = root.workspaces[DEFAULT_WORKSPACE_NAME];
-  assert.equal(ws.left.width, 300);
-  assert.equal(findFirstTabs(ws.main.root).children[0].view.type, PLACEHOLDER_VIEW_TYPE);
-  assert.equal(findFirstTabs(ws.main.root).children[0].view.title, 'Untitled');
-});
+  const root = buildDefaultRootState()
+  assert.equal(root.active, DEFAULT_WORKSPACE_NAME)
+  const ws = root.workspaces[DEFAULT_WORKSPACE_NAME]
+  assert.equal(ws.left.width, 300)
+  assert.equal(
+    findFirstTabs(ws.main.root).children[0].view.type,
+    PLACEHOLDER_VIEW_TYPE,
+  )
+  assert.equal(findFirstTabs(ws.main.root).children[0].view.title, 'Untitled')
+})
 
 test('loadState falls back to defaults on empty / invalid JSON / invalid shape', () => {
-  assert.equal(loadState(new MemoryStorage()).active, DEFAULT_WORKSPACE_NAME);
-  const bad = new MemoryStorage();
-  bad.setItem(STORAGE_KEY, '{nope');
-  assert.equal(loadState(bad).active, DEFAULT_WORKSPACE_NAME);
-  const wrongShape = new MemoryStorage();
-  wrongShape.setItem(STORAGE_KEY, JSON.stringify({ workspaces: {}, active: 'x' }));
-  assert.equal(loadState(wrongShape).active, DEFAULT_WORKSPACE_NAME);
-});
+  assert.equal(loadState(new MemoryStorage()).active, DEFAULT_WORKSPACE_NAME)
+  const bad = new MemoryStorage()
+  bad.setItem(STORAGE_KEY, '{nope')
+  assert.equal(loadState(bad).active, DEFAULT_WORKSPACE_NAME)
+  const wrongShape = new MemoryStorage()
+  wrongShape.setItem(
+    STORAGE_KEY,
+    JSON.stringify({ workspaces: {}, active: 'x' }),
+  )
+  assert.equal(loadState(wrongShape).active, DEFAULT_WORKSPACE_NAME)
+})
 
 test('saveState/loadState round-trips a valid state', () => {
-  const storage = new MemoryStorage();
+  const storage = new MemoryStorage()
   const modified = activateWorkspaceState(
     addWorkspaceState(buildDefaultRootState(), 'work'),
     DEFAULT_WORKSPACE_NAME,
-  );
-  saveState(storage, modified);
-  assert.deepEqual(loadState(storage), modified);
-});
+  )
+  saveState(storage, modified)
+  assert.deepEqual(loadState(storage), modified)
+})
 
 test('workspace CRUD pure functions', () => {
-  const base = buildDefaultRootState();
-  assert.equal(getActiveWorkspace(base), base.workspaces[DEFAULT_WORKSPACE_NAME]);
+  const base = buildDefaultRootState()
+  assert.equal(
+    getActiveWorkspace(base),
+    base.workspaces[DEFAULT_WORKSPACE_NAME],
+  )
 
-  const withWork = addWorkspaceState(base, 'work');
-  assert.equal(withWork.active, 'work');
-  assert.throws(() => addWorkspaceState(withWork, 'work'));
-  assert.throws(() => addWorkspaceState(withWork, ''));
+  const withWork = addWorkspaceState(base, 'work')
+  assert.equal(withWork.active, 'work')
+  assert.throws(() => addWorkspaceState(withWork, 'work'))
+  assert.throws(() => addWorkspaceState(withWork, ''))
 
-  assert.equal(activateWorkspaceState(withWork, DEFAULT_WORKSPACE_NAME).active, DEFAULT_WORKSPACE_NAME);
-  assert.throws(() => activateWorkspaceState(base, 'missing'));
+  assert.equal(
+    activateWorkspaceState(withWork, DEFAULT_WORKSPACE_NAME).active,
+    DEFAULT_WORKSPACE_NAME,
+  )
+  assert.throws(() => activateWorkspaceState(base, 'missing'))
 
-  const deleted = removeWorkspaceState(withWork, 'work');
-  assert.ok(!('work' in deleted.workspaces));
-  assert.equal(deleted.active, DEFAULT_WORKSPACE_NAME);
-  assert.throws(() => removeWorkspaceState(base, DEFAULT_WORKSPACE_NAME));
-});
+  const deleted = removeWorkspaceState(withWork, 'work')
+  assert.ok(!('work' in deleted.workspaces))
+  assert.equal(deleted.active, DEFAULT_WORKSPACE_NAME)
+  assert.throws(() => removeWorkspaceState(base, DEFAULT_WORKSPACE_NAME))
+})
 
 function makeWs() {
-  const storage = new MemoryStorage();
-  return { ws: new Workspace(storage), storage };
+  const storage = new MemoryStorage()
+  return { ws: new Workspace(storage), storage }
 }
 
 function makeView(leaf, hooks = {}) {
   return new (class extends View {
-    setState(state) { hooks.setState?.(state); }
-    onOpen() { hooks.onOpen?.(); }
-    onClose() { hooks.onClose?.(); }
-    onActivate() { hooks.onActivate?.(); }
-    onDeactivate() { hooks.onDeactivate?.(); }
-  })(leaf);
+    setState(state) {
+      hooks.setState?.(state)
+    }
+    onOpen() {
+      hooks.onOpen?.()
+    }
+    onClose() {
+      hooks.onClose?.()
+    }
+    onActivate() {
+      hooks.onActivate?.()
+    }
+    onDeactivate() {
+      hooks.onDeactivate?.()
+    }
+  })(leaf)
 }
 
 test('registerView rejects duplicate types', () => {
-  const { ws } = makeWs();
-  ws.registerView('markdown', (leaf) => makeView(leaf));
-  assert.throws(() => ws.registerView('markdown', (leaf) => makeView(leaf)));
-});
+  const { ws } = makeWs()
+  ws.registerView('markdown', (leaf) => makeView(leaf))
+  assert.throws(() => ws.registerView('markdown', (leaf) => makeView(leaf)))
+})
 
 test('createLeaf default: appended to main active group and activated; emits active-leaf-change', () => {
-  const { ws } = makeWs();
-  const events = [];
-  ws.on('active-leaf-change', (leaf) => events.push(leaf?.id));
-  const id = ws.createLeaf({ type: 'markdown', title: 'a.md', state: { f: 'a' } });
-  const mainTabs = findFirstTabs(ws.getRegionState('main').root);
-  assert.equal(mainTabs.activeId, id);
-  assert.deepEqual(ws.getLeafById(id).view, { type: 'markdown', title: 'a.md', state: { f: 'a' } });
-  assert.deepEqual(events, [id]);
-});
+  const { ws } = makeWs()
+  const events = []
+  ws.on('active-leaf-change', (leaf) => events.push(leaf?.id))
+  const id = ws.createLeaf({
+    type: 'markdown',
+    title: 'a.md',
+    state: { f: 'a' },
+  })
+  const mainTabs = findFirstTabs(ws.getRegionState('main').root)
+  assert.equal(mainTabs.activeId, id)
+  assert.deepEqual(ws.getLeafById(id).view, {
+    type: 'markdown',
+    title: 'a.md',
+    state: { f: 'a' },
+  })
+  assert.deepEqual(events, [id])
+})
 
 test('createLeaf target {region} and {split}', () => {
-  const { ws } = makeWs();
-  const rightId = ws.createLeaf({ type: 'outline', title: 'o' }, { region: 'right' });
-  assert.equal(findFirstTabs(ws.getRegionState('right').root).activeId, rightId);
+  const { ws } = makeWs()
+  const rightId = ws.createLeaf(
+    { type: 'outline', title: 'o' },
+    { region: 'right' },
+  )
+  assert.equal(findFirstTabs(ws.getRegionState('right').root).activeId, rightId)
 
-  const splitId = ws.createLeaf({ type: 'markdown', title: 'b' }, { split: 'right' });
-  const mainRoot = ws.getRegionState('main').root;
-  assert.equal(mainRoot.type, 'split');
-  assert.equal(mainRoot.direction, 'horizontal');
-  assert.equal(mainRoot.children[1].children[0].id, splitId);
-});
+  const splitId = ws.createLeaf(
+    { type: 'markdown', title: 'b' },
+    { split: 'right' },
+  )
+  const mainRoot = ws.getRegionState('main').root
+  assert.equal(mainRoot.type, 'split')
+  assert.equal(mainRoot.direction, 'horizontal')
+  assert.equal(mainRoot.children[1].children[0].id, splitId)
+})
 
 test('lastActiveTabs: after a split, default createLeaf lands in the new group', () => {
-  const { ws } = makeWs();
-  const splitId = ws.createLeaf({ type: 'markdown', title: 'b' }, { split: 'right' });
-  const next = ws.createLeaf({ type: 'markdown', title: 'c' });
-  const mainRoot = ws.getRegionState('main').root;
-  const owner = findLeafOwner(mainRoot, next);
-  assert.ok(owner.children.some((l) => l.id === splitId));
-});
+  const { ws } = makeWs()
+  const splitId = ws.createLeaf(
+    { type: 'markdown', title: 'b' },
+    { split: 'right' },
+  )
+  const next = ws.createLeaf({ type: 'markdown', title: 'c' })
+  const mainRoot = ws.getRegionState('main').root
+  const owner = findLeafOwner(mainRoot, next)
+  assert.ok(owner.children.some((l) => l.id === splitId))
+})
 
 test('setActiveLeaf activates the tab, expands a collapsed sidebar, emits', () => {
-  const { ws } = makeWs();
-  const leftTabs = findFirstTabs(ws.getRegionState('left').root);
-  const second = leftTabs.children[1];
-  ws.getRegionState('left').collapsed = true;
-  const events = [];
-  ws.on('active-leaf-change', (leaf) => events.push(leaf?.id));
-  ws.setActiveLeaf(second.id);
-  assert.equal(findFirstTabs(ws.getRegionState('left').root).activeId, second.id);
-  assert.equal(ws.getRegionState('left').collapsed, false);
-  assert.deepEqual(events, [second.id]);
-});
+  const { ws } = makeWs()
+  const leftTabs = findFirstTabs(ws.getRegionState('left').root)
+  const second = leftTabs.children[1]
+  ws.getRegionState('left').collapsed = true
+  const events = []
+  ws.on('active-leaf-change', (leaf) => events.push(leaf?.id))
+  ws.setActiveLeaf(second.id)
+  assert.equal(
+    findFirstTabs(ws.getRegionState('left').root).activeId,
+    second.id,
+  )
+  assert.equal(ws.getRegionState('left').collapsed, false)
+  assert.deepEqual(events, [second.id])
+})
 
 test('closeLeaf destroys the instance and removes the leaf; last leaf is a no-op', () => {
-  const { ws } = makeWs();
-  let destroyed = 0;
-  ws.registerView('markdown', (leaf) => makeView(leaf, { onClose: () => { destroyed += 1; } }));
-  const id = ws.createLeaf({ type: 'markdown', title: 'a' });
-  ws.getOrCreateViewInstance(id);
-  ws.closeLeaf(id);
-  assert.equal(destroyed, 1);
-  assert.equal(ws.getLeafById(id), null);
+  const { ws } = makeWs()
+  let destroyed = 0
+  ws.registerView('markdown', (leaf) =>
+    makeView(leaf, {
+      onClose: () => {
+        destroyed += 1
+      },
+    }),
+  )
+  const id = ws.createLeaf({ type: 'markdown', title: 'a' })
+  ws.getOrCreateViewInstance(id)
+  ws.closeLeaf(id)
+  assert.equal(destroyed, 1)
+  assert.equal(ws.getLeafById(id), null)
 
-  const only = findFirstTabs(ws.getRegionState('main').root).children[0];
-  ws.closeLeaf(only.id);
-  assert.ok(ws.getLeafById(only.id)); // still there
-});
+  const only = findFirstTabs(ws.getRegionState('main').root).children[0]
+  ws.closeLeaf(only.id)
+  assert.ok(ws.getLeafById(only.id)) // still there
+})
 
 test('setLeafTitle updates the leaf and persists', () => {
-  const { ws, storage } = makeWs();
-  const id = ws.createLeaf({ type: 'markdown', title: 'old' });
-  ws.setLeafTitle(id, 'new');
-  assert.equal(ws.getLeafById(id).view.title, 'new');
-  const reloaded = new Workspace(storage);
-  assert.equal(reloaded.getLeafById(id).view.title, 'new');
-});
+  const { ws, storage } = makeWs()
+  const id = ws.createLeaf({ type: 'markdown', title: 'old' })
+  ws.setLeafTitle(id, 'new')
+  assert.equal(ws.getLeafById(id).view.title, 'new')
+  const reloaded = new Workspace(storage)
+  assert.equal(reloaded.getLeafById(id).view.title, 'new')
+})
 
 test('updateLeafView updates persisted state and an existing view instance', () => {
-  const { ws } = makeWs();
-  const states = [];
-  let destroyed = 0;
-  ws.registerView('markdown', (leaf) => makeView(leaf, {
-    setState: (state) => states.push(state),
-    onClose: () => { destroyed += 1 },
-  }));
-  const id = ws.createLeaf({ type: 'markdown', title: 'a.md', state: { path: 'a.md' } });
-  ws.getOrCreateViewInstance(id);
-  ws.updateLeafView(id, { type: 'image', title: 'a.png', state: { path: 'a.png' } });
-  assert.deepEqual(ws.getLeafById(id).view, { type: 'image', title: 'a.png', state: { path: 'a.png' } });
-  assert.deepEqual(states, [{ path: 'a.md' }]);
-  assert.equal(destroyed, 1);
-});
+  const { ws } = makeWs()
+  const states = []
+  let destroyed = 0
+  ws.registerView('markdown', (leaf) =>
+    makeView(leaf, {
+      setState: (state) => states.push(state),
+      onClose: () => {
+        destroyed += 1
+      },
+    }),
+  )
+  const id = ws.createLeaf({
+    type: 'markdown',
+    title: 'a.md',
+    state: { path: 'a.md' },
+  })
+  ws.getOrCreateViewInstance(id)
+  ws.updateLeafView(id, {
+    type: 'image',
+    title: 'a.png',
+    state: { path: 'a.png' },
+  })
+  assert.deepEqual(ws.getLeafById(id).view, {
+    type: 'image',
+    title: 'a.png',
+    state: { path: 'a.png' },
+  })
+  assert.deepEqual(states, [{ path: 'a.md' }])
+  assert.equal(destroyed, 1)
+})
 
 test('getOrCreateViewInstance: lazy, cached, calls setState, null when unregistered', () => {
-  const { ws } = makeWs();
-  const stateCalls = [];
-  let created = 0;
+  const { ws } = makeWs()
+  const stateCalls = []
+  let created = 0
   ws.registerView('markdown', (handle) => {
-    created += 1;
-    return makeView(handle, { setState: (s) => stateCalls.push([handle.id, s]) });
-  });
-  const id = ws.createLeaf({ type: 'markdown', title: 'a', state: { f: 1 } });
-  const inst1 = ws.getOrCreateViewInstance(id);
-  const inst2 = ws.getOrCreateViewInstance(id);
-  assert.equal(inst1, inst2);
-  assert.equal(created, 1);
-  assert.deepEqual(stateCalls, [[id, { f: 1 }]]);
+    created += 1
+    return makeView(handle, {
+      setState: (s) => stateCalls.push([handle.id, s]),
+    })
+  })
+  const id = ws.createLeaf({ type: 'markdown', title: 'a', state: { f: 1 } })
+  const inst1 = ws.getOrCreateViewInstance(id)
+  const inst2 = ws.getOrCreateViewInstance(id)
+  assert.equal(inst1, inst2)
+  assert.equal(created, 1)
+  assert.deepEqual(stateCalls, [[id, { f: 1 }]])
 
-  const phId = findFirstTabs(ws.getRegionState('left').root).children[0].id;
-  assert.equal(ws.getOrCreateViewInstance(phId), null);
-});
+  const phId = findFirstTabs(ws.getRegionState('left').root).children[0].id
+  assert.equal(ws.getOrCreateViewInstance(phId), null)
+})
 
 test('view activation follows the active tab without creating hidden views', () => {
-  const { ws } = makeWs();
-  const activations = [];
-  const deactivations = [];
-  ws.registerView('markdown', (leaf) => makeView(leaf, {
-    onActivate: () => activations.push(leaf.id),
-    onDeactivate: () => deactivations.push(leaf.id),
-  }));
-  const first = ws.createLeaf({ type: 'markdown', title: 'first' });
-  const second = ws.createLeaf({ type: 'markdown', title: 'second' });
-  ws.getOrCreateViewInstance(first);
-  ws.getOrCreateViewInstance(second);
-  assert.deepEqual(activations, [second]);
-  ws.setActiveLeaf(first);
-  assert.deepEqual(deactivations, [second]);
-  assert.deepEqual(activations, [second, first]);
-});
+  const { ws } = makeWs()
+  const activations = []
+  const deactivations = []
+  ws.registerView('markdown', (leaf) =>
+    makeView(leaf, {
+      onActivate: () => activations.push(leaf.id),
+      onDeactivate: () => deactivations.push(leaf.id),
+    }),
+  )
+  const first = ws.createLeaf({ type: 'markdown', title: 'first' })
+  const second = ws.createLeaf({ type: 'markdown', title: 'second' })
+  ws.getOrCreateViewInstance(first)
+  ws.getOrCreateViewInstance(second)
+  assert.deepEqual(activations, [second])
+  ws.setActiveLeaf(first)
+  assert.deepEqual(deactivations, [second])
+  assert.deepEqual(activations, [second, first])
+})
 
 test('Obsidian-style activeLeaf and getActiveViewOfType follow focused leaf', () => {
-  const { ws } = makeWs();
+  const { ws } = makeWs()
   class TestView extends View {}
-  ws.registerView('test-view', (leaf) => new TestView(leaf));
-  const first = ws.createLeaf({ type: 'test-view', title: 'first' });
-  const second = ws.createLeaf({ type: 'test-view', title: 'second' });
-  ws.getOrCreateViewInstance(first);
-  const secondView = ws.getOrCreateViewInstance(second);
-  assert.equal(ws.activeLeaf.id, second);
-  assert.equal(ws.activeLeaf.getView(), secondView);
-  assert.equal(ws.getActiveViewOfType(TestView), secondView);
-  ws.activeLeaf.setActive();
-  ws.setActiveLeaf(first);
-  assert.equal(ws.activeLeaf.id, first);
-  assert.equal(ws.getActiveViewOfType(TestView), ws.getViewOfLeaf(first));
-});
+  ws.registerView('test-view', (leaf) => new TestView(leaf))
+  const first = ws.createLeaf({ type: 'test-view', title: 'first' })
+  const second = ws.createLeaf({ type: 'test-view', title: 'second' })
+  ws.getOrCreateViewInstance(first)
+  const secondView = ws.getOrCreateViewInstance(second)
+  assert.equal(ws.activeLeaf.id, second)
+  assert.equal(ws.activeLeaf.getView(), secondView)
+  assert.equal(ws.getActiveViewOfType(TestView), secondView)
+  ws.activeLeaf.setActive()
+  ws.setActiveLeaf(first)
+  assert.equal(ws.activeLeaf.id, first)
+  assert.equal(ws.getActiveViewOfType(TestView), ws.getViewOfLeaf(first))
+})
 
 test('Obsidian-style getLeaf selects active leaf or creates tab/split leaves', () => {
-  const { ws } = makeWs();
-  const current = ws.activeLeaf;
-  assert.equal(ws.getLeaf(false).id, current.id);
+  const { ws } = makeWs()
+  const current = ws.activeLeaf
+  assert.equal(ws.getLeaf(false).id, current.id)
 
-  const tab = ws.getLeaf('tab');
-  assert.equal(ws.activeLeaf.id, tab.id);
-  assert.equal(ws.getLeafById(tab.id).view.type, PLACEHOLDER_VIEW_TYPE);
+  const tab = ws.getLeaf('tab')
+  assert.equal(ws.activeLeaf.id, tab.id)
+  assert.equal(ws.getLeafById(tab.id).view.type, PLACEHOLDER_VIEW_TYPE)
 
-  const split = ws.getLeaf('split');
-  assert.equal(ws.activeLeaf.id, split.id);
-  assert.equal(ws.getRegionState('main').root.type, 'split');
-});
+  const split = ws.getLeaf('split')
+  assert.equal(ws.activeLeaf.id, split.id)
+  assert.equal(ws.getRegionState('main').root.type, 'split')
+})
 
 test('WorkspaceLeaf.setViewState can replace view type and activate the leaf', () => {
-  const { ws } = makeWs();
-  const leaf = ws.getLeaf('tab');
+  const { ws } = makeWs()
+  const leaf = ws.getLeaf('tab')
   leaf.setViewState({
     type: 'calendar',
     title: 'Calendar',
     state: { month: '2026-07' },
     active: true,
-  });
+  })
   assert.deepEqual(ws.getLeafById(leaf.id).view, {
     type: 'calendar',
     title: 'Calendar',
     state: { month: '2026-07' },
-  });
-  assert.equal(ws.activeLeaf.id, leaf.id);
-});
+  })
+  assert.equal(ws.activeLeaf.id, leaf.id)
+})
 
 test('WorkspaceLeaf persists pinned/group metadata but keeps ephemeral state in memory', () => {
-  const { ws, storage } = makeWs();
-  const leaf = ws.getLeaf('tab');
-  leaf.setPinned(true);
-  leaf.setGroup('research');
-  leaf.setEphemeralState({ scroll: 42 });
+  const { ws, storage } = makeWs()
+  const leaf = ws.getLeaf('tab')
+  leaf.setPinned(true)
+  leaf.setGroup('research')
+  leaf.setEphemeralState({ scroll: 42 })
 
-  assert.equal(leaf.isPinned(), true);
-  assert.equal(leaf.getGroup(), 'research');
-  assert.deepEqual(leaf.getEphemeralState(), { scroll: 42 });
-  assert.notEqual(ws.getLeaf(false).id, leaf.id); // pinned leaf is not replaced
+  assert.equal(leaf.isPinned(), true)
+  assert.equal(leaf.getGroup(), 'research')
+  assert.deepEqual(leaf.getEphemeralState(), { scroll: 42 })
+  assert.notEqual(ws.getLeaf(false).id, leaf.id) // pinned leaf is not replaced
 
-  const reloaded = new Workspace(storage);
-  const restored = new WorkspaceLeaf(reloaded, leaf.id);
-  assert.equal(restored.isPinned(), true);
-  assert.equal(restored.getGroup(), 'research');
-  assert.equal(restored.getEphemeralState(), null);
-});
+  const reloaded = new Workspace(storage)
+  const restored = new WorkspaceLeaf(reloaded, leaf.id)
+  assert.equal(restored.isPinned(), true)
+  assert.equal(restored.getGroup(), 'research')
+  assert.equal(restored.getEphemeralState(), null)
+})
 
 test('WorkspaceLeaf exposes its view state and title through the tree', () => {
-  const { ws } = makeWs();
-  let handleRef;
+  const { ws } = makeWs()
+  let handleRef
   ws.registerView('markdown', (handle) => {
-    handleRef = handle;
-    return makeView(handle);
-  });
-  const id = ws.createLeaf({ type: 'markdown', title: 't1' });
-  ws.getOrCreateViewInstance(id);
-  assert.equal(handleRef.getViewType(), 'markdown');
-  assert.deepEqual(handleRef.getViewState(), null);
-  assert.equal(handleRef.getTitle(), 't1');
-  handleRef.setTitle('t2');
-  assert.equal(ws.getLeafById(id).view.title, 't2');
-  handleRef.setViewState({ path: 't2.md' });
-  assert.deepEqual(ws.getLeafById(id).view.state, { path: 't2.md' });
-});
+    handleRef = handle
+    return makeView(handle)
+  })
+  const id = ws.createLeaf({ type: 'markdown', title: 't1' })
+  ws.getOrCreateViewInstance(id)
+  assert.equal(handleRef.getViewType(), 'markdown')
+  assert.deepEqual(handleRef.getViewState(), null)
+  assert.equal(handleRef.getTitle(), 't1')
+  handleRef.setTitle('t2')
+  assert.equal(ws.getLeafById(id).view.title, 't2')
+  handleRef.setViewState({ path: 't2.md' })
+  assert.deepEqual(ws.getLeafById(id).view.state, { path: 't2.md' })
+})
 
 test('WorkspaceLeaf persists view state without harvesting every view', () => {
-  const { ws, storage } = makeWs();
-  let leafRef;
+  const { ws, storage } = makeWs()
+  let leafRef
   ws.registerView('markdown', (leaf) => {
-    leafRef = leaf;
-    return makeView(leaf);
-  });
-  const id = ws.createLeaf({ type: 'markdown', title: 'a', state: { pos: 0 } });
-  ws.getOrCreateViewInstance(id);
-  leafRef.setViewState({ pos: 42 });
-  const reloaded = new Workspace(storage);
-  assert.deepEqual(reloaded.getLeafById(id).view.state, { pos: 42 });
-});
+    leafRef = leaf
+    return makeView(leaf)
+  })
+  const id = ws.createLeaf({ type: 'markdown', title: 'a', state: { pos: 0 } })
+  ws.getOrCreateViewInstance(id)
+  leafRef.setViewState({ pos: 42 })
+  const reloaded = new Workspace(storage)
+  assert.deepEqual(reloaded.getLeafById(id).view.state, { pos: 42 })
+})
 
 test('on() returns an unsubscribe function', () => {
-  const { ws } = makeWs();
-  let layouts = 0;
-  const off = ws.on('layout-change', () => { layouts += 1; });
-  ws.createLeaf({ type: 'x', title: 'a' });
-  const after = layouts;
-  off();
-  ws.createLeaf({ type: 'x', title: 'b' });
-  assert.equal(layouts, after);
-});
+  const { ws } = makeWs()
+  let layouts = 0
+  const off = ws.on('layout-change', () => {
+    layouts += 1
+  })
+  ws.createLeaf({ type: 'x', title: 'a' })
+  const after = layouts
+  off()
+  ws.createLeaf({ type: 'x', title: 'b' })
+  assert.equal(layouts, after)
+})
 
 test('addPlaceholderLeaf appends Untitled N to the given group and activates it', () => {
-  const { ws } = makeWs();
-  const mainTabs = findFirstTabs(ws.getRegionState('main').root);
-  ws.addPlaceholderLeaf(mainTabs.id);
-  const after = findFirstTabs(ws.getRegionState('main').root);
-  assert.equal(after.children.length, 2);
-  assert.equal(after.children[1].view.title, 'Untitled 2');
-  assert.equal(after.activeId, after.children[1].id);
-});
+  const { ws } = makeWs()
+  const mainTabs = findFirstTabs(ws.getRegionState('main').root)
+  ws.addPlaceholderLeaf(mainTabs.id)
+  const after = findFirstTabs(ws.getRegionState('main').root)
+  assert.equal(after.children.length, 2)
+  assert.equal(after.children[1].view.title, 'Untitled 2')
+  assert.equal(after.activeId, after.children[1].id)
+})
 
 test('moveLeaf reorders within the same group', () => {
-  const { ws } = makeWs();
-  const leftTabs = findFirstTabs(ws.getRegionState('left').root);
-  const [first, second] = leftTabs.children;
-  ws.moveLeaf(first.id, leftTabs.id, 2);
-  const after = findFirstTabs(ws.getRegionState('left').root);
-  assert.deepEqual(after.children.map((l) => l.id), [second.id, first.id]);
-});
+  const { ws } = makeWs()
+  const leftTabs = findFirstTabs(ws.getRegionState('left').root)
+  const [first, second] = leftTabs.children
+  ws.moveLeaf(first.id, leftTabs.id, 2)
+  const after = findFirstTabs(ws.getRegionState('left').root)
+  assert.deepEqual(
+    after.children.map((l) => l.id),
+    [second.id, first.id],
+  )
+})
 
 test('moveLeaf moves across regions; moving a region-emptying leaf is a no-op', () => {
-  const { ws } = makeWs();
-  const leftTabs = findFirstTabs(ws.getRegionState('left').root);
-  const mainTabs = findFirstTabs(ws.getRegionState('main').root);
-  const moved = leftTabs.children[0];
-  ws.moveLeaf(moved.id, mainTabs.id, 0);
-  assert.equal(findFirstTabs(ws.getRegionState('main').root).children[0].id, moved.id);
-  assert.equal(findFirstTabs(ws.getRegionState('left').root).children.length, 1);
+  const { ws } = makeWs()
+  const leftTabs = findFirstTabs(ws.getRegionState('left').root)
+  const mainTabs = findFirstTabs(ws.getRegionState('main').root)
+  const moved = leftTabs.children[0]
+  ws.moveLeaf(moved.id, mainTabs.id, 0)
+  assert.equal(
+    findFirstTabs(ws.getRegionState('main').root).children[0].id,
+    moved.id,
+  )
+  assert.equal(findFirstTabs(ws.getRegionState('left').root).children.length, 1)
 
-  const rightTabs = findFirstTabs(ws.getRegionState('right').root);
+  const rightTabs = findFirstTabs(ws.getRegionState('right').root)
   // right region still has 2 leaves; empty it down to 1 then try to move the last one out
-  ws.moveLeaf(rightTabs.children[0].id, mainTabs.id, 0);
-  const lastRight = findFirstTabs(ws.getRegionState('right').root).children[0];
-  ws.moveLeaf(lastRight.id, mainTabs.id, 0);
-  assert.equal(findFirstTabs(ws.getRegionState('right').root).children[0].id, lastRight.id);
-});
+  ws.moveLeaf(rightTabs.children[0].id, mainTabs.id, 0)
+  const lastRight = findFirstTabs(ws.getRegionState('right').root).children[0]
+  ws.moveLeaf(lastRight.id, mainTabs.id, 0)
+  assert.equal(
+    findFirstTabs(ws.getRegionState('right').root).children[0].id,
+    lastRight.id,
+  )
+})
 
 test('splitLeaf extracts a leaf and splits the target group', () => {
-  const { ws } = makeWs();
-  const leftTabs = findFirstTabs(ws.getRegionState('left').root);
-  const mainTabs = findFirstTabs(ws.getRegionState('main').root);
-  const moved = leftTabs.children[1];
-  ws.splitLeaf(moved.id, mainTabs.id, 'right');
-  const mainRoot = ws.getRegionState('main').root;
-  assert.equal(mainRoot.type, 'split');
-  assert.equal(mainRoot.children[1].children[0].id, moved.id);
-  assert.equal(findFirstTabs(ws.getRegionState('left').root).children.length, 1);
-});
+  const { ws } = makeWs()
+  const leftTabs = findFirstTabs(ws.getRegionState('left').root)
+  const mainTabs = findFirstTabs(ws.getRegionState('main').root)
+  const moved = leftTabs.children[1]
+  ws.splitLeaf(moved.id, mainTabs.id, 'right')
+  const mainRoot = ws.getRegionState('main').root
+  assert.equal(mainRoot.type, 'split')
+  assert.equal(mainRoot.children[1].children[0].id, moved.id)
+  assert.equal(findFirstTabs(ws.getRegionState('left').root).children.length, 1)
+})
 
 test('resizeSplitIn: persist=false re-renders without saving; persist=true saves', () => {
-  const { ws, storage } = makeWs();
-  ws.createLeaf({ type: 'x', title: 'b' }, { split: 'right' });
-  const split = ws.getRegionState('main').root;
-  const savedBefore = storage.getItem(STORAGE_KEY);
-  let layouts = 0;
-  ws.on('layout-change', () => { layouts += 1; });
-  ws.resizeSplitIn('main', split.id, [0.3, 0.7], false);
-  assert.equal(layouts, 1);
-  assert.equal(storage.getItem(STORAGE_KEY), savedBefore);
-  ws.resizeSplitIn('main', split.id, [0.3, 0.7], true);
-  assert.notEqual(storage.getItem(STORAGE_KEY), savedBefore);
-  assert.deepEqual(ws.getRegionState('main').root.sizes, [0.3, 0.7]);
-});
+  const { ws, storage } = makeWs()
+  ws.createLeaf({ type: 'x', title: 'b' }, { split: 'right' })
+  const split = ws.getRegionState('main').root
+  const savedBefore = storage.getItem(STORAGE_KEY)
+  let layouts = 0
+  ws.on('layout-change', () => {
+    layouts += 1
+  })
+  ws.resizeSplitIn('main', split.id, [0.3, 0.7], false)
+  assert.equal(layouts, 1)
+  assert.equal(storage.getItem(STORAGE_KEY), savedBefore)
+  ws.resizeSplitIn('main', split.id, [0.3, 0.7], true)
+  assert.notEqual(storage.getItem(STORAGE_KEY), savedBefore)
+  assert.deepEqual(ws.getRegionState('main').root.sizes, [0.3, 0.7])
+})
 
 test('setSidebarWidth clamps; toggleSidebar flips; setRibbonItemHidden persists; setStatusBar is ephemeral', () => {
-  const { ws, storage } = makeWs();
-  ws.setSidebarWidth('left', 9999);
-  assert.equal(ws.getRegionState('left').width, 600);
-  ws.toggleSidebar('right');
-  assert.equal(ws.getRegionState('right').collapsed, true);
-  ws.setRibbonItemHidden('workspaces', true);
-  assert.equal(new Workspace(storage).getRibbonHiddenItems().workspaces, true);
+  const { ws, storage } = makeWs()
+  ws.setSidebarWidth('left', 9999)
+  assert.equal(ws.getRegionState('left').width, 600)
+  ws.toggleSidebar('right')
+  assert.equal(ws.getRegionState('right').collapsed, true)
+  ws.setRibbonItemHidden('workspaces', true)
+  assert.equal(new Workspace(storage).getRibbonHiddenItems().workspaces, true)
 
-  const savedBefore = storage.getItem(STORAGE_KEY);
-  ws.setStatusBar('left', 'hello');
-  assert.equal(ws.getStatusText().left, 'hello');
-  assert.equal(storage.getItem(STORAGE_KEY), savedBefore);
-});
+  const savedBefore = storage.getItem(STORAGE_KEY)
+  ws.setStatusBar('left', 'hello')
+  assert.equal(ws.getStatusText().left, 'hello')
+  assert.equal(storage.getItem(STORAGE_KEY), savedBefore)
+})
 
 test('workspace management: add/switch/delete; switching destroys view instances', () => {
-  const { ws } = makeWs();
-  let destroyed = 0;
-  ws.registerView('x', (leaf) => makeView(leaf, { onClose: () => { destroyed += 1; } }));
-  const id = ws.createLeaf({ type: 'x', title: 'a' });
-  ws.getOrCreateViewInstance(id);
+  const { ws } = makeWs()
+  let destroyed = 0
+  ws.registerView('x', (leaf) =>
+    makeView(leaf, {
+      onClose: () => {
+        destroyed += 1
+      },
+    }),
+  )
+  const id = ws.createLeaf({ type: 'x', title: 'a' })
+  ws.getOrCreateViewInstance(id)
 
-  ws.addWorkspace('work');
-  assert.equal(ws.getActiveWorkspaceName(), 'work');
-  assert.equal(destroyed, 1);
-  assert.deepEqual(ws.getWorkspaceNames(), ['default', 'work']);
-  assert.equal(ws.getLeafById(id), null); // fresh layout
+  ws.addWorkspace('work')
+  assert.equal(ws.getActiveWorkspaceName(), 'work')
+  assert.equal(destroyed, 1)
+  assert.deepEqual(ws.getWorkspaceNames(), ['default', 'work'])
+  assert.equal(ws.getLeafById(id), null) // fresh layout
 
-  ws.switchWorkspace('default');
-  assert.ok(ws.getLeafById(id)); // original layout restored
+  ws.switchWorkspace('default')
+  assert.ok(ws.getLeafById(id)) // original layout restored
 
-  ws.deleteWorkspace('work');
-  assert.deepEqual(ws.getWorkspaceNames(), ['default']);
-  assert.throws(() => ws.deleteWorkspace('default'));
-});
+  ws.deleteWorkspace('work')
+  assert.deepEqual(ws.getWorkspaceNames(), ['default'])
+  assert.throws(() => ws.deleteWorkspace('default'))
+})
 
 test('switching workspaces preserves state written through WorkspaceLeaf', () => {
-  const { ws } = makeWs();
-  let leafRef;
+  const { ws } = makeWs()
+  let leafRef
   ws.registerView('x', (leaf) => {
-    leafRef = leaf;
-    return makeView(leaf);
-  });
-  const id = ws.createLeaf({ type: 'x', title: 'a', state: { pos: 0 } });
-  ws.getOrCreateViewInstance(id);
-  leafRef.setViewState({ pos: 7 });
-  ws.addWorkspace('work');
-  ws.switchWorkspace('default');
-  assert.deepEqual(ws.getLeafById(id).view.state, { pos: 7 });
-});
+    leafRef = leaf
+    return makeView(leaf)
+  })
+  const id = ws.createLeaf({ type: 'x', title: 'a', state: { pos: 0 } })
+  ws.getOrCreateViewInstance(id)
+  leafRef.setViewState({ pos: 7 })
+  ws.addWorkspace('work')
+  ws.switchWorkspace('default')
+  assert.deepEqual(ws.getLeafById(id).view.state, { pos: 7 })
+})
 
 test('layout-change carries a scoped parts list per mutation', () => {
-  const { ws } = makeWs();
-  const changes = [];
-  ws.on('layout-change', (c) => changes.push(c.parts));
+  const { ws } = makeWs()
+  const changes = []
+  ws.on('layout-change', (c) => changes.push(c.parts))
 
-  ws.toggleSidebar('left');
-  assert.deepEqual(changes.at(-1), ['left', 'ribbon']);
+  ws.toggleSidebar('left')
+  assert.deepEqual(changes.at(-1), ['left', 'ribbon'])
 
-  ws.toggleSidebar('right');
-  assert.deepEqual(changes.at(-1), ['right', 'main']);
+  ws.toggleSidebar('right')
+  assert.deepEqual(changes.at(-1), ['right', 'main'])
 
-  ws.setStatusBar('left', 'x');
-  assert.deepEqual(changes.at(-1), ['statusbar']);
+  ws.setStatusBar('left', 'x')
+  assert.deepEqual(changes.at(-1), ['statusbar'])
 
-  const leftTabs = findFirstTabs(ws.getRegionState('left').root);
-  const mainTabs = findFirstTabs(ws.getRegionState('main').root);
-  ws.moveLeaf(leftTabs.children[0].id, mainTabs.id, 0);
-  assert.deepEqual(changes.at(-1), ['left', 'main']);
+  const leftTabs = findFirstTabs(ws.getRegionState('left').root)
+  const mainTabs = findFirstTabs(ws.getRegionState('main').root)
+  ws.moveLeaf(leftTabs.children[0].id, mainTabs.id, 0)
+  assert.deepEqual(changes.at(-1), ['left', 'main'])
 
-  ws.addWorkspace('scoped-test');
-  assert.equal(changes.at(-1), 'all');
-});
+  ws.addWorkspace('scoped-test')
+  assert.equal(changes.at(-1), 'all')
+})
 
 test('listLeaves enumerates all leaves with their regions', () => {
-  const { ws } = makeWs();
-  const all = ws.listLeaves();
-  assert.equal(all.length, 5); // Files/Search + Untitled + Outline/Backlinks
+  const { ws } = makeWs()
+  const all = ws.listLeaves()
+  assert.equal(all.length, 5) // Files/Search + Untitled + Outline/Backlinks
   assert.deepEqual(
     all.map((l) => [l.region, l.view.title]).sort(),
-    [['left', 'Files'], ['left', 'Search'], ['main', 'Untitled'], ['right', 'Backlinks'], ['right', 'Outline']].sort(),
-  );
-  const id = ws.createLeaf({ type: 'markdown', title: 'x.md', state: { path: 'x.md' } });
-  const found = ws.listLeaves().find((l) => l.id === id);
-  assert.equal(found.region, 'main');
-  assert.deepEqual(found.view.state, { path: 'x.md' });
-});
+    [
+      ['left', 'Files'],
+      ['left', 'Search'],
+      ['main', 'Untitled'],
+      ['right', 'Backlinks'],
+      ['right', 'Outline'],
+    ].sort(),
+  )
+  const id = ws.createLeaf({
+    type: 'markdown',
+    title: 'x.md',
+    state: { path: 'x.md' },
+  })
+  const found = ws.listLeaves().find((l) => l.id === id)
+  assert.equal(found.region, 'main')
+  assert.deepEqual(found.view.state, { path: 'x.md' })
+})
 
 test('registerView emits a non-persisting full layout-change', () => {
-  const { ws, storage } = makeWs();
-  const savedBefore = storage.getItem(STORAGE_KEY);
-  const changes = [];
-  ws.on('layout-change', (c) => changes.push(c.parts));
-  ws.registerView('late-view', (leaf) => makeView(leaf));
-  assert.equal(changes.at(-1), 'all');
-  assert.equal(storage.getItem(STORAGE_KEY), savedBefore);
-});
+  const { ws, storage } = makeWs()
+  const savedBefore = storage.getItem(STORAGE_KEY)
+  const changes = []
+  ws.on('layout-change', (c) => changes.push(c.parts))
+  ws.registerView('late-view', (leaf) => makeView(leaf))
+  assert.equal(changes.at(-1), 'all')
+  assert.equal(storage.getItem(STORAGE_KEY), savedBefore)
+})
 
 test('unregisterView destroys instances and falls back to placeholder until re-registered', () => {
-  const { ws } = makeWs();
-  let destroyed = 0;
-  ws.registerView('x', (leaf) => makeView(leaf, { onClose: () => { destroyed += 1; } }));
-  const id = ws.createLeaf({ type: 'x', title: 'a' });
-  assert.ok(ws.getOrCreateViewInstance(id));
-  ws.unregisterView('x');
-  assert.equal(destroyed, 1);
-  assert.equal(ws.getOrCreateViewInstance(id), null);
-  ws.unregisterView('x'); // 幂等：未注册时静默
-  ws.registerView('x', (leaf) => makeView(leaf));
-  assert.ok(ws.getOrCreateViewInstance(id)); // 重新注册后升级回来
-});
+  const { ws } = makeWs()
+  let destroyed = 0
+  ws.registerView('x', (leaf) =>
+    makeView(leaf, {
+      onClose: () => {
+        destroyed += 1
+      },
+    }),
+  )
+  const id = ws.createLeaf({ type: 'x', title: 'a' })
+  assert.ok(ws.getOrCreateViewInstance(id))
+  ws.unregisterView('x')
+  assert.equal(destroyed, 1)
+  assert.equal(ws.getOrCreateViewInstance(id), null)
+  ws.unregisterView('x') // 幂等：未注册时静默
+  ws.registerView('x', (leaf) => makeView(leaf))
+  assert.ok(ws.getOrCreateViewInstance(id)) // 重新注册后升级回来
+})
 
 test('addRibbonAction: list, duplicate throws, remover works, scoped ribbon change', () => {
-  const { ws } = makeWs();
-  const changes = [];
-  ws.on('layout-change', (c) => changes.push(c.parts));
-  const remove = ws.addRibbonAction({ id: 'a1', title: 'T', icon: null, onClick: () => {} });
-  assert.deepEqual(changes.at(-1), ['ribbon']);
-  assert.equal(ws.getRibbonActions().length, 1);
-  assert.throws(() => ws.addRibbonAction({ id: 'a1', title: 'T2', icon: null, onClick: () => {} }));
-  remove();
-  assert.equal(ws.getRibbonActions().length, 0);
-  assert.deepEqual(changes.at(-1), ['ribbon']);
-  remove(); // 再次调用无副作用
-});
+  const { ws } = makeWs()
+  const changes = []
+  ws.on('layout-change', (c) => changes.push(c.parts))
+  const remove = ws.addRibbonAction({
+    id: 'a1',
+    title: 'T',
+    icon: null,
+    onClick: () => {},
+  })
+  assert.deepEqual(changes.at(-1), ['ribbon'])
+  assert.equal(ws.getRibbonActions().length, 1)
+  assert.throws(() =>
+    ws.addRibbonAction({
+      id: 'a1',
+      title: 'T2',
+      icon: null,
+      onClick: () => {},
+    }),
+  )
+  remove()
+  assert.equal(ws.getRibbonActions().length, 0)
+  assert.deepEqual(changes.at(-1), ['ribbon'])
+  remove() // 再次调用无副作用
+})
 
 test('onLayoutReady queues callbacks, supports unsubscribe, and runs late callbacks immediately', () => {
-  const { ws } = makeWs();
-  const calls = [];
-  ws.onLayoutReady(() => calls.push('first'));
-  const off = ws.onLayoutReady(() => calls.push('removed'));
-  off();
-  assert.equal(ws.layoutReady, false);
+  const { ws } = makeWs()
+  const calls = []
+  ws.onLayoutReady(() => calls.push('first'))
+  const off = ws.onLayoutReady(() => calls.push('removed'))
+  off()
+  assert.equal(ws.layoutReady, false)
 
-  ws.markLayoutReady();
-  ws.markLayoutReady();
-  assert.equal(ws.layoutReady, true);
-  assert.deepEqual(calls, ['first']);
+  ws.markLayoutReady()
+  ws.markLayoutReady()
+  assert.equal(ws.layoutReady, true)
+  assert.deepEqual(calls, ['first'])
 
-  ws.onLayoutReady(() => calls.push('late'));
-  assert.deepEqual(calls, ['first', 'late']);
-});
+  ws.onLayoutReady(() => calls.push('late'))
+  assert.deepEqual(calls, ['first', 'late'])
+})

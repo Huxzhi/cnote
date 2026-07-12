@@ -1,5 +1,5 @@
+import { ItemView } from '../../../components/ItemView.ts'
 import type { Vault } from '../../../vault/vault.ts'
-import { ItemView } from '../../../workspace/ItemView.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
 
 export const IMAGE_EXTENSIONS = [
@@ -28,8 +28,8 @@ export class ImageView extends ItemView {
 
   constructor(leaf: WorkspaceLeaf, ctx: ImageViewerContext) {
     super(leaf)
-    this.el.className = 'workspace-view image-viewer'
-    const el = this.el
+    this.containerEl.className = 'workspace-view image-viewer'
+    const el = this.containerEl
 
     const img = document.createElement('img')
     img.className = 'image-viewer__img'

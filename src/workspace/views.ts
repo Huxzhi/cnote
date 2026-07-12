@@ -6,6 +6,7 @@ import type {
   RegionKind,
   SidebarKind,
 } from './workspace.ts';
+import { WorkspaceLeaf } from './workspace.ts';
 import {
   makeTabDraggable,
   attachStripDropTarget,
@@ -20,8 +21,13 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Pin,
+  PinOff,
+  SplitSquareHorizontal,
+  X,
 } from 'lucide';
 import type { IconNode } from 'lucide';
+import { Menu } from '../components/Menu.ts';
 
 function icon(node: IconNode): SVGElement {
   const el = createLucideElement(node);
@@ -196,6 +202,32 @@ function renderTabs(ws: Workspace, node: TabsNode, showRightToggle: boolean): HT
     const tabEl = div('pane-tabs__tab');
     tabEl.classList.toggle('pane-tabs__tab--active', leaf.id === node.activeId);
     tabEl.addEventListener('click', () => ws.setActiveLeaf(leaf.id));
+    tabEl.addEventListener('contextmenu', (event) => {
+      const handle = new WorkspaceLeaf(ws, leaf.id);
+      const menu = new Menu();
+      menu.addItem((item) =>
+        item
+          .setTitle(handle.isPinned() ? '取消固定' : '固定标签页')
+          .setIcon(handle.isPinned() ? PinOff : Pin)
+          .onClick(() => handle.setPinned(!handle.isPinned())),
+      );
+      menu.addItem((item) =>
+        item
+          .setTitle('向右分屏')
+          .setIcon(SplitSquareHorizontal)
+          .onClick(() => ws.splitLeaf(leaf.id, node.id, 'right')),
+      );
+      menu.addSeparator();
+      menu.addItem((item) =>
+        item
+          .setTitle('关闭')
+          .setIcon(X)
+          .setWarning(true)
+          .onClick(() => ws.closeLeaf(leaf.id)),
+      );
+      ws.buildTabMenu(menu, leaf.id);
+      menu.showAtMouseEvent(event);
+    });
     makeTabDraggable(tabEl, leaf.id);
 
     const titleEl = document.createElement('span');
@@ -242,7 +274,7 @@ function renderTabs(ws: Workspace, node: TabsNode, showRightToggle: boolean): HT
     if (instance) {
       // 视图实例的 el 是缓存复用的：布局 DOM 每次全量重建，但这里只是把
       // 同一个元素重新挂进来，编辑器内部状态不丢。
-      content.appendChild(instance.el);
+      content.appendChild(instance.containerEl);
     } else {
       content.textContent = `占位内容区 - "${activeLeaf.view.title}" 尚未接入编辑器`;
     }

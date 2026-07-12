@@ -4,8 +4,8 @@ import {
   ChevronRight,
   createElement as createLucideElement,
 } from 'lucide'
+import { ItemView } from '../../components/ItemView.ts'
 import { basename } from '../../vault/vault.ts'
-import { ItemView } from '../../workspace/ItemView.ts'
 import type { WorkspaceLeaf } from '../../workspace/workspace.ts'
 import { Plugin } from '../plugins.ts'
 
@@ -28,7 +28,7 @@ export class CalendarView extends ItemView {
 
   constructor(leaf: WorkspaceLeaf, context: CalendarViewContext) {
     super(leaf)
-    this.el.className = 'workspace-view calendar-view'
+    this.containerEl.className = 'workspace-view calendar-view'
     this.context = context
     this.register(this.context.onMetadataChanged(() => this.render()))
   }
@@ -58,7 +58,7 @@ export class CalendarView extends ItemView {
   }
 
   private render(): void {
-    this.el.innerHTML = ''
+    this.containerEl.innerHTML = ''
     const { year, month } = parseMonth(this.month)
     const header = document.createElement('div')
     header.className = 'calendar-view__header'
@@ -110,7 +110,7 @@ export class CalendarView extends ItemView {
       grid.appendChild(cell)
     }
 
-    this.el.append(header, weekdays, grid)
+    this.containerEl.append(header, weekdays, grid)
   }
 }
 

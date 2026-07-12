@@ -1,4 +1,4 @@
-import { ItemView } from '../../workspace/ItemView.ts'
+import { ItemView } from '../../components/ItemView.ts'
 import type { WorkspaceLeaf } from '../../workspace/workspace.ts'
 import { Plugin } from '../plugins.ts'
 
@@ -12,8 +12,8 @@ export class RecentFilesView extends ItemView {
     addRenderer: (render: () => void) => () => void,
   ) {
     super(leaf)
-    this.el.className = 'workspace-view recent-files'
-    const el = this.el
+    this.containerEl.className = 'workspace-view recent-files'
+    const el = this.containerEl
 
     const render = () => {
       el.innerHTML = ''
