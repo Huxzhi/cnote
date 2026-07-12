@@ -1,6 +1,7 @@
 import { syntaxHighlighting } from '@codemirror/language'
 import { EditorView, basicSetup } from 'codemirror'
 import { ItemView } from '../../../components/ItemView.ts'
+import { Notice } from '../../../components/Notice.ts'
 import type { LinkResolution } from '../../../metadata/metadataCache.ts'
 import type { FileMeta } from '../../../metadata/types.ts'
 import type { Vault } from '../../../vault/vault.ts'
@@ -38,6 +39,8 @@ interface MarkdownLeafState {
 export class MarkdownView extends ItemView {
   private setStateHandler: (state: unknown) => void = () => {}
   private closeHandler: () => void = () => {}
+  private saveHandler: () => Promise<void> = async () => {}
+  private cancelSaveHandler: () => void = () => {}
 
   constructor(leaf: WorkspaceLeaf, ctx: EditorContext) {
     super(leaf)
@@ -51,6 +54,7 @@ export class MarkdownView extends ItemView {
     let cm: EditorView | null = null
     let saveTimer: number | null = null
     let loadVersion = 0
+    let saveErrorNotice: Notice | null = null
     const unwatchMetadata = ctx.onMetadataChanged(() => {
       cm?.dispatch({ effects: refreshEmbedPreviews.of(undefined) })
     })
@@ -63,15 +67,36 @@ export class MarkdownView extends ItemView {
     async function save(): Promise<void> {
       if (!cm || path === '') return
       const vault = ctx.getVault()
-      if (!vault) return
-      // 文件已被删除时静默跳过：避免自动保存复活刚删掉的文件
-      if (!(await vault.stat(path))) return
-      await vault.write(path, cm.state.doc.toString())
-      const now = new Date()
-      ctx.workspace.setStatusBar(
-        'right',
-        `已保存 ${now.toLocaleTimeString('zh-CN', { hour12: false })}`,
-      )
+      if (!vault) {
+        showSaveError('保存失败：尚未打开文件夹')
+        return
+      }
+      try {
+        // 不用 write() 复活被删除的文件，但要告知用户。
+        if (!(await vault.stat(path))) {
+          showSaveError(`保存失败：文件不存在 ${path}`)
+          return
+        }
+        await vault.write(path, cm.state.doc.toString())
+        saveErrorNotice?.hide()
+        saveErrorNotice = null
+        const now = new Date()
+        ctx.workspace.setStatusBar(
+          'right',
+          `已保存 ${now.toLocaleTimeString('zh-CN', { hour12: false })}`,
+        )
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error)
+        showSaveError(`保存失败：${detail}`)
+      }
+    }
+
+    function showSaveError(message: string): void {
+      if (saveErrorNotice?.isShown()) {
+        saveErrorNotice.setMessage(message).setDuration(5000)
+      } else {
+        saveErrorNotice = new Notice(message)
+      }
     }
 
     function armSave(): void {
@@ -156,6 +181,8 @@ export class MarkdownView extends ItemView {
       if (s && typeof s.path === 'string' && s.path !== '') void load(s.path)
       else showMessage('无效的文件路径')
     }
+    this.saveHandler = save
+    this.cancelSaveHandler = cancelPendingSave
     this.closeHandler = () => {
       unwatchMetadata()
       unwatchVault()
@@ -173,6 +200,11 @@ export class MarkdownView extends ItemView {
 
   setState(state: unknown): void {
     this.setStateHandler(state)
+  }
+
+  async save(): Promise<void> {
+    this.cancelSaveHandler()
+    await this.saveHandler()
   }
 
   onClose(): void {

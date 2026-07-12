@@ -1,0 +1,45 @@
+.notice-container {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 20000;
+  display: flex;
+  width: min(360px, calc(100vw - 32px));
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.notice {
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-modal);
+  color: var(--color-text);
+  font: 13px/1.45 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+  cursor: pointer;
+  animation: notice-enter 120ms ease-out;
+}
+
+.notice:hover {
+  background: var(--color-surface-hover);
+}
+
+@keyframes notice-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@media (max-width: 600px) {
+  .notice-container {
+    top: 10px;
+    right: 10px;
+    width: calc(100vw - 20px);
+  }
+}

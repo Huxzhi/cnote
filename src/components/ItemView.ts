@@ -1,8 +1,9 @@
 import { View } from './View.ts'
 
-/** Workspace 中可作为独立 tab、分屏或侧栏项目展示的页面。 */
+/** 可编辑且需要落盘的 View。 */
 export abstract class ItemView extends View {
   abstract getViewType(): string
+  abstract save(): void | Promise<void>
 
   override getDisplayText(): string {
     return this.leaf.getTitle()

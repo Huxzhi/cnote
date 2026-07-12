@@ -1,8 +1,8 @@
-import { ItemView } from '../../components/ItemView.ts'
+import { View } from '../../components/View.ts'
 import type { WorkspaceLeaf } from '../../workspace/workspace.ts'
 import { Plugin } from '../plugins.ts'
 
-export class RecentFilesView extends ItemView {
+export class RecentFilesView extends View {
   private readonly removeRenderer: () => void
 
   constructor(

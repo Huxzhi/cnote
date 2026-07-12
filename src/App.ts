@@ -1,11 +1,15 @@
 import { Settings } from 'lucide'
 import { Events } from './events.ts'
+import { CommandManager } from './commands.ts'
+import { SettingsRegistry } from './settings.ts'
+import { ItemView } from './components/ItemView.ts'
 import { FileManager } from './fileManager.ts'
 import { MetadataCache } from './metadata/metadataCache.ts'
+import { CalendarPlugin } from './plugins/calendar/calendar.ts'
 import { MarkdownEditorPlugin } from './plugins/core/editor/markdownEditor.ts'
 import { FileExplorerPlugin } from './plugins/core/file-explorer/fileExplorer.ts'
 import { ImageViewerPlugin } from './plugins/core/image-viewer/imageViewerPlugin.ts'
-import { CalendarPlugin } from './plugins/calendar/calendar.ts'
+import { ExcalidrawPlugin } from './plugins/excalidraw/excalidrawPlugin.ts'
 import { PluginManager } from './plugins/plugins.ts'
 import { RecentFilesPlugin } from './plugins/recent-files/recentFiles.ts'
 import { applyTheme, readAppearance } from './theme.ts'
@@ -31,10 +35,15 @@ export class App extends Events<AppEvents> {
   private pluginManager: PluginManager | null = null
   private config: VaultConfigStore | null = null
   private pluginApis = new Map<string, unknown>()
+  private commandManager: CommandManager | null = null
+  private settingsRegistry: SettingsRegistry | null = null
 
   constructor(container: HTMLElement)
   constructor(workspace: Workspace, pluginData?: PluginDataStore | null)
-  constructor(target: HTMLElement | Workspace, pluginData: PluginDataStore | null = null) {
+  constructor(
+    target: HTMLElement | Workspace,
+    pluginData: PluginDataStore | null = null,
+  ) {
     super()
     if (target instanceof Workspace) {
       this.container = null
@@ -56,14 +65,24 @@ export class App extends Events<AppEvents> {
     return this.requireSession(this.fileManagerInstance, 'file manager')
   }
 
+  get commands(): CommandManager {
+    return this.requireSession(this.commandManager, 'command manager')
+  }
+
+  get settings(): SettingsRegistry {
+    return this.requireSession(this.settingsRegistry, 'settings registry')
+  }
+
   async start(): Promise<void> {
     if (!this.container) throw new Error('测试模式 App 不支持 start()')
 
     if (new URLSearchParams(location.search).get('vault') === 'memory') {
-      await this.openVault(new MemoryVault({
-        'welcome.md': '# 欢迎\n\n这是内存 vault。',
-        'notes/a.md': '# A',
-      }))
+      await this.openVault(
+        new MemoryVault({
+          'welcome.md': '# 欢迎\n\n这是内存 vault。',
+          'notes/a.md': '# A',
+        }),
+      )
       return
     }
 
@@ -103,14 +122,25 @@ export class App extends Events<AppEvents> {
       this,
       config,
       [RecentFilesPlugin, CalendarPlugin],
-      [MarkdownEditorPlugin, FileExplorerPlugin, ImageViewerPlugin],
+      [
+        MarkdownEditorPlugin,
+        FileExplorerPlugin,
+        ImageViewerPlugin,
+        ExcalidrawPlugin,
+      ],
     )
     this.pluginManager = manager
     workspace.addRibbonAction({
       id: 'settings',
       title: '设置',
       icon: Settings,
-      onClick: () => openSettingsModal(this.container!, manager, config),
+      onClick: () => openSettingsModal(this.container!, manager, config, this.commands, this.settings),
+    })
+    this.commands.addCommand({
+      id: 'app:open-settings',
+      name: '打开设置',
+      hotkeys: [{ modifiers: ['Mod'], key: ',' }],
+      callback: () => openSettingsModal(this.container!, manager, config, this.commands, this.settings),
     })
     await manager.loadInitial()
     workspace.markLayoutReady()
@@ -118,15 +148,20 @@ export class App extends Events<AppEvents> {
   }
 
   readPluginData(id: string): Promise<unknown | null> {
-    return this.pluginData ? this.pluginData.readPluginData(id) : Promise.resolve(null)
+    return this.pluginData
+      ? this.pluginData.readPluginData(id)
+      : Promise.resolve(null)
   }
 
   writePluginData(id: string, data: unknown): Promise<void> {
-    return this.pluginData ? this.pluginData.writePluginData(id, data) : Promise.resolve()
+    return this.pluginData
+      ? this.pluginData.writePluginData(id, data)
+      : Promise.resolve()
   }
 
   registerPluginApi<T>(id: string, api: T): () => void {
-    if (this.pluginApis.has(id)) throw new Error(`Plugin API "${id}" already registered`)
+    if (this.pluginApis.has(id))
+      throw new Error(`Plugin API "${id}" already registered`)
     this.pluginApis.set(id, api)
     return () => {
       if (this.pluginApis.get(id) === api) this.pluginApis.delete(id)
@@ -165,7 +200,9 @@ export class App extends Events<AppEvents> {
 
   /** 单例视图 tab 的去重打开（设置页等） */
   openViewTab(type: string, title: string): void {
-    const existing = this.workspace.listLeaves().find((leaf) => leaf.view.type === type)
+    const existing = this.workspace
+      .listLeaves()
+      .find((leaf) => leaf.view.type === type)
     if (existing) {
       this.workspace.setActiveLeaf(existing.id)
       return
@@ -173,11 +210,39 @@ export class App extends Events<AppEvents> {
     this.workspace.createLeaf({ type, title, state: null })
   }
 
-  private initializeSession(workspace: Workspace, pluginData: PluginDataStore | null): void {
+  private initializeSession(
+    workspace: Workspace,
+    pluginData: PluginDataStore | null,
+  ): void {
     this.workspaceInstance = workspace
     this.pluginData = pluginData
     this.metadataCacheInstance = new MetadataCache(this)
     this.fileManagerInstance = new FileManager(workspace)
+    this.commandManager = new CommandManager()
+    this.settingsRegistry = new SettingsRegistry()
+    this.commands.addCommand({
+      id: 'workspace:close-active-leaf',
+      name: '关闭当前标签页',
+      // Ctrl/Cmd+W 是浏览器保留快捷键，网页无法可靠拦截。
+      hotkeys: [{ modifiers: ['Alt'], key: 'w' }],
+      checkCallback: (checking) => {
+        const leaf = workspace.activeLeaf
+        if (!leaf) return false
+        if (!checking) leaf.detach()
+        return true
+      },
+    })
+    this.commands.addCommand({
+      id: 'workspace:save-active-view',
+      name: '保存当前文件',
+      hotkeys: [{ modifiers: ['Mod'], key: 's' }],
+      checkCallback: (checking) => {
+        const view = workspace.activeLeaf?.getView() ?? null
+        if (!(view instanceof ItemView)) return false
+        if (!checking) void view.save()
+        return true
+      },
+    })
     workspace.setLinkOpener((path, leaf) => {
       this.fileManager.openFile(path, leaf)
     })
@@ -195,9 +260,13 @@ export class App extends Events<AppEvents> {
     this.workspaceInstance?.setLinkOpener(null)
     this.fileManagerInstance?.dispose()
     this.metadataCacheInstance?.dispose()
+    this.commandManager?.dispose()
+    this.settingsRegistry?.dispose()
     this.workspaceInstance = null
     this.fileManagerInstance = null
     this.metadataCacheInstance = null
+    this.commandManager = null
+    this.settingsRegistry = null
     this.pluginData = null
     this.pluginApis.clear()
     this.vault = null

@@ -1,4 +1,4 @@
-import { ItemView } from '../../../components/ItemView.ts'
+import { View } from '../../../components/View.ts'
 import type { Vault } from '../../../vault/vault.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
 
@@ -22,7 +22,7 @@ interface ImageLeafState {
   path: string
 }
 
-export class ImageView extends ItemView {
+export class ImageView extends View {
   private setStateHandler: (state: unknown) => void = () => {}
   private closeHandler: () => void = () => {}
 

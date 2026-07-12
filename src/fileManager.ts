@@ -94,7 +94,15 @@ export class FileManager {
   }
 
   private viewTypeForPath(path: string): string {
-    return this.fileViewTypes.get(extensionOf(path)) ?? 'markdown'
+    const name = basename(path).toLowerCase()
+    let bestMatch = ''
+    let viewType: string | null = null
+    for (const [extension, type] of this.fileViewTypes) {
+      if (extension.length <= bestMatch.length || !name.endsWith(`.${extension}`)) continue
+      bestMatch = extension
+      viewType = type
+    }
+    return viewType ?? 'markdown'
   }
 
   private findOpenLeaf(path: string, type: string) {
@@ -120,12 +128,6 @@ function withPath(state: unknown, path: string): { path: string } {
 
 function matchesPathOrDescendant(path: string, target: string): boolean {
   return path === target || path.startsWith(`${target}/`)
-}
-
-function extensionOf(path: string): string {
-  const name = basename(path)
-  const dot = name.lastIndexOf('.')
-  return dot === -1 ? '' : name.slice(dot + 1).toLowerCase()
 }
 
 function normalizeExtension(extension: string): string {

@@ -10,7 +10,7 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide'
-import { ItemView } from '../../../components/ItemView.ts'
+import { View } from '../../../components/View.ts'
 import { Component } from '../../../components/Component.ts'
 import type { Vault, VaultEntry } from '../../../vault/vault.ts'
 import { dirname, isValidName, joinPath } from '../../../vault/vault.ts'
@@ -39,7 +39,7 @@ function icon(node: IconNode): SVGElement {
 }
 
 // 文件树视图：惰性展开（点开才 list 该层）+ 完整 CRUD。
-export class FileTreeView extends ItemView {
+export class FileTreeView extends View {
   private readonly vaultSubs = new Component()
 
   constructor(leaf: WorkspaceLeaf, ctx: FileTreeContext) {

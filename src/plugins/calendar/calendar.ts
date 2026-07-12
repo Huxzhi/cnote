@@ -4,7 +4,7 @@ import {
   ChevronRight,
   createElement as createLucideElement,
 } from 'lucide'
-import { ItemView } from '../../components/ItemView.ts'
+import { View } from '../../components/View.ts'
 import { basename } from '../../vault/vault.ts'
 import type { WorkspaceLeaf } from '../../workspace/workspace.ts'
 import { Plugin } from '../plugins.ts'
@@ -22,7 +22,7 @@ interface CalendarViewContext {
   openFile(path: string): void
 }
 
-export class CalendarView extends ItemView {
+export class CalendarView extends View {
   private readonly context: CalendarViewContext
   private month: string = currentMonth()
 

@@ -62,6 +62,16 @@ test('openFile routes registered extensions to their view type', () => {
   assert.deepEqual(markdownPaths(ws), ['note.md', 'other.png']);
 });
 
+test('openFile prefers the longest registered compound extension', () => {
+  const { ws, app } = makeApp();
+  app.registerFileViewType('md', 'markdown');
+  app.registerFileViewType('excalidraw.md', 'excalidraw');
+
+  app.openFile('drawing.excalidraw.md');
+
+  assert.equal(ws.activeLeaf?.getViewType(), 'excalidraw');
+});
+
 test('WorkspaceLeaf.openFile and Workspace.openLinkText delegate to FileManager', async () => {
   const { ws, app } = makeApp();
   app.registerFileViewType('png', 'image');

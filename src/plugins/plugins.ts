@@ -1,6 +1,8 @@
 import type { App } from '../App.ts'
 import { Component } from '../components/Component.ts'
 import { Events } from '../events.ts'
+import type { Command } from '../commands.ts'
+import type { SettingTab } from '../settings.ts'
 import type {
   RibbonAction,
   StorageLike,
@@ -53,6 +55,19 @@ export abstract class Plugin extends Component {
   /** 注册文件后缀对应的视图类型；插件卸载时自动撤销 */
   protected registerFileViewType(extension: string, viewType: string): void {
     this.register(this.app.registerFileViewType(extension, viewType))
+  }
+
+  /** 注册命令和默认快捷键；实际 id 自动加上插件前缀。 */
+  protected addCommand(command: Command): void {
+    this.register(this.app.commands.addCommand({
+      ...command,
+      id: `${this.manifest.id}:${command.id}`,
+    }))
+  }
+
+  /** 注册插件自己的设置分类；插件卸载时自动移除。 */
+  protected addSettingTab(tab: SettingTab): void {
+    this.register(this.app.settings.addSettingTab(tab))
   }
 }
 
