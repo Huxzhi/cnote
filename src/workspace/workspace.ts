@@ -1,8 +1,9 @@
 import type { IconNode } from 'lucide'
-import { View } from '../components/View.ts'
 import type { Menu } from '../components/Menu.ts'
+import type { ViewState } from '../components/View.ts'
+import { View } from '../components/View.ts'
 import { Events } from '../events.ts'
-import { mountViews } from './views.ts'
+import { mountLayout } from './layout.ts'
 
 // =====================================================================
 // 树模型（纯函数）— split / tabs / leaf 递归布局树，不含任何 DOM
@@ -10,26 +11,6 @@ import { mountViews } from './views.ts'
 
 export type Direction = 'horizontal' | 'vertical'
 export type Edge = 'top' | 'bottom' | 'left' | 'right'
-
-/** 可持久化的 View 描述；运行时 View 实例不进入布局状态。 */
-export interface ViewState {
-  type: string
-  title: string
-  state: unknown
-}
-
-/** WorkspaceLeaf.setViewState 接受的运行时状态，接近 Obsidian ViewState。 */
-export interface OpenViewState {
-  type: string
-  state?: unknown
-  title?: string
-  active?: boolean
-  pinned?: boolean
-  group?: string | null
-}
-
-/** @deprecated 使用 ViewState。 */
-export type LeafView = ViewState
 
 export interface LeafNode {
   id: string
@@ -733,6 +714,16 @@ export class Workspace extends Events<WorkspaceEvents> {
     this.trigger('tab-menu', menu, new WorkspaceLeaf(this, leafId))
   }
 
+  splitLeafAtSelf(leafId: string, edge: Edge): void {
+    const kind = this.findLeafRegion(leafId)
+    if (!kind) return
+    const owner = findLeafOwner(
+      getActiveWorkspace(this.root)[kind].root,
+      leafId,
+    )
+    if (owner) this.splitLeaf(leafId, owner.id, edge)
+  }
+
   getLeafEphemeralState(leafId: string): unknown {
     return this.ephemeralStates.get(leafId) ?? null
   }
@@ -763,8 +754,9 @@ export class Workspace extends Events<WorkspaceEvents> {
     this.commit(true, [kind])
   }
 
-  listLeaves(): Array<{ id: string; region: RegionKind; view: LeafView }> {
-    const result: Array<{ id: string; region: RegionKind; view: LeafView }> = []
+  listLeaves(): Array<{ id: string; region: RegionKind; view: ViewState }> {
+    const result: Array<{ id: string; region: RegionKind; view: ViewState }> =
+      []
     const ws = getActiveWorkspace(this.root)
     for (const kind of REGION_KINDS) {
       for (const leaf of collectLeaves(ws[kind].root)) {
@@ -1164,21 +1156,13 @@ export class WorkspaceLeaf {
     return this.workspace.getLeafById(this.id)?.view.title ?? ''
   }
 
-  setViewState(viewState: OpenViewState | unknown): void {
-    if (isOpenViewState(viewState)) {
-      const current = this.workspace.getLeafById(this.id)
-      if (!current) return
-      this.workspace.updateLeafView(this.id, {
-        type: viewState.type,
-        title: viewState.title ?? current.view.title,
-        state: viewState.state ?? null,
-      })
-      if (viewState.pinned !== undefined) this.setPinned(viewState.pinned)
-      if (viewState.group !== undefined) this.setGroup(viewState.group)
-      if (viewState.active) this.setActive()
-      return
-    }
-    this.workspace.setLeafViewState(this.id, viewState)
+  setViewState(viewState: ViewState): void {
+    this.workspace.updateLeafView(this.id, viewState)
+  }
+
+  /** 保存当前 View 自己解释的数据，不改变 type 和 title。 */
+  setViewData(state: unknown): void {
+    this.workspace.setLeafViewState(this.id, state)
   }
 
   setTitle(title: string): void {
@@ -1191,6 +1175,18 @@ export class WorkspaceLeaf {
 
   setActive(): void {
     this.workspace.setActiveLeaf(this.id)
+  }
+
+  close(): void {
+    this.workspace.closeLeaf(this.id)
+  }
+
+  split(edge: Edge): void {
+    this.workspace.splitLeafAtSelf(this.id, edge)
+  }
+
+  buildTabMenu(menu: Menu): void {
+    this.workspace.buildTabMenu(menu, this.id)
   }
 
   getEphemeralState(): unknown {
@@ -1226,14 +1222,6 @@ export class WorkspaceLeaf {
   }
 }
 
-function isOpenViewState(value: unknown): value is OpenViewState {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as Record<string, unknown>).type === 'string'
-  )
-}
-
 // =====================================================================
 // 入口 — 创建 Store 并挂载视图层
 // =====================================================================
@@ -1243,6 +1231,6 @@ export function createWorkspace(
   storage: StorageLike,
 ): Workspace {
   const workspace = new Workspace(storage)
-  mountViews(workspace, container)
+  mountLayout(workspace, container)
   return workspace
 }

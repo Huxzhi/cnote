@@ -1,17 +1,85 @@
 import { Component } from './Component.ts'
 import type { WorkspaceLeaf } from '../workspace/workspace.ts'
+import { Menu } from './Menu.ts'
+import { Pin, PinOff, SplitSquareHorizontal, X } from 'lucide'
+
+/** Workspace 持久化并按 type 恢复，具体 View 自己解释 state。 */
+export interface ViewState {
+  type: string
+  title: string
+  state: unknown
+}
 
 /** 一个由 Workspace leaf 承载的页面实例。 */
 export class View extends Component {
   readonly leaf: WorkspaceLeaf
+  /** 由 View 自己定义，Workspace 只负责将其挂入标签条。 */
+  readonly tabEl: HTMLElement
   /** Obsidian 风格的视图根容器。 */
   readonly containerEl: HTMLElement
+  private readonly tabTitleEl: HTMLElement
 
   constructor(leaf: WorkspaceLeaf) {
     super()
     this.leaf = leaf
+
+    this.tabEl = document.createElement('div')
+    this.tabEl.className = 'pane-tabs__tab'
+    this.tabTitleEl = document.createElement('span')
+    const closeBtn = document.createElement('button')
+    closeBtn.type = 'button'
+    closeBtn.className = 'pane-tabs__tab-close'
+    closeBtn.textContent = '×'
+    closeBtn.addEventListener('click', (event) => {
+      event.stopPropagation()
+      this.leaf.close()
+    })
+    this.tabEl.append(this.tabTitleEl, closeBtn)
+    this.tabEl.addEventListener('click', () => this.leaf.setActive())
+    this.tabEl.addEventListener('contextmenu', (event) => this.showTabMenu(event))
+
     this.containerEl = document.createElement('div')
     this.containerEl.className = 'workspace-view'
+  }
+
+  /** 每次挂载时同步可能变化的标题和激活状态。 */
+  updateTab(active: boolean): void {
+    this.tabTitleEl.textContent = this.getDisplayText()
+    this.tabEl.classList.toggle('pane-tabs__tab--active', active)
+  }
+
+  getDisplayText(): string {
+    return this.leaf.getTitle()
+  }
+
+  /** 具体 View 可重写此钩子，向标签页右键菜单追加页面专属操作。 */
+  protected onTabMenu(_menu: Menu): void {}
+
+  private showTabMenu(event: MouseEvent): void {
+    const menu = new Menu()
+    menu.addItem((item) =>
+      item
+        .setTitle(this.leaf.isPinned() ? '取消固定' : '固定标签页')
+        .setIcon(this.leaf.isPinned() ? PinOff : Pin)
+        .onClick(() => this.leaf.setPinned(!this.leaf.isPinned())),
+    )
+    menu.addItem((item) =>
+      item
+        .setTitle('向右分屏')
+        .setIcon(SplitSquareHorizontal)
+        .onClick(() => this.leaf.split('right')),
+    )
+    this.onTabMenu(menu)
+    menu.addSeparator()
+    menu.addItem((item) =>
+      item
+        .setTitle('关闭')
+        .setIcon(X)
+        .setWarning(true)
+        .onClick(() => this.leaf.close()),
+    )
+    this.leaf.buildTabMenu(menu)
+    menu.showAtMouseEvent(event)
   }
 
   setState(_state: unknown): void {}

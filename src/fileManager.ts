@@ -1,7 +1,8 @@
 import { Component } from './components/Component.ts'
-import { basename } from './vault/vault.ts'
 import type { Vault } from './vault/vault.ts'
-import type { LeafView, Workspace, WorkspaceLeaf } from './workspace/workspace.ts'
+import { basename } from './vault/vault.ts'
+import type { ViewState } from './components/View.ts'
+import type { Workspace, WorkspaceLeaf } from './workspace/workspace.ts'
 
 /**
  * 文件打开与文件生命周期协调。
@@ -20,7 +21,9 @@ export class FileManager {
     this.vaultSubscriptions.unload()
     if (!vault) return
     this.vaultSubscriptions.register(
-      vault.on('rename', (oldPath, newPath) => this.renameOpenLeaves(oldPath, newPath)),
+      vault.on('rename', (oldPath, newPath) =>
+        this.renameOpenLeaves(oldPath, newPath),
+      ),
     )
     this.vaultSubscriptions.register(
       vault.on('delete', (path) => this.closeDeletedLeaves(path)),
@@ -39,7 +42,8 @@ export class FileManager {
     }
     this.fileViewTypes.set(key, viewType)
     return () => {
-      if (this.fileViewTypes.get(key) === viewType) this.fileViewTypes.delete(key)
+      if (this.fileViewTypes.get(key) === viewType)
+        this.fileViewTypes.delete(key)
     }
   }
 
@@ -50,8 +54,8 @@ export class FileManager {
         type: viewType,
         title: basename(path),
         state: { path },
-        active: true,
       })
+      target.setActive()
       return target
     }
     const existing = this.findOpenLeaf(path, viewType)
@@ -100,7 +104,7 @@ export class FileManager {
   }
 }
 
-function filePathOf(view: LeafView): string | null {
+function filePathOf(view: ViewState): string | null {
   const state = view.state
   if (!state || typeof state !== 'object') return null
   const path = (state as { path?: unknown }).path

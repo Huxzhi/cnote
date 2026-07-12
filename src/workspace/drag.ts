@@ -13,9 +13,13 @@ interface DragPayload {
   leafId: string;
 }
 
+const draggableTabs = new WeakSet<HTMLElement>();
+
 // ----- tab 拖拽（HTML5 Drag and Drop）-----
 
 export function makeTabDraggable(tabEl: HTMLElement, leafId: string): void {
+  if (draggableTabs.has(tabEl)) return;
+  draggableTabs.add(tabEl);
   tabEl.draggable = true;
   tabEl.addEventListener('dragstart', (e) => {
     e.dataTransfer?.setData(DRAG_MIME, JSON.stringify({ leafId }));

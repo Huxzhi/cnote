@@ -4,7 +4,7 @@ import { View } from './View.ts'
 export abstract class ItemView extends View {
   abstract getViewType(): string
 
-  getDisplayText(): string {
+  override getDisplayText(): string {
     return this.leaf.getTitle()
   }
 

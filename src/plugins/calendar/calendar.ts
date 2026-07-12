@@ -53,7 +53,7 @@ export class CalendarView extends ItemView {
 
   private setMonth(next: string): void {
     this.month = next
-    this.leaf.setViewState({ month: next })
+    this.leaf.setViewData({ month: next })
     this.render()
   }
 

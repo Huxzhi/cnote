@@ -35,7 +35,12 @@ import {
 } from '../src/workspace/workspace.ts'
 
 globalThis.document ??= {
-  createElement: () => ({ className: '' }),
+  createElement: () => ({
+    className: '',
+    classList: { toggle() {} },
+    addEventListener() {},
+    append() {},
+  }),
 }
 
 function leaf(title) {
@@ -463,21 +468,19 @@ test('Obsidian-style getLeaf selects active leaf or creates tab/split leaves', (
   assert.equal(ws.getRegionState('main').root.type, 'split')
 })
 
-test('WorkspaceLeaf.setViewState can replace view type and activate the leaf', () => {
+test('WorkspaceLeaf.setViewState replaces only the view descriptor', () => {
   const { ws } = makeWs()
   const leaf = ws.getLeaf('tab')
   leaf.setViewState({
     type: 'calendar',
     title: 'Calendar',
     state: { month: '2026-07' },
-    active: true,
   })
   assert.deepEqual(ws.getLeafById(leaf.id).view, {
     type: 'calendar',
     title: 'Calendar',
     state: { month: '2026-07' },
   })
-  assert.equal(ws.activeLeaf.id, leaf.id)
 })
 
 test('WorkspaceLeaf persists pinned/group metadata but keeps ephemeral state in memory', () => {
@@ -513,7 +516,7 @@ test('WorkspaceLeaf exposes its view state and title through the tree', () => {
   assert.equal(handleRef.getTitle(), 't1')
   handleRef.setTitle('t2')
   assert.equal(ws.getLeafById(id).view.title, 't2')
-  handleRef.setViewState({ path: 't2.md' })
+  handleRef.setViewData({ path: 't2.md' })
   assert.deepEqual(ws.getLeafById(id).view.state, { path: 't2.md' })
 })
 
@@ -526,7 +529,7 @@ test('WorkspaceLeaf persists view state without harvesting every view', () => {
   })
   const id = ws.createLeaf({ type: 'markdown', title: 'a', state: { pos: 0 } })
   ws.getOrCreateViewInstance(id)
-  leafRef.setViewState({ pos: 42 })
+  leafRef.setViewData({ pos: 42 })
   const reloaded = new Workspace(storage)
   assert.deepEqual(reloaded.getLeafById(id).view.state, { pos: 42 })
 })
@@ -669,7 +672,7 @@ test('switching workspaces preserves state written through WorkspaceLeaf', () =>
   })
   const id = ws.createLeaf({ type: 'x', title: 'a', state: { pos: 0 } })
   ws.getOrCreateViewInstance(id)
-  leafRef.setViewState({ pos: 7 })
+  leafRef.setViewData({ pos: 7 })
   ws.addWorkspace('work')
   ws.switchWorkspace('default')
   assert.deepEqual(ws.getLeafById(id).view.state, { pos: 7 })

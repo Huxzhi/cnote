@@ -11,7 +11,12 @@ import { View } from '../src/components/View.ts'
 import { Workspace } from '../src/workspace/workspace.ts'
 
 globalThis.document ??= {
-  createElement: () => ({ className: '' }),
+  createElement: () => ({
+    className: '',
+    classList: { toggle() {} },
+    addEventListener() {},
+    append() {},
+  }),
 }
 
 class MemoryStorage {
