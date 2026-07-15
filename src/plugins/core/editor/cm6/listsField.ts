@@ -9,6 +9,7 @@ import {
 import type { EditorView } from '@codemirror/view'
 import type { SyntaxNodeRef } from '@lezer/common'
 import type { ListItem } from '../../../../metadata/types.ts'
+import { extractHeadings } from './headingsField.ts'
 
 const INLINE_FIELD_RE = /\[([^\]]+?)::([^\]]*)\]/g
 // 复选框：[ ] / [x] / [/] / [>] 等任意单字符状态；允许其后无空格（空任务 [ ]）
@@ -139,6 +140,9 @@ function buildListItem(node: SyntaxNodeRef, state: EditorState): ListItem {
     visual,
     line: markLine.number - 1,
     lineCount: Math.max(1, endLine - markLine.number + 1),
+    heading: null,
+    parent: null,
+    children: [],
     symbol,
     signifier,
     status,
@@ -150,13 +154,47 @@ function buildListItem(node: SyntaxNodeRef, state: EditorState): ListItem {
 }
 
 function extractLists(state: EditorState): ListItem[] {
-  const items: ListItem[] = []
+  const candidates: Array<{ item: ListItem; from: number; to: number }> = []
+  const itemLines = new Set<number>()
   syntaxTree(state).iterate({
     enter(node) {
       if (node.name === 'FencedCode' || node.name === 'CodeBlock') return false
-      if (node.name === 'ListItem') items.push(buildListItem(node, state))
+      if (node.name !== 'ListItem') return
+      const item = buildListItem(node, state)
+      // `- -  内容` 是一条带 `-` signifier 的 BuJo 条目。Lezer 还会把
+      // 第二个 `-` 解释成同一行的嵌套 ListItem；一行只保留外层语义项。
+      if (itemLines.has(item.line)) return
+      itemLines.add(item.line)
+      candidates.push({ item, from: node.from, to: node.to })
     },
   })
+  const headings = extractHeadings(state)
+  let headingIndex = -1
+  for (const candidate of candidates) {
+    while (
+      headingIndex + 1 < headings.length &&
+      headings[headingIndex + 1].from < candidate.from
+    ) headingIndex++
+    candidate.item.heading = headingIndex >= 0
+      ? headings[headingIndex].text
+      : null
+  }
+  const items = candidates.map(({ item }) => item)
+  for (let index = 0; index < candidates.length; index++) {
+    const candidate = candidates[index]
+    for (let parentIndex = index - 1; parentIndex >= 0; parentIndex--) {
+      const parent = candidates[parentIndex]
+      if (
+        parent.item.line !== candidate.item.line &&
+        parent.from <= candidate.from &&
+        parent.to >= candidate.to
+      ) {
+        candidate.item.parent = parent.item.line
+        parent.item.children.push(candidate.item)
+        break
+      }
+    }
+  }
   items.sort((a, b) => a.line - b.line)
   return items
 }

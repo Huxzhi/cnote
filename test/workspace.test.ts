@@ -355,6 +355,26 @@ test('closeLeaf destroys the instance and removes the leaf; last leaf is a no-op
   assert.ok(ws.getLeafById(only.id)) // still there
 })
 
+test('WorkspaceLeaf closes sibling tabs or only tabs to its right', () => {
+  const ws = new Workspace(new MemoryStorage())
+  const first = ws.getLeaf(false)
+  first.setTitle('A')
+  const second = ws.getLeaf('tab')
+  second.setTitle('B')
+  const third = ws.getLeaf('tab')
+  third.setTitle('C')
+
+  assert.equal(second.hasOtherTabs(), true)
+  assert.equal(second.hasTabsToRight(), true)
+  second.closeTabsToRight()
+  assert.deepEqual(ws.getSiblingLeafIds(second.id), [first.id, second.id])
+  assert.equal(second.hasTabsToRight(), false)
+
+  second.closeOtherTabs()
+  assert.deepEqual(ws.getSiblingLeafIds(second.id), [second.id])
+  assert.equal(second.hasOtherTabs(), false)
+})
+
 test('setLeafTitle updates the leaf and persists', () => {
   const { ws, storage } = makeWs()
   const id = ws.createLeaf({ type: 'markdown', title: 'old' })
@@ -512,7 +532,12 @@ test('WorkspaceLeaf exposes its view state and title through the tree', () => {
   const id = ws.createLeaf({ type: 'markdown', title: 't1' })
   ws.getOrCreateViewInstance(id)
   assert.equal(handleRef.getViewType(), 'markdown')
-  assert.deepEqual(handleRef.getViewState(), null)
+  assert.deepEqual(handleRef.getViewState(), {
+    type: 'markdown',
+    title: 't1',
+    state: null,
+  })
+  assert.deepEqual(handleRef.getViewData(), null)
   assert.equal(handleRef.getTitle(), 't1')
   handleRef.setTitle('t2')
   assert.equal(ws.getLeafById(id).view.title, 't2')
@@ -569,7 +594,7 @@ test('moveLeaf reorders within the same group', () => {
   )
 })
 
-test('moveLeaf moves across regions; moving a region-emptying leaf is a no-op', () => {
+test('moveLeaf moves across regions and leaves a placeholder in an emptied region', () => {
   const { ws } = makeWs()
   const leftTabs = findFirstTabs(ws.getRegionState('left').root)
   const mainTabs = findFirstTabs(ws.getRegionState('main').root)
@@ -582,13 +607,33 @@ test('moveLeaf moves across regions; moving a region-emptying leaf is a no-op', 
   assert.equal(findFirstTabs(ws.getRegionState('left').root).children.length, 1)
 
   const rightTabs = findFirstTabs(ws.getRegionState('right').root)
-  // right region still has 2 leaves; empty it down to 1 then try to move the last one out
+  // right region still has 2 leaves; moving its last leaf leaves a placeholder.
   ws.moveLeaf(rightTabs.children[0].id, mainTabs.id, 0)
   const lastRight = findFirstTabs(ws.getRegionState('right').root).children[0]
   ws.moveLeaf(lastRight.id, mainTabs.id, 0)
   assert.equal(
-    findFirstTabs(ws.getRegionState('right').root).children[0].id,
+    findFirstTabs(ws.getRegionState('main').root).children[0].id,
     lastRight.id,
+  )
+  const rightPlaceholder = findFirstTabs(ws.getRegionState('right').root)
+    .children[0]
+  assert.equal(rightPlaceholder.view.type, PLACEHOLDER_VIEW_TYPE)
+  assert.notEqual(rightPlaceholder.id, lastRight.id)
+})
+
+test('splitLeaf can move the last leaf out of a sidebar region', () => {
+  const { ws } = makeWs()
+  const leftTabs = findFirstTabs(ws.getRegionState('left').root)
+  const mainTabs = findFirstTabs(ws.getRegionState('main').root)
+  ws.moveLeaf(leftTabs.children[0].id, mainTabs.id, 0)
+
+  const lastLeft = findFirstTabs(ws.getRegionState('left').root).children[0]
+  ws.splitLeaf(lastLeft.id, mainTabs.id, 'right')
+
+  assert.ok(findLeaf(ws.getRegionState('main').root, lastLeft.id))
+  assert.equal(
+    findFirstTabs(ws.getRegionState('left').root).children[0].view.type,
+    PLACEHOLDER_VIEW_TYPE,
   )
 })
 

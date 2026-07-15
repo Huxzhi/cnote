@@ -2,6 +2,7 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  RefreshCw,
   createElement as createLucideElement,
 } from 'lucide'
 import { View } from '../../components/View.ts'
@@ -16,15 +17,60 @@ export interface DatedFile {
   date: string
 }
 
+export interface CalendarItem {
+  path?: string
+  date: string
+  text: string
+  line?: number
+  kind: 'file' | 'list-item' | 'external-event' | 'external-reminder'
+  checked?: boolean
+  depth?: number
+  details?: string
+}
+
+export interface RemoteCalendarEvent {
+  title: string
+  start: string
+  end: string
+  isAllDay: boolean
+  calendar: string
+}
+
+export interface RemoteReminder {
+  title: string
+  due: string
+  priority: string
+}
+
+interface CalendarPluginData {
+  sourceUrl: string
+  fetchedAt: number
+  responseTime?: string
+  events: RemoteCalendarEvent[]
+  reminders: RemoteReminder[]
+}
+
+interface CalendarSyncState {
+  fetchedAt: number | null
+  refreshing: boolean
+  error: string | null
+}
+
+type CalendarMode = 'week' | 'month'
+
 interface CalendarViewContext {
-  getDatedFiles(): DatedFile[]
+  getItems(): CalendarItem[]
   onMetadataChanged(callback: () => void): () => void
   openFile(path: string): void
+  getSyncState(): CalendarSyncState
+  refresh(): Promise<void>
 }
 
 export class CalendarView extends View {
   private readonly context: CalendarViewContext
   private month: string = currentMonth()
+  private date: string = todayKey()
+  private mode: CalendarMode = 'month'
 
   constructor(leaf: WorkspaceLeaf, context: CalendarViewContext) {
     super(leaf)
@@ -42,9 +88,20 @@ export class CalendarView extends View {
   }
 
   setState(state: unknown): void {
-    const month = (state as { month?: unknown } | null)?.month
+    const viewState = state as {
+      month?: unknown
+      date?: unknown
+      mode?: unknown
+    } | null
+    const month = viewState?.month
     this.month = isMonthKey(month) ? month : currentMonth()
+    this.date = normalizeDateKey(viewState?.date) ?? `${this.month}-01`
+    this.mode = isCalendarMode(viewState?.mode) ? viewState.mode : 'month'
     this.render()
+  }
+
+  getState(): unknown {
+    return { month: this.month, date: this.date, mode: this.mode }
   }
 
   onOpen(): void {
@@ -53,29 +110,90 @@ export class CalendarView extends View {
 
   private setMonth(next: string): void {
     this.month = next
-    this.leaf.setViewData({ month: next })
+    this.date = `${next}-01`
+    this.commitState()
+  }
+
+  private setMode(mode: CalendarMode): void {
+    this.mode = mode
+    this.commitState()
+  }
+
+  private move(offset: number): void {
+    if (this.mode === 'month') {
+      this.setMonth(offsetMonth(this.month, offset))
+      return
+    }
+    this.date = offsetDate(this.date, offset * 7)
+    this.month = this.date.slice(0, 7)
+    this.commitState()
+  }
+
+  private commitState(): void {
+    this.leaf.setViewData(this.getState())
     this.render()
   }
 
   private render(): void {
     this.containerEl.innerHTML = ''
-    const { year, month } = parseMonth(this.month)
+    const days = this.mode === 'month'
+      ? (() => {
+          const { year, month } = parseMonth(this.month)
+          return buildMonthDays(year, month)
+        })()
+      : buildWeekDays(this.date)
     const header = document.createElement('div')
     header.className = 'calendar-view__header'
     header.append(
-      iconButton(ChevronLeft, '上个月', () =>
-        this.setMonth(offsetMonth(this.month, -1)),
+      iconButton(
+        ChevronLeft,
+        this.mode === 'month' ? '上个月' : '上一周',
+        () => this.move(-1),
       ),
     )
     const label = document.createElement('div')
     label.className = 'calendar-view__label'
-    label.textContent = `${year} 年 ${month + 1} 月`
+    label.textContent = this.mode === 'month'
+      ? formatMonthLabel(this.month)
+      : formatWeekLabel(days)
     header.appendChild(label)
     header.append(
-      iconButton(ChevronRight, '下个月', () =>
-        this.setMonth(offsetMonth(this.month, 1)),
+      iconButton(
+        ChevronRight,
+        this.mode === 'month' ? '下个月' : '下一周',
+        () => this.move(1),
       ),
     )
+
+    const switcher = document.createElement('div')
+    switcher.className = 'calendar-view__switcher'
+    const syncGroup = document.createElement('div')
+    syncGroup.className = 'calendar-view__sync-group'
+    const syncState = this.context.getSyncState()
+    const syncStatus = document.createElement('span')
+    syncStatus.className = 'calendar-view__sync-status'
+    syncStatus.textContent = syncState.error
+      ? `更新失败：${syncState.error}`
+      : syncState.fetchedAt === null
+        ? '尚未同步'
+        : `更新于 ${formatSyncTime(syncState.fetchedAt)}`
+    const refresh = iconButton(RefreshCw, '立即更新日历', () => {
+      void this.context.refresh()
+    })
+    refresh.classList.add('calendar-view__refresh')
+    refresh.disabled = syncState.refreshing
+    refresh.classList.toggle('calendar-view__refresh--loading', syncState.refreshing)
+    syncGroup.append(syncStatus, refresh)
+    switcher.appendChild(syncGroup)
+    for (const [mode, text] of [['week', '周'], ['month', '月']] as const) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'calendar-view__mode'
+      button.classList.toggle('calendar-view__mode--active', this.mode === mode)
+      button.textContent = text
+      button.addEventListener('click', () => this.setMode(mode))
+      switcher.appendChild(button)
+    }
 
     const weekdays = document.createElement('div')
     weekdays.className = 'calendar-view__weekdays'
@@ -85,32 +203,56 @@ export class CalendarView extends View {
       weekdays.appendChild(el)
     }
 
-    const filesByDate = groupFilesByDate(this.context.getDatedFiles())
+    const itemsByDate = groupItemsByDate(this.context.getItems())
     const grid = document.createElement('div')
     grid.className = 'calendar-view__grid'
-    for (const day of buildMonthDays(year, month)) {
+    grid.classList.toggle('calendar-view__grid--week', this.mode === 'week')
+    for (const day of days) {
+      const dayItems = itemsByDate.get(day.key) ?? []
+      const dateFiles = dayItems.filter(
+        (item) => item.kind === 'file' && item.path !== undefined && isDateOnlyFile(item.path, day.key),
+      )
       const cell = document.createElement('div')
       cell.className = 'calendar-view__day'
-      cell.classList.toggle('calendar-view__day--outside', day.month !== month)
+      cell.classList.toggle('calendar-view__day--outside', day.key.slice(0, 7) !== this.month)
       cell.classList.toggle('calendar-view__day--today', day.key === todayKey())
 
-      const number = document.createElement('div')
+      const number = document.createElement(dateFiles.length ? 'button' : 'div')
       number.className = 'calendar-view__date'
+      number.classList.toggle(
+        'calendar-view__date--linked',
+        dateFiles.length > 0,
+      )
       number.textContent = String(day.day)
+      if (dateFiles.length) {
+        const target = dateFiles[0]
+        number.setAttribute('type', 'button')
+        number.title = dateFiles.map((file) => file.path).join('\n')
+        number.addEventListener('click', () => this.context.openFile(target.path!))
+      }
       cell.appendChild(number)
-      for (const file of filesByDate.get(day.key) ?? []) {
-        const item = document.createElement('button')
-        item.type = 'button'
+      for (const entry of dayItems) {
+        if (entry.kind === 'file' && entry.path !== undefined && isDateOnlyFile(entry.path, day.key))
+          continue
+        const item = document.createElement(entry.path ? 'button' : 'div')
+        if (item instanceof HTMLButtonElement) item.type = 'button'
         item.className = 'calendar-view__file'
-        item.textContent = displayFileName(file.path)
-        item.title = file.path
-        item.addEventListener('click', () => this.context.openFile(file.path))
+        item.classList.toggle('calendar-view__list-item', entry.kind === 'list-item')
+        item.classList.toggle('calendar-view__external-event', entry.kind === 'external-event')
+        item.classList.toggle('calendar-view__external-reminder', entry.kind === 'external-reminder')
+        item.classList.toggle('calendar-view__list-item--checked', entry.checked === true)
+        if (entry.kind === 'list-item')
+          item.style.paddingInlineStart = `${2 + (entry.depth ?? 0) * 12}px`
+        item.textContent = entry.text
+        item.title = entry.details ?? (entry.line === undefined ? entry.path ?? '' : `${entry.path}:${entry.line + 1}`)
+        if (entry.path)
+          item.addEventListener('click', () => this.context.openFile(entry.path!))
         cell.appendChild(item)
       }
       grid.appendChild(cell)
     }
 
-    this.containerEl.append(header, weekdays, grid)
+    this.containerEl.append(header, switcher, weekdays, grid)
   }
 }
 
@@ -118,25 +260,56 @@ export class CalendarPlugin extends Plugin {
   static manifest = {
     id: 'calendar',
     name: '日历',
-    description: '按 frontmatter 中 dated 日期展示 Markdown 文件。',
+    description: '按日期展示 Markdown 文件和列表事项，支持周、月视图。',
   }
 
-  onload(): void {
+  static readonly SOURCE_URL = 'https://status.huxzhi.workers.dev/?key=iphone_status'
+  private static readonly CACHE_TTL = 5 * 60 * 1000
+
+  private data: CalendarPluginData = {
+    sourceUrl: CalendarPlugin.SOURCE_URL,
+    fetchedAt: 0,
+    events: [],
+    reminders: [],
+  }
+  private refreshing = false
+  private error: string | null = null
+  private renderers = new Set<() => void>()
+  private refreshPromise: Promise<void> | null = null
+  private refreshTimer: number | null = null
+
+  async onload(): Promise<void> {
+    const stored = await this.loadData<unknown>()
+    this.data = parseStoredCalendarData(stored) ?? this.data
     this.registerView(
       'calendar',
       (leaf) =>
         new CalendarView(leaf, {
-          getDatedFiles: () =>
-            collectDatedFiles(this.app.metadataCache.getMarkdownFiles()),
+          getItems: () =>
+            [
+              ...collectCalendarItems(this.app.metadataCache.getMarkdownFiles()),
+              ...collectRemoteCalendarItems(this.data.events),
+              ...collectRemoteReminderItems(this.data.reminders),
+            ],
           onMetadataChanged: (callback) => {
             const unsubs = [
               this.app.metadataCache.on('changed', callback),
               this.app.metadataCache.on('deleted', callback),
               this.app.metadataCache.on('resolved', callback),
             ]
-            return () => unsubs.forEach((unsub) => unsub())
+            this.renderers.add(callback)
+            return () => {
+              unsubs.forEach((unsub) => unsub())
+              this.renderers.delete(callback)
+            }
           },
           openFile: (path) => this.app.openFile(path),
+          getSyncState: () => ({
+            fetchedAt: this.data.fetchedAt || null,
+            refreshing: this.refreshing,
+            error: this.error,
+          }),
+          refresh: () => this.refreshRemoteCalendar(true),
         }),
     )
     this.addRibbonIcon({
@@ -145,7 +318,127 @@ export class CalendarPlugin extends Plugin {
       icon: CalendarDays,
       onClick: () => this.app.openViewTab('calendar', '日历'),
     })
+    this.register(() => {
+      if (this.refreshTimer !== null) window.clearTimeout(this.refreshTimer)
+    })
+    if (Date.now() - this.data.fetchedAt >= CalendarPlugin.CACHE_TTL)
+      void this.refreshRemoteCalendar(false)
+    else
+      this.scheduleRefresh(CalendarPlugin.CACHE_TTL - (Date.now() - this.data.fetchedAt))
   }
+
+  private refreshRemoteCalendar(force: boolean): Promise<void> {
+    if (this.refreshPromise) return this.refreshPromise
+    if (!force && Date.now() - this.data.fetchedAt < CalendarPlugin.CACHE_TTL)
+      return Promise.resolve()
+    this.refreshing = true
+    this.error = null
+    this.renderAll()
+    this.refreshPromise = fetch(CalendarPlugin.SOURCE_URL)
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const payload: unknown = await response.json()
+        const parsed = parseCalendarStatusResponse(payload)
+        this.data = {
+          sourceUrl: CalendarPlugin.SOURCE_URL,
+          fetchedAt: Date.now(),
+          responseTime: parsed.responseTime,
+          events: parsed.events,
+          reminders: parsed.reminders,
+        }
+        await this.saveData(this.data)
+      })
+      .catch((error: unknown) => {
+        this.error = error instanceof Error ? error.message : String(error)
+      })
+      .finally(() => {
+        this.refreshing = false
+        this.refreshPromise = null
+        this.renderAll()
+        this.scheduleRefresh(CalendarPlugin.CACHE_TTL)
+      })
+    return this.refreshPromise
+  }
+
+  private scheduleRefresh(delay: number): void {
+    if (this.refreshTimer !== null) window.clearTimeout(this.refreshTimer)
+    this.refreshTimer = window.setTimeout(() => {
+      this.refreshTimer = null
+      void this.refreshRemoteCalendar(false)
+    }, Math.max(1_000, delay))
+  }
+
+  private renderAll(): void {
+    for (const render of this.renderers) render()
+  }
+}
+
+export function parseCalendarStatusResponse(value: unknown): {
+  responseTime?: string
+  events: RemoteCalendarEvent[]
+  reminders: RemoteReminder[]
+} {
+  if (!isRecord(value) || value.code !== '0' || !isRecord(value.data))
+    throw new Error('接口返回格式不正确')
+  if (!Array.isArray(value.data.calList))
+    throw new Error('接口缺少 data.calList')
+  const events: RemoteCalendarEvent[] = []
+  for (const item of value.data.calList) {
+    if (!isRecord(item)) continue
+    const { title, start, end, calendar, isAllDay } = item
+    if (
+      typeof title !== 'string' || typeof start !== 'string' ||
+      typeof end !== 'string' || typeof calendar !== 'string' ||
+      typeof isAllDay !== 'boolean' || !isIsoDateTime(start) || !isIsoDateTime(end)
+    ) continue
+    events.push({ title, start, end, calendar, isAllDay })
+  }
+  const reminders: RemoteReminder[] = []
+  const remList = Array.isArray(value.data.remList) ? value.data.remList : []
+  for (const item of remList) {
+    if (!isRecord(item)) continue
+    const { title, due, priority } = item
+    if (
+      typeof title !== 'string' || typeof due !== 'string' ||
+      !isIsoDateTime(due)
+    ) continue
+    reminders.push({
+      title,
+      due,
+      priority: typeof priority === 'string' ? priority : '',
+    })
+  }
+  return {
+    responseTime: typeof value.time === 'string' ? value.time : undefined,
+    events,
+    reminders,
+  }
+}
+
+export function collectRemoteReminderItems(
+  reminders: ReadonlyArray<RemoteReminder>,
+): CalendarItem[] {
+  return reminders.map<CalendarItem>((reminder) => ({
+    date: reminder.due.slice(0, 10),
+    text: `${reminder.due.slice(11, 16)} ${reminder.title}`,
+    kind: 'external-reminder',
+    details: reminder.priority
+      ? `提醒事项 · 优先级：${reminder.priority}\n${reminder.due.slice(0, 10)} ${reminder.due.slice(11, 16)}`
+      : `提醒事项\n${reminder.due.slice(0, 10)} ${reminder.due.slice(11, 16)}`,
+  })).sort((a, b) => a.date.localeCompare(b.date) || a.text.localeCompare(b.text))
+}
+
+export function collectRemoteCalendarItems(
+  events: ReadonlyArray<RemoteCalendarEvent>,
+): CalendarItem[] {
+  return events.map<CalendarItem>((event) => ({
+    date: event.start.slice(0, 10),
+    text: event.isAllDay
+      ? event.title
+      : `${event.start.slice(11, 16)} ${event.title}`,
+    kind: 'external-event',
+    details: `${event.calendar}\n${formatEventRange(event)}`,
+  })).sort((a, b) => a.date.localeCompare(b.date) || a.text.localeCompare(b.text))
 }
 
 export function collectDatedFiles(
@@ -158,6 +451,65 @@ export function collectDatedFiles(
     if (date) dated.push({ path: file.path, date })
   }
   return dated.sort((a, b) => a.path.localeCompare(b.path))
+}
+
+export function collectCalendarItems(
+  files: ReadonlyArray<{
+    path: string
+    frontmatter: Record<string, unknown>
+    lists: ReadonlyArray<{
+      visual: string
+      line: number
+      checked: boolean
+      parent: number | null
+      fields: Record<string, string>
+    }>
+  }>,
+): CalendarItem[] {
+  const items: CalendarItem[] = collectDatedFiles(files).map((file) => ({
+    ...file,
+    text: displayFileName(file.path),
+    kind: 'file',
+  }))
+  for (const file of files) {
+    const fileDate =
+      normalizeDateKey(file.frontmatter.dated) ?? dateFromFilename(file.path)
+    const byLine = new Map(file.lists.map((item) => [item.line, item]))
+    const dates = new Map<number, string>()
+    for (const listItem of file.lists) {
+      const date = normalizeDateKey(listItem.fields.due) ?? fileDate
+      if (date) dates.set(listItem.line, date)
+    }
+    for (const listItem of file.lists) {
+      const date = dates.get(listItem.line) ?? null
+      if (!date || !listItem.visual) continue
+      let depth = 0
+      let parentLine = listItem.parent
+      const seen = new Set<number>()
+      while (parentLine !== null && !seen.has(parentLine)) {
+        seen.add(parentLine)
+        if (dates.get(parentLine) !== date) break
+        const parent = byLine.get(parentLine)
+        if (!parent) break
+        depth++
+        parentLine = parent.parent
+      }
+      items.push({
+        path: file.path,
+        date,
+        text: listItem.visual,
+        line: listItem.line,
+        kind: 'list-item',
+        checked: listItem.checked,
+        depth,
+      })
+    }
+  }
+  return items.sort((a, b) =>
+    a.date.localeCompare(b.date) ||
+    (a.path ?? '').localeCompare(b.path ?? '') ||
+    (a.line ?? -1) - (b.line ?? -1),
+  )
 }
 
 export function buildMonthDays(
@@ -183,12 +535,35 @@ export function buildMonthDays(
   })
 }
 
-function groupFilesByDate(files: DatedFile[]): Map<string, DatedFile[]> {
-  const result = new Map<string, DatedFile[]>()
-  for (const file of files) {
-    const entries = result.get(file.date) ?? []
-    entries.push(file)
-    result.set(file.date, entries)
+export function buildWeekDays(
+  dateKey: string,
+): Array<{ key: string; day: number; month: number }> {
+  const date = parseDateKey(dateKey)
+  const monday = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate() - ((date.getDay() + 6) % 7),
+  )
+  return Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(
+      monday.getFullYear(),
+      monday.getMonth(),
+      monday.getDate() + index,
+    )
+    return {
+      key: formatDateKey(day),
+      day: day.getDate(),
+      month: day.getMonth(),
+    }
+  })
+}
+
+function groupItemsByDate(items: CalendarItem[]): Map<string, CalendarItem[]> {
+  const result = new Map<string, CalendarItem[]>()
+  for (const item of items) {
+    const entries = result.get(item.date) ?? []
+    entries.push(item)
+    result.set(item.date, entries)
   }
   return result
 }
@@ -250,6 +625,13 @@ export function displayFileName(path: string): string {
   return remainder ? `${remainder}${extension}` : name
 }
 
+export function isDateOnlyFile(path: string, date: string): boolean {
+  const name = basename(path)
+  const dot = name.lastIndexOf('.')
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  return stem === date && normalizeDateKey(stem) !== null
+}
+
 function datePrefix(value: string): RegExpExecArray | null {
   return /^(?:(\d{4})-(\d{2})-(\d{2})|(\d{4})(\d{2})(\d{2}))/.exec(value)
 }
@@ -290,6 +672,32 @@ function offsetMonth(month: string, offset: number): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
 }
 
+function offsetDate(dateKey: string, offset: number): string {
+  const date = parseDateKey(dateKey)
+  date.setDate(date.getDate() + offset)
+  return formatDateKey(date)
+}
+
+function parseDateKey(dateKey: string): Date {
+  const [year, month, day] = dateKey.split('-').map(Number)
+  return new Date(year, month - 1, day)
+}
+
+function isCalendarMode(value: unknown): value is CalendarMode {
+  return value === 'week' || value === 'month'
+}
+
+function formatMonthLabel(monthKey: string): string {
+  const { year, month } = parseMonth(monthKey)
+  return `${year} 年 ${month + 1} 月`
+}
+
+function formatWeekLabel(days: Array<{ key: string }>): string {
+  const first = days[0].key
+  const last = days.at(-1)?.key ?? first
+  return `${first} — ${last}`
+}
+
 function todayKey(): string {
   return formatDateKey(new Date())
 }
@@ -298,4 +706,64 @@ function formatDateKey(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${date.getFullYear()}-${month}-${day}`
+}
+
+function parseStoredCalendarData(value: unknown): CalendarPluginData | null {
+  if (!isRecord(value) || !Array.isArray(value.events)) return null
+  const events = value.events.filter(isRemoteCalendarEvent)
+  const hasReminderCache = Array.isArray(value.reminders)
+  const reminders = Array.isArray(value.reminders)
+    ? value.reminders.filter(isRemoteReminder)
+    : []
+  return {
+    sourceUrl: typeof value.sourceUrl === 'string'
+      ? value.sourceUrl
+      : CalendarPlugin.SOURCE_URL,
+    fetchedAt: hasReminderCache && typeof value.fetchedAt === 'number' && Number.isFinite(value.fetchedAt)
+      ? value.fetchedAt
+      : 0,
+    responseTime: typeof value.responseTime === 'string' ? value.responseTime : undefined,
+    events,
+    reminders,
+  }
+}
+
+function isRemoteReminder(value: unknown): value is RemoteReminder {
+  if (!isRecord(value)) return false
+  return typeof value.title === 'string' &&
+    typeof value.due === 'string' && isIsoDateTime(value.due) &&
+    typeof value.priority === 'string'
+}
+
+function isRemoteCalendarEvent(value: unknown): value is RemoteCalendarEvent {
+  if (!isRecord(value)) return false
+  return typeof value.title === 'string' &&
+    typeof value.start === 'string' && isIsoDateTime(value.start) &&
+    typeof value.end === 'string' && isIsoDateTime(value.end) &&
+    typeof value.calendar === 'string' && typeof value.isAllDay === 'boolean'
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function isIsoDateTime(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
+    !Number.isNaN(Date.parse(value))
+}
+
+function formatEventRange(event: RemoteCalendarEvent): string {
+  if (event.isAllDay) return `${event.start.slice(0, 10)} 全天`
+  const startDate = event.start.slice(0, 10)
+  const endDate = event.end.slice(0, 10)
+  const start = `${startDate} ${event.start.slice(11, 16)}`
+  const end = startDate === endDate
+    ? event.end.slice(11, 16)
+    : `${endDate} ${event.end.slice(11, 16)}`
+  return `${start} — ${end}`
+}
+
+function formatSyncTime(timestamp: number): string {
+  const date = new Date(timestamp)
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }

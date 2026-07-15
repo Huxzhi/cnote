@@ -2,8 +2,14 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   buildMonthDays,
+  buildWeekDays,
+  collectCalendarItems,
+  collectRemoteCalendarItems,
+  collectRemoteReminderItems,
   collectDatedFiles,
   displayFileName,
+  isDateOnlyFile,
+  parseCalendarStatusResponse,
 } from '../src/plugins/calendar/calendar.ts'
 
 test('collectDatedFiles accepts valid dated frontmatter values only', () => {
@@ -25,6 +31,106 @@ test('collectDatedFiles accepts valid dated frontmatter values only', () => {
   ])
 })
 
+test('calendar status response parses and displays remote events', () => {
+  const parsed = parseCalendarStatusResponse({
+    code: '0',
+    message: 'success',
+    data: {
+      calList: [{
+        title: 'goLab组会',
+        start: '2026-07-17T13:00:00+09:00',
+        end: '2026-07-17T15:00:00+09:00',
+        isAllDay: false,
+        calendar: '工作事宜',
+      }],
+      remList: [{
+        due: '2026-07-14T18:00:00+09:00',
+        title: '找人做实验，必须抓紧了',
+        priority: '无',
+      }],
+    },
+    time: '2026-07-14T15:15:17+09:00',
+  })
+  assert.equal(parsed.responseTime, '2026-07-14T15:15:17+09:00')
+  assert.deepEqual(collectRemoteCalendarItems(parsed.events), [{
+    date: '2026-07-17',
+    text: '13:00 goLab组会',
+    kind: 'external-event',
+    details: '工作事宜\n2026-07-17 13:00 — 15:00',
+  }])
+  assert.deepEqual(collectRemoteReminderItems(parsed.reminders), [{
+    date: '2026-07-14',
+    text: '18:00 找人做实验，必须抓紧了',
+    kind: 'external-reminder',
+    details: '提醒事项 · 优先级：无\n2026-07-14 18:00',
+  }])
+})
+
+test('calendar status response rejects missing calList', () => {
+  assert.throws(
+    () => parseCalendarStatusResponse({ code: '0', data: {} }),
+    /data\.calList/,
+  )
+})
+
+test('collectCalendarItems includes list items on their due date', () => {
+  assert.deepEqual(
+    collectCalendarItems([{
+      path: 'Tasks.md',
+      frontmatter: {},
+      lists: [
+        { visual: 'Ship release', line: 3, checked: false, parent: null, fields: { due: '2026-07-14' } },
+        { visual: 'Finished', line: 5, checked: true, parent: null, fields: { due: '2026-07-14' } },
+        { visual: 'No date', line: 6, checked: false, parent: null, fields: {} },
+        { visual: 'Bad date', line: 7, checked: false, parent: null, fields: { due: '2026-02-30' } },
+      ],
+    }]),
+    [
+      { path: 'Tasks.md', date: '2026-07-14', text: 'Ship release', line: 3, kind: 'list-item', checked: false, depth: 0 },
+      { path: 'Tasks.md', date: '2026-07-14', text: 'Finished', line: 5, kind: 'list-item', checked: true, depth: 0 },
+    ],
+  )
+})
+
+test('collectCalendarItems places ordinary list items on the file date', () => {
+  assert.deepEqual(
+    collectCalendarItems([{
+      path: '2026-07-15 Daily.md',
+      frontmatter: {},
+      lists: [
+        { visual: 'Daily note item', line: 2, checked: false, parent: null, fields: {} },
+        { visual: 'Scheduled elsewhere', line: 3, checked: false, parent: null, fields: { due: '2026-07-18' } },
+      ],
+    }]),
+    [
+      {
+        path: '2026-07-15 Daily.md',
+        date: '2026-07-15',
+        text: 'Daily.md',
+        kind: 'file',
+      },
+      {
+        path: '2026-07-15 Daily.md',
+        date: '2026-07-15',
+        text: 'Daily note item',
+        line: 2,
+        kind: 'list-item',
+        checked: false,
+        depth: 0,
+      },
+      {
+        path: '2026-07-15 Daily.md',
+        date: '2026-07-18',
+        text: 'Scheduled elsewhere',
+        line: 3,
+        kind: 'list-item',
+        checked: false,
+        depth: 0,
+      },
+    ],
+  )
+})
+
 test('buildMonthDays starts weeks on Monday and includes every day in the month', () => {
   const days = buildMonthDays(2026, 6)
   assert.equal(days[0].key, '2026-06-29')
@@ -32,9 +138,23 @@ test('buildMonthDays starts weeks on Monday and includes every day in the month'
   assert.equal(days.some((day) => day.key === '2026-07-31'), true)
 })
 
+test('buildWeekDays returns the Monday-start week containing a date', () => {
+  assert.deepEqual(buildWeekDays('2026-07-15').map((day) => day.key), [
+    '2026-07-13', '2026-07-14', '2026-07-15', '2026-07-16',
+    '2026-07-17', '2026-07-18', '2026-07-19',
+  ])
+})
+
 test('displayFileName hides a valid date prefix only', () => {
   assert.equal(displayFileName('20260711 daily.md'), 'daily.md')
   assert.equal(displayFileName('2026-07-12-weekly.md'), 'weekly.md')
   assert.equal(displayFileName('20260713.md'), '20260713.md')
   assert.equal(displayFileName('2026-02-30-invalid.md'), '2026-02-30-invalid.md')
+})
+
+test('isDateOnlyFile matches an exact dashed date filename only', () => {
+  assert.equal(isDateOnlyFile('daily/2026-07-13.md', '2026-07-13'), true)
+  assert.equal(isDateOnlyFile('daily/20260713.md', '2026-07-13'), false)
+  assert.equal(isDateOnlyFile('daily/2026-07-13 note.md', '2026-07-13'), false)
+  assert.equal(isDateOnlyFile('daily/2026-02-30.md', '2026-02-30'), false)
 })

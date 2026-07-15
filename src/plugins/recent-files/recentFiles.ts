@@ -79,7 +79,7 @@ export class RecentFilesPlugin extends Plugin {
     this.register(
       this.app.workspace.on('active-leaf-change', (leaf) => {
         if (!leaf || leaf.getViewType() !== 'markdown') return
-        const path = (leaf.getViewState() as { path?: string } | null)?.path
+        const path = (leaf.getViewData() as { path?: string } | null)?.path
         if (!path) return
         this.paths = [path, ...this.paths.filter((p) => p !== path)].slice(
           0,

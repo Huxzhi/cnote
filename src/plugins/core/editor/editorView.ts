@@ -16,9 +16,9 @@ import {
 import { frontmatterField } from './cm6/frontmatterField.ts'
 import { headingsField } from './cm6/headingsField.ts'
 import { inlineTagDecoField, inlineTagsField } from './cm6/inlineTagsField.ts'
-import { livePreviewExtension } from './cm6/livePreviewExtension.ts'
+import { createLivePreviewExtension } from './cm6/livePreviewExtension.ts'
 import { outLinksField } from './cm6/outLinksField.ts'
-import { markdownSyntaxExtension } from './parseMarkdown.ts'
+import { markdownSyntaxExtension } from '../../../metadata/parseMarkdown.ts'
 
 export interface EditorContext {
   getVault(): Vault | null
@@ -37,6 +37,7 @@ interface MarkdownLeafState {
 // Markdown 编辑视图：CodeMirror 6 + 防抖自动保存。
 // 内容只存在 vault 里，工作区持久化的 leaf state 仅存 { path }。
 export class MarkdownView extends ItemView {
+  private getStateHandler: () => unknown = () => null
   private setStateHandler: (state: unknown) => void = () => {}
   private closeHandler: () => void = () => {}
   private saveHandler: () => Promise<void> = async () => {}
@@ -146,7 +147,12 @@ export class MarkdownView extends ItemView {
               inlineTagDecoField,
               headingsField,
               outLinksField,
-              livePreviewExtension,
+              createLivePreviewExtension(
+                ctx.resolveLink,
+                async (path) => {
+                  await ctx.workspace.openLinkText(path)
+                },
+              ),
               createEmbedPreviewPlugin({
                 getVault: () => ctx.getVault(),
                 resolveLink: (target) => ctx.resolveLink(target),
@@ -181,6 +187,7 @@ export class MarkdownView extends ItemView {
       if (s && typeof s.path === 'string' && s.path !== '') void load(s.path)
       else showMessage('无效的文件路径')
     }
+    this.getStateHandler = () => ({ path })
     this.saveHandler = save
     this.cancelSaveHandler = cancelPendingSave
     this.closeHandler = () => {
@@ -200,6 +207,10 @@ export class MarkdownView extends ItemView {
 
   setState(state: unknown): void {
     this.setStateHandler(state)
+  }
+
+  getState(): unknown {
+    return this.getStateHandler()
   }
 
   async save(): Promise<void> {

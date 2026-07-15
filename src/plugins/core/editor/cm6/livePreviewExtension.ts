@@ -1,6 +1,8 @@
 import { syntaxTree } from '@codemirror/language'
+import type { SyntaxNode } from '@lezer/common'
 import {
   type EditorState,
+  type Range,
   RangeSetBuilder,
   StateField,
 } from '@codemirror/state'
@@ -15,12 +17,48 @@ import {
 import { detectFrontmatter } from './frontmatterField.ts'
 import { completionLineEdit, todayISO, listsField } from './listsField.ts'
 import { bujoHighlight } from './bujoHighlight.ts'
+import type { LinkResolution } from '../../../../metadata/metadataCache.ts'
+import { refreshEmbedPreviews } from './embedExtension.ts'
 
 // ── Shared decorations ──────────────────────────────────────────────────────
 
 const hide = Decoration.replace({})
-const wikiLinkMark = Decoration.mark({ class: 'cm-wikilink' })
 const mdLinkMark = Decoration.mark({ class: 'cm-mdlink' })
+
+type ResolveLink = (target: string) => LinkResolution
+type OpenLink = (path: string) => void | Promise<void>
+
+export function wikiLinkClass(
+  target: string,
+  resolveLink: ResolveLink,
+): string {
+  const resolution = resolveLink(target)
+  return resolution.kind === 'resolved'
+    ? 'cm-wikilink cm-wikilink--resolved'
+    : 'cm-wikilink cm-wikilink--unresolved'
+}
+
+export function resolvedWikiLinkPath(
+  target: string,
+  resolveLink: ResolveLink,
+): string | null {
+  const resolution = resolveLink(target)
+  return resolution.kind === 'resolved' ? resolution.path : null
+}
+
+function wikiLinkTargetAt(state: EditorState, position: number): string | null {
+  let node: SyntaxNode | null = syntaxTree(state).resolveInner(position, -1)
+  while (node && node.name !== 'WikiLink') node = node.parent
+  if (!node) return null
+
+  const cursor = node.cursor()
+  if (!cursor.firstChild()) return null
+  do {
+    if (cursor.name === 'WikiLinkTarget')
+      return state.doc.sliceString(cursor.from, cursor.to)
+  } while (cursor.nextSibling())
+  return null
+}
 
 // ── Widgets ──────────────────────────────────────────────────────────────────
 
@@ -313,8 +351,21 @@ const blockPreviewField = StateField.define<DecorationSet>({
 
 // ── ViewPlugin: inline decorations (bold / italic / code / wikilink) ─────────
 
-function buildInlineDecos(view: EditorView): DecorationSet {
-  const builder = new RangeSetBuilder<Decoration>()
+function buildInlineDecos(
+  view: EditorView,
+  resolveLink: ResolveLink,
+): DecorationSet {
+  // Inline syntax nodes can nest. For example, StrongEmphasis contributes its
+  // closing mark before traversal reaches a WikiLink inside it. RangeSetBuilder
+  // requires additions to already be sorted and would crash the ViewPlugin in
+  // that case, disabling all live-preview decorations. Collect first and let
+  // Decoration.set sort the ranges after traversal.
+  const ranges: Range<Decoration>[] = []
+  const builder = {
+    add(from: number, to: number, decoration: Decoration): void {
+      ranges.push(decoration.range(from, to))
+    },
+  }
   const { state } = view
   const sel = state.selection.main
 
@@ -414,22 +465,48 @@ function buildInlineDecos(view: EditorView): DecorationSet {
           }
 
           case 'WikiLink': {
-            if (selOverlaps) return false
             const c = node.node.cursor()
             if (!c.firstChild()) return false
             const children: { name: string; from: number; to: number }[] = []
             do {
               children.push({ name: c.name, from: c.from, to: c.to })
             } while (c.nextSibling())
+            const target = children.find(
+              (child) => child.name === 'WikiLinkTarget',
+            )
+            const alias = children.find(
+              (child) => child.name === 'WikiLinkAlias',
+            )
+            const display = alias ?? target
+            // The wiki-link parser intentionally emits an empty target while
+            // the user is typing `[[]]` or `[[|Alias]]`. CM6 mark decorations
+            // cannot cover an empty range. Keep incomplete links as source
+            // text instead of crashing and disabling the whole ViewPlugin.
+            if (
+              !target ||
+              target.from === target.to ||
+              !display ||
+              display.from === display.to
+            ) return false
+            const linkMark = Decoration.mark({
+              class: wikiLinkClass(
+                target ? state.doc.sliceString(target.from, target.to) : '',
+                resolveLink,
+              ),
+            })
+            if (selOverlaps) {
+              builder.add(node.from, node.to, linkMark)
+              return false
+            }
             const hasAlias = children.some((ch) => ch.name === 'WikiLinkAlias')
             for (const ch of children) {
               if (ch.name === 'WikiLinkMark') {
                 builder.add(ch.from, ch.to, hide)
               } else if (ch.name === 'WikiLinkTarget') {
-                if (!hasAlias) builder.add(ch.from, ch.to, wikiLinkMark)
+                if (!hasAlias) builder.add(ch.from, ch.to, linkMark)
                 else builder.add(ch.from, ch.to, hide)
               } else if (ch.name === 'WikiLinkAlias') {
-                builder.add(ch.from, ch.to, wikiLinkMark)
+                builder.add(ch.from, ch.to, linkMark)
               }
             }
             return false
@@ -476,24 +553,73 @@ function buildInlineDecos(view: EditorView): DecorationSet {
     })
   }
 
-  return builder.finish()
+  return Decoration.set(ranges, true)
 }
 
-const inlinePreviewPlugin = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet
-    constructor(view: EditorView) {
-      this.decorations = buildInlineDecos(view)
-    }
-    update(update: ViewUpdate) {
-      if (update.docChanged || update.selectionSet || update.viewportChanged) {
-        this.decorations = buildInlineDecos(update.view)
+function createInlinePreviewPlugin(resolveLink: ResolveLink) {
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet
+      constructor(view: EditorView) {
+        this.decorations = buildInlineDecos(view, resolveLink)
       }
-    }
-  },
-  { decorations: (v) => v.decorations },
-)
+      update(update: ViewUpdate) {
+        const metadataChanged = update.transactions.some((transaction) =>
+          transaction.effects.some((effect) =>
+            effect.is(refreshEmbedPreviews),
+          ),
+        )
+        if (
+          update.docChanged ||
+          update.selectionSet ||
+          update.viewportChanged ||
+          metadataChanged
+        ) {
+          this.decorations = buildInlineDecos(update.view, resolveLink)
+        }
+      }
+    },
+    { decorations: (value) => value.decorations },
+  )
+}
+
+function createWikiLinkNavigation(
+  resolveLink: ResolveLink,
+  openLink: OpenLink,
+) {
+  return EditorView.domEventHandlers({
+    click(event, view) {
+      if (event.button !== 0) return false
+      const target = event.target as Element | null
+      const linkEl = target?.closest?.('.cm-wikilink')
+      if (!linkEl) return false
+      const position =
+        view.posAtCoords({ x: event.clientX, y: event.clientY }) ??
+        view.posAtDOM(linkEl)
+      const rawTarget = wikiLinkTargetAt(view.state, position)
+      if (!rawTarget) return false
+      const path = resolvedWikiLinkPath(rawTarget, resolveLink)
+      if (!path) return false
+
+      event.preventDefault()
+      event.stopPropagation()
+      void openLink(path)
+      return true
+    },
+  })
+}
 
 // ── Public export ────────────────────────────────────────────────────────────
 
-export const livePreviewExtension = [listsField, inlinePreviewPlugin, blockPreviewField, bujoHighlight]
+export function createLivePreviewExtension(
+  resolveLink: ResolveLink,
+  openLink: OpenLink,
+) {
+  return [
+    listsField,
+    createInlinePreviewPlugin(resolveLink),
+    createWikiLinkNavigation(resolveLink, openLink),
+    blockPreviewField,
+    bujoHighlight,
+  ]
+}

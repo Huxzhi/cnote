@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MemoryVault } from '../src/vault/vault.ts';
+import { MemoryVault } from '../src/vault/MemoryVault.ts';
 import { VaultConfigStore } from '../src/vault/config.ts';
 
 test('load reads existing .cnote files into the snapshot; missing keys are null', async () => {

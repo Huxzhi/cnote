@@ -1,6 +1,5 @@
-import type { Vault, VaultCapabilities, VaultEntry, FileStat, VaultEvents } from './vault.ts';
-import { joinPath, dirname, basename, splitPath, isValidName } from './vault.ts';
-import { Events } from '../events.ts';
+import type { VaultCapabilities, VaultEntry, FileStat } from './vault.ts';
+import { Vault, joinPath, dirname, basename, splitPath, isValidName } from './vault.ts';
 
 // File System Access API 的 picker / 权限 / move 尚未进入 lib.dom，本地补型。
 declare global {
@@ -60,7 +59,7 @@ async function storedHandle(): Promise<FileSystemDirectoryHandle | null> {
 
 // ---- 后端实现：每次调用从根句柄按路径段下钻（不缓存句柄，正确性优先） ----
 
-class FsAccessVault extends Events<VaultEvents> implements Vault {
+class FsAccessVault extends Vault {
   readonly capabilities: VaultCapabilities = { watch: false };
   private rootHandle: FileSystemDirectoryHandle;
 

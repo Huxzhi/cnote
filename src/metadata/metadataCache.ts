@@ -1,12 +1,16 @@
 import type { App } from '../App.ts'
 import { Events } from '../events.ts'
-import { parseFrontmatter } from '../plugins/core/editor/parseFrontmatter.ts'
+import { parseFrontmatter } from './parseFrontmatter.ts'
 import type {
   MarkdownEditorApi,
   MarkdownParser,
-} from '../plugins/core/editor/parseMarkdown.ts'
+} from './parseMarkdown.ts'
 import type { FileStat, Vault, VaultEntry } from '../vault/vault.ts'
 import { basename } from '../vault/vault.ts'
+import {
+  VaultMetadataCacheStore,
+  type MetadataCacheStore,
+} from './metadataCacheStore.ts'
 import type { FileMeta, ListItem, WikiLinkInfo } from './types.ts'
 
 export interface CachedFile {
@@ -17,12 +21,12 @@ export interface CachedFile {
   kind: 'file'
   mtime: number
   size: number
-  versionKey: string
+  /** Markdown content hash; non-Markdown files are not read just to compute it. */
+  contentHash?: string
 }
 
 export interface CachedMarkdown {
   path: string
-  versionKey: string
   frontmatter: Record<string, unknown>
   aliases: string[]
   links: WikiLinkInfo[]
@@ -46,7 +50,22 @@ export type MetadataCacheEvents = {
   resolved: () => void
 }
 
+export interface BacklinkData {
+  target: string
+  sources: ReadonlyMap<string, readonly WikiLinkInfo[]>
+}
+
+interface PersistedMetadataCache {
+  schemaVersion: number
+  parserVersion: number
+  files: CachedFile[]
+  markdown: CachedMarkdown[]
+}
+
 const MARKDOWN_EDITOR_API_ID = 'markdown-editor'
+const CACHE_SCHEMA_VERSION = 2
+const MARKDOWN_PARSER_VERSION = 4
+const CACHE_SAVE_DELAY = 300
 
 export class MetadataCache extends Events<MetadataCacheEvents> {
   private app: App
@@ -57,6 +76,15 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private byStem = new Map<string, Set<string>>()
   private byName = new Map<string, Set<string>>()
   private byAlias = new Map<string, Set<string>>()
+  private resolvedLinks = new Map<string, Map<string, number>>()
+  private unresolvedLinks = new Map<string, Set<string>>()
+  private backlinks = new Map<
+    string,
+    Map<string, WikiLinkInfo[]>
+  >()
+  private cacheStore: MetadataCacheStore | null = null
+  private cacheLoaded = false
+  private cacheSaveTimer: ReturnType<typeof setTimeout> | null = null
   private scanVersion = 0
 
   constructor(app: App) {
@@ -67,6 +95,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   setVault(vault: Vault | null): void {
     this.unbindVault()
     this.vault = vault
+    this.cacheStore = vault ? new VaultMetadataCacheStore(vault) : null
+    this.cacheLoaded = false
     this.clear()
     if (!vault) return
     this.unsubscribers = [
@@ -82,14 +112,26 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
   dispose(): void {
     this.scanVersion++
+    if (this.cacheSaveTimer !== null) clearTimeout(this.cacheSaveTimer)
+    this.cacheSaveTimer = null
     this.unbindVault()
     this.vault = null
+    this.cacheStore = null
     this.clear()
+  }
+
+  async flush(): Promise<void> {
+    if (this.cacheSaveTimer !== null) {
+      clearTimeout(this.cacheSaveTimer)
+      this.cacheSaveTimer = null
+    }
+    await this.persistCache()
   }
 
   async rebuild(): Promise<void> {
     const vault = this.vault
     if (!vault) return
+    await this.loadCache()
     const parser = this.createParser()
     if (!parser) return
 
@@ -109,6 +151,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     for (const path of [...this.files.keys()]) {
       if (!nextPaths.has(path)) this.deletePath(path)
     }
+    this.rebuildLinkIndexes()
+    await this.persistCache()
     this.trigger('resolved')
   }
 
@@ -126,6 +170,27 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
   getMarkdownFiles(): CachedMarkdown[] {
     return [...this.markdown.values()]
+  }
+
+  getResolvedLinks(path: string): ReadonlyMap<string, number> {
+    return this.resolvedLinks.get(path) ?? new Map()
+  }
+
+  getUnresolvedLinks(): ReadonlyMap<string, ReadonlySet<string>>
+  getUnresolvedLinks(target: string): ReadonlySet<string>
+  getUnresolvedLinks(
+    target?: string,
+  ): ReadonlyMap<string, ReadonlySet<string>> | ReadonlySet<string> {
+    if (target !== undefined)
+      return this.unresolvedLinks.get(normalizeKey(target)) ?? new Set()
+    return this.unresolvedLinks
+  }
+
+  getBacklinksForFile(path: string): BacklinkData {
+    return {
+      target: path,
+      sources: this.backlinks.get(path) ?? new Map(),
+    }
   }
 
   getFileMetas(): Record<string, FileMeta> {
@@ -189,7 +254,10 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
   private async refreshPath(path: string): Promise<void> {
     if (isHiddenPath(path)) {
-      this.deletePath(path)
+      if (
+        this.files.has(path) ||
+        [...this.files.keys()].some((filePath) => filePath.startsWith(`${path}/`))
+      ) this.deletePath(path)
       return
     }
     const vault = this.vault
@@ -205,6 +273,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       return
     }
     await this.indexFile(vault, path, stat, parser)
+    this.rebuildLinkIndexes()
+    this.scheduleCacheSave()
     this.trigger('changed', path)
   }
 
@@ -221,11 +291,26 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   ): Promise<void> {
     const file = this.buildCachedFile(path, stat)
     const previous = this.files.get(path)
+    const markdownPath = isMarkdownPath(path)
     if (
-      previous?.versionKey === file.versionKey &&
-      this.markdown.has(path) === isMarkdownPath(path)
+      previous?.mtime === file.mtime &&
+      previous.size === file.size &&
+      this.markdown.has(path) === markdownPath
     ) {
       return
+    }
+
+    let content: string | null = null
+    if (markdownPath) {
+      content = await vault.read(path)
+      file.contentHash = await hashText(content)
+      if (
+        previous?.contentHash === file.contentHash &&
+        this.markdown.has(path)
+      ) {
+        this.files.set(path, file)
+        return
+      }
     }
 
     this.removeIndexes(path)
@@ -233,14 +318,12 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.addToMap(this.byName, normalizeKey(file.name), path)
     this.addToMap(this.byStem, normalizeKey(file.stem), path)
 
-    if (isMarkdownPath(path)) {
-      const content = await vault.read(path)
+    if (content !== null) {
       const { frontmatter } = parseFrontmatter(content)
       const parsed = parser.parse(content)
       const aliases = extractAliases(frontmatter.aliases)
       const md: CachedMarkdown = {
         path,
-        versionKey: file.versionKey,
         frontmatter,
         aliases,
         links: parsed.outLinks,
@@ -260,6 +343,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
         this.removeIndexes(filePath)
       }
     }
+    this.rebuildLinkIndexes()
+    this.scheduleCacheSave()
     this.trigger('deleted', path)
   }
 
@@ -284,6 +369,9 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.byStem.clear()
     this.byName.clear()
     this.byAlias.clear()
+    this.resolvedLinks.clear()
+    this.unresolvedLinks.clear()
+    this.backlinks.clear()
   }
 
   private unbindVault(): void {
@@ -315,7 +403,6 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       kind: 'file',
       mtime: stat.mtime,
       size: stat.size,
-      versionKey: `${stat.mtime}:${stat.size}`,
     }
   }
 
@@ -343,6 +430,92 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     set.delete(path)
     if (set.size === 0) map.delete(key)
   }
+
+  private rebuildLinkIndexes(): void {
+    this.resolvedLinks.clear()
+    this.unresolvedLinks.clear()
+    this.backlinks.clear()
+
+    for (const [source, metadata] of this.markdown) {
+      for (const link of metadata.links) {
+        const resolution = this.resolveLink(link.target)
+        if (resolution.kind !== 'resolved') {
+          const key = normalizeKey(link.target)
+          const sources = this.unresolvedLinks.get(key) ?? new Set<string>()
+          sources.add(source)
+          this.unresolvedLinks.set(key, sources)
+          continue
+        }
+
+        const targets = this.resolvedLinks.get(source) ?? new Map<string, number>()
+        targets.set(resolution.path, (targets.get(resolution.path) ?? 0) + 1)
+        this.resolvedLinks.set(source, targets)
+
+        const sources = this.backlinks.get(resolution.path) ?? new Map<string, WikiLinkInfo[]>()
+        const links = sources.get(source) ?? []
+        links.push(link)
+        sources.set(source, links)
+        this.backlinks.set(resolution.path, sources)
+      }
+    }
+  }
+
+  private async loadCache(): Promise<void> {
+    if (this.cacheLoaded) return
+    this.cacheLoaded = true
+    const raw = await this.cacheStore?.load()
+    if (!isPersistedMetadataCache(raw)) return
+    if (
+      raw.schemaVersion !== CACHE_SCHEMA_VERSION ||
+      raw.parserVersion !== MARKDOWN_PARSER_VERSION
+    ) return
+
+    this.clear()
+    for (const file of raw.files) {
+      if (isHiddenPath(file.path)) continue
+      this.files.set(file.path, file)
+      this.addToMap(this.byName, normalizeKey(file.name), file.path)
+      this.addToMap(this.byStem, normalizeKey(file.stem), file.path)
+    }
+    for (const metadata of raw.markdown) {
+      if (!this.files.has(metadata.path) || isHiddenPath(metadata.path)) continue
+      this.markdown.set(metadata.path, metadata)
+      for (const alias of metadata.aliases)
+        this.addToMap(this.byAlias, normalizeKey(alias), metadata.path)
+    }
+    this.rebuildLinkIndexes()
+    this.trigger('resolved')
+  }
+
+  private scheduleCacheSave(): void {
+    if (!this.cacheStore || this.cacheSaveTimer !== null) return
+    this.cacheSaveTimer = setTimeout(() => {
+      this.cacheSaveTimer = null
+      void this.persistCache()
+    }, CACHE_SAVE_DELAY)
+  }
+
+  private async persistCache(): Promise<void> {
+    if (!this.cacheStore) return
+    const snapshot: PersistedMetadataCache = {
+      schemaVersion: CACHE_SCHEMA_VERSION,
+      parserVersion: MARKDOWN_PARSER_VERSION,
+      files: [...this.files.values()],
+      markdown: [...this.markdown.values()],
+    }
+    await this.cacheStore.save(snapshot)
+  }
+}
+
+function isPersistedMetadataCache(value: unknown): value is PersistedMetadataCache {
+  if (!value || typeof value !== 'object') return false
+  const cache = value as Partial<PersistedMetadataCache>
+  return (
+    typeof cache.schemaVersion === 'number' &&
+    typeof cache.parserVersion === 'number' &&
+    Array.isArray(cache.files) &&
+    Array.isArray(cache.markdown)
+  )
 }
 
 function isMarkdownPath(path: string): boolean {
@@ -369,4 +542,12 @@ function extractAliases(value: unknown): string[] {
       .map((s) => s.trim())
       .filter(Boolean)
   return []
+}
+
+async function hashText(content: string): Promise<string> {
+  const bytes = new TextEncoder().encode(content)
+  const digest = await crypto.subtle.digest('SHA-256', bytes)
+  return [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('')
 }

@@ -23,6 +23,7 @@ interface ImageLeafState {
 }
 
 export class ImageView extends View {
+  private getStateHandler: () => unknown = () => null
   private setStateHandler: (state: unknown) => void = () => {}
   private closeHandler: () => void = () => {}
 
@@ -37,6 +38,7 @@ export class ImageView extends View {
 
     let objectUrl: string | null = null
     let loadVersion = 0
+    let path = ''
 
     function clearObjectUrl(): void {
       if (!objectUrl) return
@@ -51,7 +53,8 @@ export class ImageView extends View {
       el.dataset.message = text
     }
 
-    async function load(path: string): Promise<void> {
+    async function load(target: string): Promise<void> {
+      path = target
       const version = ++loadVersion
       const vault = ctx.getVault()
       if (!vault) {
@@ -59,17 +62,17 @@ export class ImageView extends View {
         return
       }
       try {
-        const bytes = await vault.readBinary(path)
+        const bytes = await vault.readBinary(target)
         if (version !== loadVersion) return
         clearObjectUrl()
         objectUrl = URL.createObjectURL(
           new Blob([toArrayBuffer(bytes)], { type: mimeTypeForPath(path) }),
         )
         img.src = objectUrl
-        img.alt = path
+        img.alt = target
         delete el.dataset.message
       } catch {
-        if (version === loadVersion) showMessage(`无法打开图片: ${path}`)
+        if (version === loadVersion) showMessage(`无法打开图片: ${target}`)
       }
     }
 
@@ -78,6 +81,7 @@ export class ImageView extends View {
       if (s && typeof s.path === 'string' && s.path !== '') void load(s.path)
       else showMessage('无效的图片路径')
     }
+    this.getStateHandler = () => ({ path })
     this.closeHandler = () => {
       loadVersion++
       clearObjectUrl()
@@ -90,6 +94,10 @@ export class ImageView extends View {
 
   setState(state: unknown): void {
     this.setStateHandler(state)
+  }
+
+  getState(): unknown {
+    return this.getStateHandler()
   }
 
   onClose(): void {

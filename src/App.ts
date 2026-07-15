@@ -7,15 +7,19 @@ import { FileManager } from './fileManager.ts'
 import { MetadataCache } from './metadata/metadataCache.ts'
 import { CalendarPlugin } from './plugins/calendar/calendar.ts'
 import { MarkdownEditorPlugin } from './plugins/core/editor/markdownEditor.ts'
+import { BacklinksPlugin } from './plugins/core/backlinks/backlinks.ts'
 import { FileExplorerPlugin } from './plugins/core/file-explorer/fileExplorer.ts'
 import { ImageViewerPlugin } from './plugins/core/image-viewer/imageViewerPlugin.ts'
+import { TagsPlugin } from './plugins/core/tags/tags.ts'
+import { SearchPlugin } from './plugins/core/search/search.ts'
 import { ExcalidrawPlugin } from './plugins/excalidraw/excalidrawPlugin.ts'
 import { PluginManager } from './plugins/plugins.ts'
 import { RecentFilesPlugin } from './plugins/recent-files/recentFiles.ts'
 import { applyTheme, readAppearance } from './theme.ts'
 import { VaultConfigStore, type PluginDataStore } from './vault/config.ts'
 import { reopenStoredVault } from './vault/fsAccess.ts'
-import { MemoryVault, type Vault } from './vault/vault.ts'
+import { MemoryVault } from './vault/MemoryVault.ts'
+import type { Vault } from './vault/vault.ts'
 import { openSettingsModal } from './views/settings.ts'
 import { renderVaultGate } from './views/vaultGate.ts'
 import { createWorkspace, Workspace } from './workspace/workspace.ts'
@@ -124,8 +128,11 @@ export class App extends Events<AppEvents> {
       [RecentFilesPlugin, CalendarPlugin],
       [
         MarkdownEditorPlugin,
+        BacklinksPlugin,
         FileExplorerPlugin,
         ImageViewerPlugin,
+        SearchPlugin,
+        TagsPlugin,
         ExcalidrawPlugin,
       ],
     )
@@ -250,6 +257,7 @@ export class App extends Events<AppEvents> {
 
   private async closeVaultSession(): Promise<void> {
     await this.config?.flush()
+    await this.metadataCacheInstance?.flush()
     this.pluginManager?.disposeAll()
     this.pluginManager = null
     this.config = null

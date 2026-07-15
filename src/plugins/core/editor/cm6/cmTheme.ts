@@ -37,14 +37,18 @@ export const darkTheme = EditorView.theme(
       marginRight: '4px',
       accentColor: 'var(--color-accent)',
     },
-    '.cm-wikilink, .cm-wikilink *': {
+    '.cm-wikilink--resolved, .cm-wikilink--resolved *': {
       color: 'var(--color-accent) !important',
+      cursor: 'pointer',
+    },
+    '.cm-wikilink--unresolved, .cm-wikilink--unresolved *': {
+      color: 'var(--color-danger) !important',
+      cursor: 'text',
     },
     '.cm-wikilink': {
       borderRadius: '4px',
       padding: '1px 4px',
       fontWeight: '500',
-      cursor: 'pointer',
     },
     '.cm-mdlink': {
       color: 'var(--color-accent)',

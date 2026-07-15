@@ -4,7 +4,7 @@ import {
   createMarkdownParser,
   parseFromState,
   type MarkdownEditorApi,
-} from './parseMarkdown.ts'
+} from '../../../metadata/parseMarkdown.ts'
 // 核心插件：注册 Markdown 编辑视图。从 this.app 取依赖，自己完成注册。
 export class MarkdownEditorPlugin extends Plugin {
   static manifest = {

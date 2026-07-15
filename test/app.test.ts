@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Workspace } from '../src/workspace/workspace.ts';
 import { App } from '../src/App.ts';
-import { MemoryVault } from '../src/vault/vault.ts';
+import { MemoryVault } from '../src/vault/MemoryVault.ts';
 
 class MemoryStorage {
   store = new Map();

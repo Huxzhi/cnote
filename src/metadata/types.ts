@@ -3,6 +3,12 @@ export interface ListItem {
   visual: string
   line: number
   lineCount: number
+  /** Closest preceding Markdown heading, or null before the first heading. */
+  heading: string | null
+  /** Parent list item's zero-based line number; null for a root item. */
+  parent: number | null
+  /** Direct child list items, in source order. */
+  children: ListItem[]
   symbol: string
   signifier: string | null
   status: string | null

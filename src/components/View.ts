@@ -73,6 +73,18 @@ export class View extends Component {
     menu.addSeparator()
     menu.addItem((item) =>
       item
+        .setTitle('关闭其他页面')
+        .setDisabled(!this.leaf.hasOtherTabs())
+        .onClick(() => this.leaf.closeOtherTabs()),
+    )
+    menu.addItem((item) =>
+      item
+        .setTitle('关闭右侧页面')
+        .setDisabled(!this.leaf.hasTabsToRight())
+        .onClick(() => this.leaf.closeTabsToRight()),
+    )
+    menu.addItem((item) =>
+      item
         .setTitle('关闭')
         .setIcon(X)
         .setWarning(true)
@@ -82,6 +94,12 @@ export class View extends Component {
     menu.showAtMouseEvent(event)
   }
 
+  /** 返回由具体 View 解释的可持久化页面配置。 */
+  getState(): unknown {
+    return null
+  }
+
+  /** 恢复由 getState() 生成的页面配置。 */
   setState(_state: unknown): void {}
 
   onOpen(): void {}

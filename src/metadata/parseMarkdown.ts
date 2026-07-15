@@ -1,11 +1,14 @@
 import { markdown } from '@codemirror/lang-markdown'
 import { EditorState } from '@codemirror/state'
 import { GFM } from '@lezer/markdown'
-import type { ListItem, WikiLinkInfo } from '../../../metadata/types.ts'
-import { inlineTagsField } from './cm6/inlineTagsField.ts'
-import { listsField } from './cm6/listsField.ts'
-import { outLinksField } from './cm6/outLinksField.ts'
-import { wikiEmbedParser, wikiLinkParser } from './cm6/wikiLinkParser.ts'
+import type { ListItem, WikiLinkInfo } from './types.ts'
+import { inlineTagsField } from '../plugins/core/editor/cm6/inlineTagsField.ts'
+import { listsField } from '../plugins/core/editor/cm6/listsField.ts'
+import { outLinksField } from '../plugins/core/editor/cm6/outLinksField.ts'
+import {
+  wikiEmbedParser,
+  wikiLinkParser,
+} from '../plugins/core/editor/cm6/wikiLinkParser.ts'
 
 export interface ParseResult {
   outLinks: WikiLinkInfo[]

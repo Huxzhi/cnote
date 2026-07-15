@@ -320,6 +320,10 @@ function placeholderLeaf(title: string): LeafNode {
   return createLeaf({ type: PLACEHOLDER_VIEW_TYPE, title, state: null })
 }
 
+function createPlaceholderTabs(): TabsNode {
+  return createTabs([placeholderLeaf('Untitled')])
+}
+
 function buildDefaultRegion(titles: string[], width: number): RegionState {
   return {
     root: createTabs(titles.map(placeholderLeaf)),
@@ -850,6 +854,28 @@ export class Workspace extends Events<WorkspaceEvents> {
     if (activeChanged) this.triggerActiveLeafChange()
   }
 
+  getSiblingLeafIds(leafId: string): string[] {
+    const kind = this.findLeafRegion(leafId)
+    if (!kind) return []
+    const owner = findLeafOwner(getActiveWorkspace(this.root)[kind].root, leafId)
+    return owner?.children.map((leaf) => leaf.id) ?? []
+  }
+
+  closeOtherLeaves(leafId: string): void {
+    const siblingIds = this.getSiblingLeafIds(leafId)
+    if (!siblingIds.includes(leafId)) return
+    for (const id of siblingIds) {
+      if (id !== leafId) this.closeLeaf(id)
+    }
+  }
+
+  closeLeavesToRight(leafId: string): void {
+    const siblingIds = this.getSiblingLeafIds(leafId)
+    const index = siblingIds.indexOf(leafId)
+    if (index < 0) return
+    for (const id of siblingIds.slice(index + 1).reverse()) this.closeLeaf(id)
+  }
+
   setLeafTitle(leafId: string, title: string): void {
     this.updateLeafView(leafId, { title })
   }
@@ -1004,13 +1030,16 @@ export class Workspace extends Events<WorkspaceEvents> {
     }
     const leaf = findLeaf(ws[sourceKind].root, leafId)!
     const removed = removeLeaf(ws[sourceKind].root, leafId)
-    if (!removed) return // 把一个区域仅剩的 leaf 移走会让该区域空树，no-op
+    // RegionState.root 不能表示空树；最后一个 leaf 被移走时留下
+    // placeholder，让侧栏面板也能在左右 region 之间自由移动。
+    const sourceRoot = removed ?? createPlaceholderTabs()
     // 先在"移除后"的树上确认目标组还存在（防御：目标组理论上不会因这次
     // 移除被剪枝——那只发生在目标就是源组自身时，而那走的是上面的重排分支）
-    const targetTree = targetKind === sourceKind ? removed : ws[targetKind].root
+    const targetTree = targetKind === sourceKind ? sourceRoot : ws[targetKind].root
     const targetNow = findTabsNode(targetTree, targetTabsId)
     if (!targetNow) return
-    ws[sourceKind].root = removed
+    ws[sourceKind].root = sourceRoot
+    if (!removed) this.lastActiveTabs[sourceKind] = findFirstTabs(sourceRoot).id
     const clamped = Math.min(index, targetNow.children.length)
     ws[targetKind].root = insertLeafIntoTabs(
       ws[targetKind].root,
@@ -1034,10 +1063,11 @@ export class Workspace extends Events<WorkspaceEvents> {
     const ws = getActiveWorkspace(this.root)
     const leaf = findLeaf(ws[sourceKind].root, leafId)!
     const removed = removeLeaf(ws[sourceKind].root, leafId)
-    if (!removed) return
-    const targetTree = targetKind === sourceKind ? removed : ws[targetKind].root
+    const sourceRoot = removed ?? createPlaceholderTabs()
+    const targetTree = targetKind === sourceKind ? sourceRoot : ws[targetKind].root
     if (!findTabsNode(targetTree, targetTabsId)) return
-    ws[sourceKind].root = removed
+    ws[sourceKind].root = sourceRoot
+    if (!removed) this.lastActiveTabs[sourceKind] = findFirstTabs(sourceRoot).id
     ws[targetKind].root = splitTabs(
       ws[targetKind].root,
       targetTabsId,
@@ -1148,8 +1178,8 @@ export class WorkspaceLeaf {
     return this.workspace.getLeafById(this.id)?.view.type ?? null
   }
 
-  getViewState(): unknown {
-    return this.workspace.getLeafById(this.id)?.view.state ?? null
+  getViewState(): ViewState | null {
+    return this.workspace.getLeafById(this.id)?.view ?? null
   }
 
   getTitle(): string {
@@ -1161,6 +1191,10 @@ export class WorkspaceLeaf {
   }
 
   /** 保存当前 View 自己解释的数据，不改变 type 和 title。 */
+  getViewData(): unknown {
+    return this.workspace.getLeafById(this.id)?.view.state ?? null
+  }
+
   setViewData(state: unknown): void {
     this.workspace.setLeafViewState(this.id, state)
   }
@@ -1179,6 +1213,23 @@ export class WorkspaceLeaf {
 
   close(): void {
     this.workspace.closeLeaf(this.id)
+  }
+
+  hasOtherTabs(): boolean {
+    return this.workspace.getSiblingLeafIds(this.id).length > 1
+  }
+
+  closeOtherTabs(): void {
+    this.workspace.closeOtherLeaves(this.id)
+  }
+
+  hasTabsToRight(): boolean {
+    const ids = this.workspace.getSiblingLeafIds(this.id)
+    return ids.indexOf(this.id) < ids.length - 1
+  }
+
+  closeTabsToRight(): void {
+    this.workspace.closeLeavesToRight(this.id)
   }
 
   split(edge: Edge): void {

@@ -9,7 +9,7 @@ export interface Heading {
   from: number
 }
 
-function extractHeadings(state: EditorState): Heading[] {
+export function extractHeadings(state: EditorState): Heading[] {
   const headings: Heading[] = []
   const fm = detectFrontmatter(state)
   const fmEnd = fm?.blockTo ?? 0

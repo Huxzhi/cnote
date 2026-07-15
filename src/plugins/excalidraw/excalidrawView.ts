@@ -64,6 +64,10 @@ export class ExcalidrawView extends ItemView {
     void this.load(path)
   }
 
+  getState(): unknown {
+    return { path: this.path }
+  }
+
   onClose(): void {
     this.loadVersion++
     this.cancelSaveTimer()

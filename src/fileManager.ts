@@ -1,12 +1,14 @@
 import { Component } from './components/Component.ts'
+import type { ViewState } from './components/View.ts'
 import type { Vault } from './vault/vault.ts'
 import { basename } from './vault/vault.ts'
-import type { ViewState } from './components/View.ts'
 import type { Workspace, WorkspaceLeaf } from './workspace/workspace.ts'
 
 /**
  * 文件打开与文件生命周期协调。
- * Vault 仍由 App 持有；本服务只把文件事件映射为 Workspace 中的 leaf 变化。
+ * 打开具有path的文件时，FileManager会根据已注册的文件扩展名映射到对应的view type，并在Workspace中创建或激活leaf。
+ * 当文件被重命名或删除时，FileManager会自动更新或关闭对应的leaf。
+ *
  */
 export class FileManager {
   private readonly workspace: Workspace
@@ -98,7 +100,11 @@ export class FileManager {
     let bestMatch = ''
     let viewType: string | null = null
     for (const [extension, type] of this.fileViewTypes) {
-      if (extension.length <= bestMatch.length || !name.endsWith(`.${extension}`)) continue
+      if (
+        extension.length <= bestMatch.length ||
+        !name.endsWith(`.${extension}`)
+      )
+        continue
       bestMatch = extension
       viewType = type
     }

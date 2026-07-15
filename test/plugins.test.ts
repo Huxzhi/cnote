@@ -2,6 +2,17 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { App } from '../src/App.ts'
 import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.ts'
+import { BacklinksPlugin } from '../src/plugins/core/backlinks/backlinks.ts'
+import { buildTagTree, TagsPlugin } from '../src/plugins/core/tags/tags.ts'
+import {
+  searchMarkdownFiles,
+  SearchPlugin,
+} from '../src/plugins/core/search/search.ts'
+import { MemoryVault } from '../src/vault/MemoryVault.ts'
+import {
+  resolvedWikiLinkPath,
+  wikiLinkClass,
+} from '../src/plugins/core/editor/cm6/livePreviewExtension.ts'
 import {
   Plugin,
   PluginManager,
@@ -204,7 +215,183 @@ test('core editor plugin exposes markdown parse API and unregisters it on dispos
   assert.equal(parsed.outLinks[0].anchor, 'Part')
   assert.equal(parsed.outLinks[0].alias, '显示名')
   assert.equal(parsed.lists[0].task, true)
+  assert.equal(parsed.lists[0].heading, '标题')
+
+  const bujo = api.parseMarkdown('- -  event\n- parent\n  - child')
+  assert.equal(bujo.lists.length, 3)
+  assert.deepEqual(bujo.lists[0], {
+    text: 'event',
+    visual: 'event',
+    line: 0,
+    lineCount: 1,
+    heading: null,
+    parent: null,
+    children: [],
+    symbol: '-',
+    signifier: '-',
+    status: null,
+    checked: false,
+    task: false,
+    fields: {},
+    tags: [],
+  })
+  assert.deepEqual(
+    bujo.lists.slice(1).map((item) => [item.line, item.text]),
+    [[1, 'parent'], [2, 'child']],
+  )
+  assert.equal(bujo.lists[1].parent, null)
+  assert.equal(bujo.lists[2].parent, 1)
+  assert.equal(bujo.lists[1].children[0], bujo.lists[2])
+
+  const headed = api.parseMarkdown(
+    '- before\n# Project\n- first\n\nDetails\n---\n- second',
+  )
+  assert.deepEqual(
+    headed.lists.map((item) => item.heading),
+    [null, 'Project', 'Details'],
+  )
 
   m.disposeAll()
   assert.equal(app.getPluginApi('markdown-editor'), null)
+})
+
+test('wiki links use different classes for resolved and unresolved targets', () => {
+  const resolveLink = (target) =>
+    target === 'Known'
+      ? { kind: 'resolved', path: 'Known.md', via: 'path' }
+      : target === 'Ambiguous'
+        ? { kind: 'ambiguous', candidates: [] }
+        : { kind: 'missing' }
+
+  assert.equal(
+    wikiLinkClass('Known', resolveLink),
+    'cm-wikilink cm-wikilink--resolved',
+  )
+  assert.equal(
+    wikiLinkClass('Missing', resolveLink),
+    'cm-wikilink cm-wikilink--unresolved',
+  )
+  assert.equal(
+    wikiLinkClass('Ambiguous', resolveLink),
+    'cm-wikilink cm-wikilink--unresolved',
+  )
+  assert.equal(resolvedWikiLinkPath('Known#Part', (target) =>
+    target === 'Known#Part'
+      ? { kind: 'resolved', path: 'Known.md', via: 'path' }
+      : { kind: 'missing' },
+  ), 'Known.md')
+  assert.equal(resolvedWikiLinkPath('Missing', resolveLink), null)
+})
+
+test('backlinks core plugin registers one default right sidebar view', async () => {
+  const { app, ws } = makeApp()
+  const manager = new PluginManager(
+    app,
+    new MemoryStorage(),
+    [],
+    [BacklinksPlugin],
+  )
+
+  await manager.loadInitial()
+  const leaves = ws.listLeaves().filter((leaf) => leaf.view.type === 'backlinks')
+  assert.equal(leaves.length, 1)
+  assert.equal(leaves[0].region, 'right')
+
+  manager.disposeAll()
+})
+
+test('tags plugin builds nested tag counts and registers a right sidebar view', async () => {
+  assert.deepEqual(buildTagTree([
+    { path: 'A.md', tags: ['project/work', 'topic'] },
+    { path: 'B.md', tags: ['project', 'project/home'] },
+    { path: 'C.md', tags: ['project/work'] },
+  ]), [
+    {
+      name: 'project',
+      tag: 'project',
+      directCount: 1,
+      count: 3,
+      children: [
+        {
+          name: 'home',
+          tag: 'project/home',
+          directCount: 1,
+          count: 1,
+          children: [],
+        },
+        {
+          name: 'work',
+          tag: 'project/work',
+          directCount: 2,
+          count: 2,
+          children: [],
+        },
+      ],
+    },
+    { name: 'topic', tag: 'topic', directCount: 1, count: 1, children: [] },
+  ])
+
+  const { app, ws } = makeApp()
+  const manager = new PluginManager(app, new MemoryStorage(), [], [TagsPlugin])
+  await manager.loadInitial()
+  assert.equal(
+    ws.listLeaves().filter((leaf) => leaf.view.type === 'tags').length,
+    1,
+  )
+  assert.equal(
+    ws.listLeaves().find((leaf) => leaf.view.type === 'tags')?.region,
+    'right',
+  )
+})
+
+test('search plugin searches paths and content without retaining file bodies', async () => {
+  const vault = new MemoryVault({
+    'Alpha.md': 'first line\nShared phrase here',
+    'notes/Beta.md': 'shared phrase again\nlast line',
+  })
+  const results = await searchMarkdownFiles(
+    vault,
+    [{ path: 'Alpha.md' }, { path: 'notes/Beta.md' }],
+    'shared phrase',
+    new AbortController().signal,
+  )
+  assert.deepEqual(results, [
+    {
+      path: 'Alpha.md',
+      line: 1,
+      text: 'Shared phrase here',
+      kind: 'content',
+    },
+    {
+      path: 'notes/Beta.md',
+      line: 0,
+      text: 'shared phrase again',
+      kind: 'content',
+    },
+  ])
+
+  const tagged = await searchMarkdownFiles(
+    vault,
+    [
+      { path: 'Alpha.md', tags: ['project'] },
+      { path: 'notes/Beta.md', tags: ['project/work'] },
+    ],
+    'tag:#project',
+    new AbortController().signal,
+  )
+  assert.deepEqual(tagged.map((result) => result.path), [
+    'Alpha.md',
+    'notes/Beta.md',
+  ])
+
+  const { app, ws } = makeApp()
+  const manager = new PluginManager(app, new MemoryStorage(), [], [SearchPlugin])
+  await manager.loadInitial()
+  const leaves = ws.listLeaves().filter((leaf) => leaf.view.type === 'search')
+  assert.equal(leaves.length, 1)
+  assert.equal(leaves[0].region, 'left')
+  assert.equal(
+    app.commands.listCommands().some((command) => command.id === 'search:open'),
+    true,
+  )
 })
