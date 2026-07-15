@@ -12,19 +12,14 @@ import {
 } from 'lucide'
 import { View } from '../../../components/View.ts'
 import { Component } from '../../../components/Component.ts'
-import type { Vault, VaultEntry } from '../../../vault/vault.ts'
+import type { VaultEntry } from '../../../vault/vault.ts'
 import { dirname, isValidName, joinPath } from '../../../vault/vault.ts'
+import {
+  getStoredVaultInfo,
+  openVaultViaPicker,
+  reopenStoredVault,
+} from '../../../vault/fsAccess.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
-
-export interface FileTreeContext {
-  getVault(): Vault | null
-  onVaultChanged(cb: () => void): () => void
-  getStoredVaultName(): Promise<string | null>
-  /** 需用户手势；成功打开返回 true */
-  openStoredVault(): Promise<boolean>
-  openNewVault(): Promise<boolean>
-  openFile(path: string): void
-}
 
 type Editing =
   | { mode: 'create-file' | 'create-folder'; dir: string }
@@ -42,8 +37,18 @@ function icon(node: IconNode): SVGElement {
 export class FileTreeView extends View {
   private readonly vaultSubs = new Component()
 
-  constructor(leaf: WorkspaceLeaf, ctx: FileTreeContext) {
+  constructor(leaf: WorkspaceLeaf) {
     super(leaf)
+    const app = this.app
+    const getVault = () => app.getVault()
+    const openNewVault = async (): Promise<boolean> => {
+      try {
+        await app.openVault(await openVaultViaPicker())
+        return true
+      } catch {
+        return false
+      }
+    }
     this.containerEl.className = 'workspace-view file-tree'
     const el = this.containerEl
 
@@ -58,7 +63,7 @@ export class FileTreeView extends View {
 
     function bindVaultEvents(): void {
       vaultSubs.unload()
-      const vault = ctx.getVault()
+      const vault = getVault()
       if (!vault) return
       const refreshParent = (path: string) => void refreshDirs([dirname(path)])
       vaultSubs.register(vault.on('create', refreshParent))
@@ -74,7 +79,7 @@ export class FileTreeView extends View {
 
     // 只刷新受影响、且当前已在展示的目录层
     async function refreshDirs(dirs: string[]): Promise<void> {
-      const vault = ctx.getVault()
+      const vault = getVault()
       if (!vault) return
       for (const dir of new Set(dirs)) {
         if (dir === '' || children.has(dir)) {
@@ -89,13 +94,13 @@ export class FileTreeView extends View {
       render()
     }
 
-    const unwatchVault = ctx.onVaultChanged(() => {
+    const unwatchVault = app.on('vault-changed', () => {
       bindVaultEvents()
       void refreshAll()
     })
 
     async function listDir(dir: string): Promise<void> {
-      const vault = ctx.getVault()
+      const vault = getVault()
       if (!vault) return
       // 隐藏点文件/点目录（含配置目录 .cnote）
       const entries = await vault.list(dir)
@@ -106,7 +111,7 @@ export class FileTreeView extends View {
     }
 
     async function refreshAll(): Promise<void> {
-      const vault = ctx.getVault()
+      const vault = getVault()
       if (!vault) {
         render()
         return
@@ -142,7 +147,7 @@ export class FileTreeView extends View {
 
     function render(): void {
       el.innerHTML = ''
-      const vault = ctx.getVault()
+      const vault = getVault()
       if (!vault) {
         renderEmptyState()
         return
@@ -158,19 +163,22 @@ export class FileTreeView extends View {
       pick.className = 'file-tree__open-btn'
       pick.textContent = '选择文件夹'
       pick.addEventListener('click', () => {
-        void ctx.openNewVault().then((ok) => {
+        void openNewVault().then((ok) => {
           if (ok) void refreshAll()
         })
       })
       box.appendChild(pick)
-      void ctx.getStoredVaultName().then((name) => {
+      void getStoredVaultInfo().then((info) => info?.name ?? null).catch(() => null).then((name) => {
         if (!name) return
         const reopen = document.createElement('button')
         reopen.type = 'button'
         reopen.className = 'file-tree__open-btn'
         reopen.textContent = `重新打开 "${name}"`
         reopen.addEventListener('click', () => {
-          void ctx.openStoredVault().then((ok) => {
+          void reopenStoredVault({ request: true }).then(async (vault) => {
+            if (vault) await app.openVault(vault)
+            return vault !== null
+          }).catch(() => false).then((ok) => {
             if (ok) void refreshAll()
           })
         })
@@ -210,7 +218,7 @@ export class FileTreeView extends View {
           node: FolderOpen,
           title: '打开其他文件夹',
           onClick: () => {
-            void ctx.openNewVault().then((ok) => {
+            void openNewVault().then((ok) => {
               if (ok) {
                 // 换库后旧的展开/缓存/选中全部失效
                 expanded.clear()
@@ -335,7 +343,7 @@ export class FileTreeView extends View {
           }
         } else {
           render()
-          ctx.openFile(entry.path)
+          app.openFile(entry.path)
         }
       })
       return row
@@ -373,7 +381,7 @@ export class FileTreeView extends View {
       name: string,
       renameTarget?: VaultEntry,
     ): Promise<void> {
-      const vault = ctx.getVault()
+      const vault = getVault()
       if (!vault || !editing) return
       if (!isValidName(name)) {
         errorText = `非法名称: "${name}"`
@@ -417,7 +425,7 @@ export class FileTreeView extends View {
     }
 
     async function handleDelete(entry: VaultEntry): Promise<void> {
-      const vault = ctx.getVault()
+      const vault = getVault()
       if (!vault) return
       const hint = entry.kind === 'folder' ? '（含其中所有内容）' : ''
       if (!window.confirm(`删除 "${entry.path}"${hint}？`)) return

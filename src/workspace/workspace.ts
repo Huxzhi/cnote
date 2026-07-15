@@ -1,4 +1,5 @@
 import type { IconNode } from 'lucide'
+import type { App } from '../App.ts'
 import type { Menu } from '../components/Menu.ts'
 import type { ViewState } from '../components/View.ts'
 import { View } from '../components/View.ts'
@@ -541,10 +542,11 @@ export type LinkOpener = (
 const REGION_KINDS: RegionKind[] = ['left', 'main', 'right']
 
 export class Workspace extends Events<WorkspaceEvents> {
+  private appInstance: App | null = null
   private storage: StorageLike
   private root: RootState
   private factories = new Map<string, ViewFactory>()
-  private instances = new Map<string, View>()
+  private leaves = new Map<string, WorkspaceLeaf>()
   private activeViewIds = new Set<string>()
   private lastActiveTabs: Record<RegionKind, string | null> = {
     left: null,
@@ -566,11 +568,23 @@ export class Workspace extends Events<WorkspaceEvents> {
     this.activeLeafId = this.findInitialActiveLeafId()
   }
 
+  get app(): App {
+    if (!this.appInstance) throw new Error('Workspace 尚未挂载到 App')
+    return this.appInstance
+  }
+
+  /** App session 建立时注入；同一个 Workspace 不可跨 App 复用。 */
+  attachApp(app: App): void {
+    if (this.appInstance && this.appInstance !== app)
+      throw new Error('Workspace 已挂载到其他 App')
+    this.appInstance = app
+  }
+
   /** 最近获得用户焦点的唯一 leaf，区别于各分屏中同时可见的活动 tab。 */
   get activeLeaf(): WorkspaceLeaf | null {
     const id = this.activeLeafId
     if (!id || !this.getLeafById(id)) return null
-    return this.instances.get(id)?.leaf ?? new WorkspaceLeaf(this, id)
+    return this.getOrCreateRuntimeLeaf(id)
   }
 
   // ----- 视图注册表 -----
@@ -580,15 +594,14 @@ export class Workspace extends Events<WorkspaceEvents> {
       throw new Error(`View type "${type}" already registered`)
     }
     this.factories.set(type, factory)
-    // 迟到注册也能生效：createWorkspace() 会立即渲染已恢复的布局，
-    // 之后注册的视图类型靠这次重渲染替换掉占位内容。
+    // 首次挂载前这只更新注册表；挂载后则重渲染可能存在的占位内容。
     this.commit(false)
   }
 
   /** 注销视图类型：销毁该类型的所有实例，对应 leaf 退回占位；未注册则静默 */
   unregisterView(type: string): void {
     if (!this.factories.delete(type)) return
-    for (const leafId of [...this.instances.keys()]) {
+    for (const leafId of [...this.leaves.keys()]) {
       if (this.getLeafById(leafId)?.view.type === type)
         this.destroyInstance(leafId)
     }
@@ -617,14 +630,16 @@ export class Workspace extends Events<WorkspaceEvents> {
   // 懒创建：leaf 首次被渲染为活动 tab 时由视图层调用。返回 null 表示该
   // 类型未注册（视图层据此渲染占位内容）。
   getOrCreateViewInstance(leafId: string): View | null {
-    const existing = this.instances.get(leafId)
+    const leaf = this.getOrCreateRuntimeLeaf(leafId)
+    if (!leaf) return null
+    const existing = leaf.view
     if (existing) return existing
     const leafNode = this.getLeafById(leafId)
     if (!leafNode) return null
     const factory = this.factories.get(leafNode.view.type)
     if (!factory) return null
-    const instance = factory(new WorkspaceLeaf(this, leafId))
-    this.instances.set(leafId, instance)
+    const instance = factory(leaf)
+    leaf.setView(instance)
     instance.setState(leafNode.view.state)
     instance.onOpen()
     this.activateInstance(leafId, instance)
@@ -632,11 +647,21 @@ export class Workspace extends Events<WorkspaceEvents> {
   }
 
   private destroyInstance(leafId: string): void {
-    const instance = this.instances.get(leafId)
+    const leaf = this.leaves.get(leafId)
+    const instance = leaf?.view
     if (!instance) return
     if (this.activeViewIds.delete(leafId)) instance.onDeactivate()
     instance.destroy()
-    this.instances.delete(leafId)
+    leaf?.setView(null)
+  }
+
+  getOrCreateRuntimeLeaf(leafId: string): WorkspaceLeaf | null {
+    if (!this.getLeafById(leafId)) return null
+    const existing = this.leaves.get(leafId)
+    if (existing) return existing
+    const leaf = new WorkspaceLeaf(this, leafId)
+    this.leaves.set(leafId, leaf)
+    return leaf
   }
 
   // ----- 查找 -----
@@ -663,7 +688,7 @@ export class Workspace extends Events<WorkspaceEvents> {
       { type: PLACEHOLDER_VIEW_TYPE, title: 'Untitled', state: null },
       target,
     )
-    return new WorkspaceLeaf(this, id)
+    return this.getOrCreateRuntimeLeaf(id)!
   }
 
   /** 由 App 注入文件解析/打开实现，Workspace 本身不依赖 Vault。 */
@@ -705,17 +730,17 @@ export class Workspace extends Events<WorkspaceEvents> {
     viewType: abstract new (...args: any[]) => T,
   ): T | null {
     const id = this.activeLeafId
-    const instance = id ? this.instances.get(id) : null
+    const instance = id ? this.leaves.get(id)?.view ?? null : null
     return instance instanceof viewType ? instance : null
   }
 
   getViewOfLeaf(leafId: string): View | null {
-    return this.instances.get(leafId) ?? null
+    return this.leaves.get(leafId)?.view ?? null
   }
 
   buildTabMenu(menu: Menu, leafId: string): void {
     if (!this.getLeafById(leafId)) return
-    this.trigger('tab-menu', menu, new WorkspaceLeaf(this, leafId))
+    this.trigger('tab-menu', menu, this.getOrCreateRuntimeLeaf(leafId)!)
   }
 
   splitLeafAtSelf(leafId: string, edge: Edge): void {
@@ -844,6 +869,7 @@ export class Workspace extends Events<WorkspaceEvents> {
     // 关闭一个区域仅剩的 leaf 是刻意 no-op：RegionState.root 无法表示空树。
     if (!result) return
     this.destroyInstance(leafId)
+    this.leaves.delete(leafId)
     this.ephemeralStates.delete(leafId)
     ws[kind].root = result
     const activeChanged = this.activeLeafId === leafId
@@ -891,7 +917,7 @@ export class Workspace extends Events<WorkspaceEvents> {
     if (patch.type !== undefined && patch.type !== previous.view.type) {
       this.destroyInstance(leafId)
     } else if ('state' in patch) {
-      this.instances.get(leafId)?.setState(patch.state)
+      this.leaves.get(leafId)?.view?.setState(patch.state)
     }
     this.commit(true, [kind])
   }
@@ -958,11 +984,11 @@ export class Workspace extends Events<WorkspaceEvents> {
     }
     for (const id of [...this.activeViewIds]) {
       if (next.has(id)) continue
-      this.instances.get(id)?.onDeactivate()
+      this.leaves.get(id)?.view?.onDeactivate()
       this.activeViewIds.delete(id)
     }
     for (const id of next) {
-      const instance = this.instances.get(id)
+      const instance = this.leaves.get(id)?.view
       if (instance) this.activateInstance(id, instance)
     }
   }
@@ -1158,8 +1184,9 @@ export class Workspace extends Events<WorkspaceEvents> {
   }
 
   private destroyAllInstances(): void {
-    for (const leafId of [...this.instances.keys()])
+    for (const leafId of [...this.leaves.keys()])
       this.destroyInstance(leafId)
+    this.leaves.clear()
     this.ephemeralStates.clear()
   }
 }
@@ -1167,11 +1194,39 @@ export class Workspace extends Events<WorkspaceEvents> {
 /** View 与 Workspace 布局树之间的受限运行时桥。 */
 export class WorkspaceLeaf {
   readonly id: string
-  private readonly workspace: Workspace
+  readonly workspace: Workspace
+  private container: HTMLElement | null = null
+  private viewInstance: View | null = null
 
   constructor(workspace: Workspace, id: string) {
     this.workspace = workspace
     this.id = id
+  }
+
+  get app(): App {
+    return this.workspace.app
+  }
+
+  get containerEl(): HTMLElement {
+    if (this.container) return this.container
+    const container = document.createElement('div')
+    container.className = 'workspace-leaf-content'
+    container.dataset.leafId = this.id
+    container.setAttribute('role', 'tabpanel')
+    this.container = container
+    return container
+  }
+
+  get view(): View | null {
+    return this.viewInstance
+  }
+
+  /** 仅由 Workspace 管理 View 生命周期。 */
+  setView(view: View | null): void {
+    this.viewInstance = view
+    if (this.container) this.container.replaceChildren(
+      ...(view ? [view.containerEl] : []),
+    )
   }
 
   getViewType(): string | null {
@@ -1274,14 +1329,16 @@ export class WorkspaceLeaf {
 }
 
 // =====================================================================
-// 入口 — 创建 Store 并挂载视图层
+// 入口 — 状态创建与 DOM 挂载分离，让插件先完成全部注册。
 // =====================================================================
 
-export function createWorkspace(
+export function createWorkspace(storage: StorageLike): Workspace {
+  return new Workspace(storage)
+}
+
+export function mountWorkspace(
+  workspace: Workspace,
   container: HTMLElement,
-  storage: StorageLike,
-): Workspace {
-  const workspace = new Workspace(storage)
+): void {
   mountLayout(workspace, container)
-  return workspace
 }

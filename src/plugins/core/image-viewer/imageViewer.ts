@@ -1,5 +1,4 @@
 import { View } from '../../../components/View.ts'
-import type { Vault } from '../../../vault/vault.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
 
 export const IMAGE_EXTENSIONS = [
@@ -14,10 +13,6 @@ export const IMAGE_EXTENSIONS = [
   'avif',
 ]
 
-export interface ImageViewerContext {
-  getVault(): Vault | null
-}
-
 interface ImageLeafState {
   path: string
 }
@@ -27,8 +22,9 @@ export class ImageView extends View {
   private setStateHandler: (state: unknown) => void = () => {}
   private closeHandler: () => void = () => {}
 
-  constructor(leaf: WorkspaceLeaf, ctx: ImageViewerContext) {
+  constructor(leaf: WorkspaceLeaf) {
     super(leaf)
+    const app = this.app
     this.containerEl.className = 'workspace-view image-viewer'
     const el = this.containerEl
 
@@ -56,7 +52,7 @@ export class ImageView extends View {
     async function load(target: string): Promise<void> {
       path = target
       const version = ++loadVersion
-      const vault = ctx.getVault()
+      const vault = app.getVault()
       if (!vault) {
         showMessage('尚未打开文件夹')
         return

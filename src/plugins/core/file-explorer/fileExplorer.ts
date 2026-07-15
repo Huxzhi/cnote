@@ -1,8 +1,3 @@
-import {
-  getStoredVaultInfo,
-  openVaultViaPicker,
-  reopenStoredVault,
-} from '../../../vault/fsAccess.ts'
 import { Plugin } from '../../plugins.ts'
 import { FileTreeView } from './fileTree.ts'
 
@@ -16,31 +11,7 @@ export class FileExplorerPlugin extends Plugin {
   }
 
   onload(): void {
-    this.registerView(
-      'file-tree',
-      (leaf) => new FileTreeView(leaf, {
-        getVault: () => this.app.getVault(),
-        onVaultChanged: (cb) => this.app.on('vault-changed', cb),
-        getStoredVaultName: async () => {
-          const info = await getStoredVaultInfo().catch(() => null)
-          return info?.name ?? null
-        },
-        openStoredVault: async () => {
-          const v = await reopenStoredVault({ request: true }).catch(() => null)
-          if (v) await this.app.openVault(v)
-          return v !== null
-        },
-        openNewVault: async () => {
-          try {
-            await this.app.openVault(await openVaultViaPicker())
-            return true
-          } catch {
-            return false // 用户取消 picker
-          }
-        },
-        openFile: (path) => this.app.openFile(path),
-      }),
-    )
+    this.registerView('file-tree', (leaf) => new FileTreeView(leaf))
 
     // 左侧栏没有文件树 leaf 时补一个
     const ws = this.app.workspace

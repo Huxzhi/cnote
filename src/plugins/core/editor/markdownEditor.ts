@@ -22,21 +22,7 @@ export class MarkdownEditorPlugin extends Plugin {
     })
     this.registerView(
       'markdown',
-      (leaf) => new MarkdownView(leaf, {
-        getVault: () => this.app.getVault(),
-        getFileMetas: () => this.app.metadataCache.getFileMetas(),
-        resolveLink: (target) => this.app.metadataCache.resolveLink(target),
-        workspace: this.app.workspace,
-        onMetadataChanged: (cb) => {
-          const unsubs = [
-            this.app.metadataCache.on('changed', cb),
-            this.app.metadataCache.on('deleted', cb),
-            this.app.metadataCache.on('resolved', cb),
-          ]
-          return () => unsubs.forEach((unsub) => unsub())
-        },
-        onVaultChanged: (cb) => this.app.on('vault-changed', cb),
-      }),
+      (leaf) => new MarkdownView(leaf),
     )
   }
 }

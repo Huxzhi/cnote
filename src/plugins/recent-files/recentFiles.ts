@@ -3,21 +3,14 @@ import type { WorkspaceLeaf } from '../../workspace/workspace.ts'
 import { Plugin } from '../plugins.ts'
 
 export class RecentFilesView extends View {
-  private readonly removeRenderer: () => void
-
-  constructor(
-    leaf: WorkspaceLeaf,
-    paths: () => readonly string[],
-    openFile: (path: string) => void,
-    addRenderer: (render: () => void) => () => void,
-  ) {
+  constructor(leaf: WorkspaceLeaf) {
     super(leaf)
     this.containerEl.className = 'workspace-view recent-files'
     const el = this.containerEl
 
     const render = () => {
       el.innerHTML = ''
-      const recent = paths()
+      const recent = this.app.getPluginApi<RecentFilesApi>('recent-files')?.getPaths() ?? []
       if (recent.length === 0) {
         el.textContent = '还没有打开过文件'
         el.classList.add('recent-files--empty')
@@ -29,12 +22,13 @@ export class RecentFilesView extends View {
         row.className = 'recent-files__row'
         row.textContent = path
         row.title = path
-        row.addEventListener('click', () => openFile(path))
+        row.addEventListener('click', () => this.app.openFile(path))
         el.appendChild(row)
       }
     }
 
-    this.removeRenderer = addRenderer(render)
+    const api = this.app.getPluginApi<RecentFilesApi>('recent-files')
+    if (api) this.register(api.onChange(render))
     render()
   }
 
@@ -42,9 +36,11 @@ export class RecentFilesView extends View {
     return 'recent-files'
   }
 
-  onClose(): void {
-    this.removeRenderer()
-  }
+}
+
+export interface RecentFilesApi {
+  getPaths(): readonly string[]
+  onChange(render: () => void): () => void
 }
 
 const MAX_RECENT = 20
@@ -62,19 +58,14 @@ export class RecentFilesPlugin extends Plugin {
 
   async onload(): Promise<void> {
     this.paths = (await this.loadData<string[]>()) ?? []
-    this.registerView(
-      'recent-files',
-      (leaf) =>
-        new RecentFilesView(
-          leaf,
-          () => this.paths,
-          (path) => this.app.openFile(path),
-          (render) => {
-            this.renderers.add(render)
-            return () => this.renderers.delete(render)
-          },
-        ),
-    )
+    this.registerApi<RecentFilesApi>({
+      getPaths: () => this.paths,
+      onChange: (render) => {
+        this.renderers.add(render)
+        return () => this.renderers.delete(render)
+      },
+    })
+    this.registerView('recent-files', (leaf) => new RecentFilesView(leaf))
 
     this.register(
       this.app.workspace.on('active-leaf-change', (leaf) => {

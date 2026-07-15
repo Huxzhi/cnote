@@ -251,15 +251,12 @@ function renderTabs(
   const content = div('pane-tabs__content')
   const activeLeaf = node.children.find((leaf) => leaf.id === node.activeId)
   if (activeLeaf) {
-    const leafContent = div('workspace-leaf-content')
-    leafContent.dataset.leafId = activeLeaf.id
-    leafContent.setAttribute('role', 'tabpanel')
+    const leaf = ws.getOrCreateRuntimeLeaf(activeLeaf.id)!
+    const leafContent = leaf.containerEl
     leafContent.setAttribute('aria-label', activeLeaf.view.title)
     const instance = ws.getOrCreateViewInstance(activeLeaf.id)
     if (instance) {
-      // 视图实例的 containerEl 是缓存复用的：布局 DOM 每次全量重建，但这里只是把
-      // 同一个元素重新挂进来，编辑器内部状态不丢。
-      leafContent.appendChild(instance.containerEl)
+      leaf.setView(instance)
     } else {
       leafContent.textContent = `占位内容区 - "${activeLeaf.view.title}" 尚未接入编辑器`
     }

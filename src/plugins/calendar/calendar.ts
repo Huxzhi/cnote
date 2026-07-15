@@ -58,25 +58,28 @@ interface CalendarSyncState {
 
 type CalendarMode = 'week' | 'month'
 
-interface CalendarViewContext {
+export interface CalendarPluginApi {
   getItems(): CalendarItem[]
-  onMetadataChanged(callback: () => void): () => void
-  openFile(path: string): void
   getSyncState(): CalendarSyncState
   refresh(): Promise<void>
+  onChange(callback: () => void): () => void
 }
 
 export class CalendarView extends View {
-  private readonly context: CalendarViewContext
+  private readonly api: CalendarPluginApi
   private month: string = currentMonth()
   private date: string = todayKey()
   private mode: CalendarMode = 'month'
 
-  constructor(leaf: WorkspaceLeaf, context: CalendarViewContext) {
+  constructor(leaf: WorkspaceLeaf) {
     super(leaf)
     this.containerEl.className = 'workspace-view calendar-view'
-    this.context = context
-    this.register(this.context.onMetadataChanged(() => this.render()))
+    this.api = this.app.getPluginApi<CalendarPluginApi>('calendar')!
+    const refresh = () => this.render()
+    this.register(this.app.metadataCache.on('changed', refresh))
+    this.register(this.app.metadataCache.on('deleted', refresh))
+    this.register(this.app.metadataCache.on('resolved', refresh))
+    this.register(this.api.onChange(refresh))
   }
 
   getViewType(): string {
@@ -169,7 +172,7 @@ export class CalendarView extends View {
     switcher.className = 'calendar-view__switcher'
     const syncGroup = document.createElement('div')
     syncGroup.className = 'calendar-view__sync-group'
-    const syncState = this.context.getSyncState()
+    const syncState = this.api.getSyncState()
     const syncStatus = document.createElement('span')
     syncStatus.className = 'calendar-view__sync-status'
     syncStatus.textContent = syncState.error
@@ -178,7 +181,7 @@ export class CalendarView extends View {
         ? '尚未同步'
         : `更新于 ${formatSyncTime(syncState.fetchedAt)}`
     const refresh = iconButton(RefreshCw, '立即更新日历', () => {
-      void this.context.refresh()
+      void this.api.refresh()
     })
     refresh.classList.add('calendar-view__refresh')
     refresh.disabled = syncState.refreshing
@@ -203,7 +206,7 @@ export class CalendarView extends View {
       weekdays.appendChild(el)
     }
 
-    const itemsByDate = groupItemsByDate(this.context.getItems())
+    const itemsByDate = groupItemsByDate(this.api.getItems())
     const grid = document.createElement('div')
     grid.className = 'calendar-view__grid'
     grid.classList.toggle('calendar-view__grid--week', this.mode === 'week')
@@ -228,7 +231,7 @@ export class CalendarView extends View {
         const target = dateFiles[0]
         number.setAttribute('type', 'button')
         number.title = dateFiles.map((file) => file.path).join('\n')
-        number.addEventListener('click', () => this.context.openFile(target.path!))
+        number.addEventListener('click', () => this.app.openFile(target.path!))
       }
       cell.appendChild(number)
       for (const entry of dayItems) {
@@ -246,7 +249,7 @@ export class CalendarView extends View {
         item.textContent = entry.text
         item.title = entry.details ?? (entry.line === undefined ? entry.path ?? '' : `${entry.path}:${entry.line + 1}`)
         if (entry.path)
-          item.addEventListener('click', () => this.context.openFile(entry.path!))
+          item.addEventListener('click', () => this.app.openFile(entry.path!))
         cell.appendChild(item)
       }
       grid.appendChild(cell)
@@ -281,37 +284,24 @@ export class CalendarPlugin extends Plugin {
   async onload(): Promise<void> {
     const stored = await this.loadData<unknown>()
     this.data = parseStoredCalendarData(stored) ?? this.data
-    this.registerView(
-      'calendar',
-      (leaf) =>
-        new CalendarView(leaf, {
-          getItems: () =>
-            [
-              ...collectCalendarItems(this.app.metadataCache.getMarkdownFiles()),
-              ...collectRemoteCalendarItems(this.data.events),
-              ...collectRemoteReminderItems(this.data.reminders),
-            ],
-          onMetadataChanged: (callback) => {
-            const unsubs = [
-              this.app.metadataCache.on('changed', callback),
-              this.app.metadataCache.on('deleted', callback),
-              this.app.metadataCache.on('resolved', callback),
-            ]
-            this.renderers.add(callback)
-            return () => {
-              unsubs.forEach((unsub) => unsub())
-              this.renderers.delete(callback)
-            }
-          },
-          openFile: (path) => this.app.openFile(path),
-          getSyncState: () => ({
-            fetchedAt: this.data.fetchedAt || null,
-            refreshing: this.refreshing,
-            error: this.error,
-          }),
-          refresh: () => this.refreshRemoteCalendar(true),
-        }),
-    )
+    this.registerApi<CalendarPluginApi>({
+      getItems: () => [
+        ...collectCalendarItems(this.app.metadataCache.getMarkdownFiles()),
+        ...collectRemoteCalendarItems(this.data.events),
+        ...collectRemoteReminderItems(this.data.reminders),
+      ],
+      getSyncState: () => ({
+        fetchedAt: this.data.fetchedAt || null,
+        refreshing: this.refreshing,
+        error: this.error,
+      }),
+      refresh: () => this.refreshRemoteCalendar(true),
+      onChange: (callback) => {
+        this.renderers.add(callback)
+        return () => this.renderers.delete(callback)
+      },
+    })
+    this.registerView('calendar', (leaf) => new CalendarView(leaf))
     this.addRibbonIcon({
       id: 'calendar',
       title: '日历',

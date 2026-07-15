@@ -1,24 +1,22 @@
 import { View } from '../../../components/View.ts'
-import type { BacklinkData } from '../../../metadata/metadataCache.ts'
 import { basename } from '../../../vault/vault.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
 import { Plugin } from '../../plugins.ts'
 
-interface BacklinksViewContext {
-  getActivePath(): string | null
-  getBacklinks(path: string): BacklinkData
-  onChange(callback: () => void): () => void
-  openFile(path: string): void
-}
-
 export class BacklinksView extends View {
-  private readonly context: BacklinksViewContext
+  private activePath: string | null = null
 
-  constructor(leaf: WorkspaceLeaf, context: BacklinksViewContext) {
+  constructor(leaf: WorkspaceLeaf) {
     super(leaf)
-    this.context = context
     this.containerEl.className = 'workspace-view backlinks-view'
-    this.register(context.onChange(() => this.render()))
+    this.updateActivePath(this.app.workspace.activeLeaf)
+    this.register(this.app.workspace.on('active-leaf-change', (active) => {
+      if (this.updateActivePath(active)) this.render()
+    }))
+    const refresh = () => this.render()
+    this.register(this.app.metadataCache.on('changed', refresh))
+    this.register(this.app.metadataCache.on('deleted', refresh))
+    this.register(this.app.metadataCache.on('resolved', refresh))
     this.render()
   }
 
@@ -33,7 +31,7 @@ export class BacklinksView extends View {
   private render(): void {
     const el = this.containerEl
     el.innerHTML = ''
-    const path = this.context.getActivePath()
+    const path = this.activePath
     if (!path) {
       el.classList.add('backlinks-view--empty')
       const empty = document.createElement('div')
@@ -50,7 +48,7 @@ export class BacklinksView extends View {
     header.title = path
     el.appendChild(header)
 
-    const backlinks = this.context.getBacklinks(path)
+    const backlinks = this.app.metadataCache.getBacklinksForFile(path)
     const sources = [...backlinks.sources.entries()].sort(([a], [b]) =>
       a.localeCompare(b),
     )
@@ -77,56 +75,8 @@ export class BacklinksView extends View {
       count.className = 'backlinks-view__count'
       count.textContent = String(links.length)
       row.append(name, count)
-      row.addEventListener('click', () => this.context.openFile(sourcePath))
+      row.addEventListener('click', () => this.app.openFile(sourcePath))
       el.appendChild(row)
-    }
-  }
-}
-
-export class BacklinksPlugin extends Plugin {
-  static manifest = {
-    id: 'backlinks',
-    name: '双链',
-    description: '显示链接到最近激活 Markdown 文件的页面。',
-  }
-
-  private activePath: string | null = null
-  private renderers = new Set<() => void>()
-
-  onload(): void {
-    this.updateActivePath(this.app.workspace.activeLeaf)
-    this.registerView(
-      'backlinks',
-      (leaf) =>
-        new BacklinksView(leaf, {
-          getActivePath: () => this.activePath,
-          getBacklinks: (path) =>
-            this.app.metadataCache.getBacklinksForFile(path),
-          onChange: (render) => {
-            this.renderers.add(render)
-            return () => this.renderers.delete(render)
-          },
-          openFile: (path) => this.app.openFile(path),
-        }),
-    )
-
-    this.register(
-      this.app.workspace.on('active-leaf-change', (leaf) => {
-        if (!this.updateActivePath(leaf)) return
-        this.render()
-      }),
-    )
-    const refresh = () => this.render()
-    this.register(this.app.metadataCache.on('changed', refresh))
-    this.register(this.app.metadataCache.on('deleted', refresh))
-    this.register(this.app.metadataCache.on('resolved', refresh))
-
-    const workspace = this.app.workspace
-    if (!workspace.listLeaves().some((leaf) => leaf.view.type === 'backlinks')) {
-      workspace.createLeaf(
-        { type: 'backlinks', title: '双链', state: null },
-        { region: 'right' },
-      )
     }
   }
 
@@ -138,8 +88,25 @@ export class BacklinksPlugin extends Plugin {
     this.activePath = path
     return true
   }
+}
 
-  private render(): void {
-    for (const render of this.renderers) render()
+export class BacklinksPlugin extends Plugin {
+  static manifest = {
+    id: 'backlinks',
+    name: '双链',
+    description: '显示链接到最近激活 Markdown 文件的页面。',
   }
+
+  onload(): void {
+    this.registerView('backlinks', (leaf) => new BacklinksView(leaf))
+
+    const workspace = this.app.workspace
+    if (!workspace.listLeaves().some((leaf) => leaf.view.type === 'backlinks')) {
+      workspace.createLeaf(
+        { type: 'backlinks', title: '双链', state: null },
+        { region: 'right' },
+      )
+    }
+  }
+
 }

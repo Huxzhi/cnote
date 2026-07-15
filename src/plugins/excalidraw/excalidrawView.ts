@@ -5,7 +5,6 @@ import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { ItemView } from '../../components/ItemView.ts'
 import { Notice } from '../../components/Notice.ts'
-import type { Vault } from '../../vault/vault.ts'
 import type { WorkspaceLeaf } from '../../workspace/workspace.ts'
 import { parseExcalidrawDocument } from './excalidrawDocument.ts'
 
@@ -22,15 +21,9 @@ interface ExcalidrawScene {
   files?: BinaryFiles
 }
 
-export interface ExcalidrawContext {
-  getVault(): Vault | null
-  setStatus(text: string): void
-}
-
 export class ExcalidrawView extends ItemView {
   private readonly editorEl: HTMLElement
   private readonly messageEl: HTMLElement
-  private readonly ctx: ExcalidrawContext
   private root: Root | null = null
   private path = ''
   private loadVersion = 0
@@ -40,9 +33,8 @@ export class ExcalidrawView extends ItemView {
   private serializeDocument: (sceneJson: string) => string = (sceneJson) =>
     sceneJson
 
-  constructor(leaf: WorkspaceLeaf, ctx: ExcalidrawContext) {
+  constructor(leaf: WorkspaceLeaf) {
     super(leaf)
-    this.ctx = ctx
     this.containerEl.className = 'workspace-view excalidraw-view'
     this.editorEl = document.createElement('div')
     this.editorEl.className = 'excalidraw-view__editor'
@@ -83,7 +75,7 @@ export class ExcalidrawView extends ItemView {
     if (version !== this.loadVersion) return
     this.serializedScene = null
     this.path = path
-    const vault = this.ctx.getVault()
+    const vault = this.app.getVault()
     if (!vault) {
       this.showMessage('尚未打开文件夹')
       return
@@ -151,7 +143,7 @@ export class ExcalidrawView extends ItemView {
     const sceneJson = this.serializedScene
     const path = this.path
     if (!sceneJson || path === '') return
-    const vault = this.ctx.getVault()
+    const vault = this.app.getVault()
     if (!vault) {
       this.showSaveError('保存 Excalidraw 失败：尚未打开文件夹')
       return
@@ -167,11 +159,11 @@ export class ExcalidrawView extends ItemView {
       this.saveErrorNotice?.hide()
       this.saveErrorNotice = null
       const time = new Date().toLocaleTimeString('zh-CN', { hour12: false })
-      this.ctx.setStatus(`Excalidraw 已保存 ${time}`)
+      this.app.workspace.setStatusBar('right', `Excalidraw 已保存 ${time}`)
     } catch (error) {
       // 保留未写入的场景，下次变更或关闭时再尝试。
       this.serializedScene ??= sceneJson
-      this.ctx.setStatus('Excalidraw 保存失败')
+      this.app.workspace.setStatusBar('right', 'Excalidraw 保存失败')
       const detail = error instanceof Error ? error.message : String(error)
       this.showSaveError(`保存 Excalidraw 失败：${detail}`)
     }

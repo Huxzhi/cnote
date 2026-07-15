@@ -2,10 +2,7 @@ import { syntaxHighlighting } from '@codemirror/language'
 import { EditorView, basicSetup } from 'codemirror'
 import { ItemView } from '../../../components/ItemView.ts'
 import { Notice } from '../../../components/Notice.ts'
-import type { LinkResolution } from '../../../metadata/metadataCache.ts'
-import type { FileMeta } from '../../../metadata/types.ts'
-import type { Vault } from '../../../vault/vault.ts'
-import type { Workspace, WorkspaceLeaf } from '../../../workspace/workspace.ts'
+import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
 import { darkHighlightStyle, darkTheme } from './cm6/cmTheme.ts'
 import { createEditorCompletion } from './cm6/editorCompletion.ts'
 import {
@@ -20,16 +17,6 @@ import { createLivePreviewExtension } from './cm6/livePreviewExtension.ts'
 import { outLinksField } from './cm6/outLinksField.ts'
 import { markdownSyntaxExtension } from '../../../metadata/parseMarkdown.ts'
 
-export interface EditorContext {
-  getVault(): Vault | null
-  getFileMetas(): Record<string, FileMeta>
-  resolveLink(target: string): LinkResolution
-  workspace: Workspace
-  onMetadataChanged(cb: () => void): () => void
-  /** vault 打开/切换后通知（用于恢复布局时 vault 迟到的场景） */
-  onVaultChanged(cb: () => void): () => void
-}
-
 interface MarkdownLeafState {
   path: string
 }
@@ -43,8 +30,9 @@ export class MarkdownView extends ItemView {
   private saveHandler: () => Promise<void> = async () => {}
   private cancelSaveHandler: () => void = () => {}
 
-  constructor(leaf: WorkspaceLeaf, ctx: EditorContext) {
+  constructor(leaf: WorkspaceLeaf) {
     super(leaf)
+    const app = this.app
     this.containerEl.className = 'workspace-view markdown-editor'
     const el = this.containerEl
     const message = document.createElement('div')
@@ -56,9 +44,14 @@ export class MarkdownView extends ItemView {
     let saveTimer: number | null = null
     let loadVersion = 0
     let saveErrorNotice: Notice | null = null
-    const unwatchMetadata = ctx.onMetadataChanged(() => {
+    const refreshMetadata = () => {
       cm?.dispatch({ effects: refreshEmbedPreviews.of(undefined) })
-    })
+    }
+    const unwatchMetadata = [
+      app.metadataCache.on('changed', refreshMetadata),
+      app.metadataCache.on('deleted', refreshMetadata),
+      app.metadataCache.on('resolved', refreshMetadata),
+    ]
 
     function showMessage(text: string): void {
       message.textContent = text
@@ -67,7 +60,7 @@ export class MarkdownView extends ItemView {
 
     async function save(): Promise<void> {
       if (!cm || path === '') return
-      const vault = ctx.getVault()
+      const vault = app.getVault()
       if (!vault) {
         showSaveError('保存失败：尚未打开文件夹')
         return
@@ -82,7 +75,7 @@ export class MarkdownView extends ItemView {
         saveErrorNotice?.hide()
         saveErrorNotice = null
         const now = new Date()
-        ctx.workspace.setStatusBar(
+        app.workspace.setStatusBar(
           'right',
           `已保存 ${now.toLocaleTimeString('zh-CN', { hour12: false })}`,
         )
@@ -118,7 +111,7 @@ export class MarkdownView extends ItemView {
     async function load(target: string): Promise<void> {
       path = target
       const version = ++loadVersion
-      const vault = ctx.getVault()
+      const vault = app.getVault()
       if (!vault) {
         showMessage('尚未打开文件夹')
         return
@@ -148,17 +141,17 @@ export class MarkdownView extends ItemView {
               headingsField,
               outLinksField,
               createLivePreviewExtension(
-                ctx.resolveLink,
+                (target) => app.metadataCache.resolveLink(target),
                 async (path) => {
-                  await ctx.workspace.openLinkText(path)
+                  await app.workspace.openLinkText(path)
                 },
               ),
               createEmbedPreviewPlugin({
-                getVault: () => ctx.getVault(),
-                resolveLink: (target) => ctx.resolveLink(target),
+                getVault: () => app.getVault(),
+                resolveLink: (target) => app.metadataCache.resolveLink(target),
               }),
               embedTheme,
-              createEditorCompletion(() => ctx.getFileMetas()),
+              createEditorCompletion(() => app.metadataCache.getFileMetas()),
               EditorView.lineWrapping,
             ],
             EditorView.updateListener.of((update) => {
@@ -177,7 +170,7 @@ export class MarkdownView extends ItemView {
       }
     }
 
-    const unwatchVault = ctx.onVaultChanged(() => {
+    const unwatchVault = app.on('vault-changed', () => {
       // 恢复布局时 vault 可能迟到；就绪后补一次加载
       if (!cm && path !== '') void load(path)
     })
@@ -191,7 +184,7 @@ export class MarkdownView extends ItemView {
     this.saveHandler = save
     this.cancelSaveHandler = cancelPendingSave
     this.closeHandler = () => {
-      unwatchMetadata()
+      unwatchMetadata.forEach((unwatch) => unwatch())
       unwatchVault()
       if (saveTimer !== null) {
         cancelPendingSave()

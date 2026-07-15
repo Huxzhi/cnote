@@ -19,14 +19,7 @@ export interface SearchPluginApi {
   openTag(tag: string): void
 }
 
-interface SearchViewContext {
-  search(query: string, signal: AbortSignal): Promise<SearchResult[]>
-  onChange(callback: () => void): () => void
-  openFile(path: string): void
-}
-
 export class SearchView extends View {
-  private readonly context: SearchViewContext
   private readonly inputEl: HTMLInputElement
   private readonly statusEl: HTMLElement
   private readonly resultsEl: HTMLElement
@@ -34,9 +27,8 @@ export class SearchView extends View {
   private timer: ReturnType<typeof setTimeout> | null = null
   private controller: AbortController | null = null
 
-  constructor(leaf: WorkspaceLeaf, context: SearchViewContext) {
+  constructor(leaf: WorkspaceLeaf) {
     super(leaf)
-    this.context = context
     this.containerEl.className = 'workspace-view search-view'
 
     const header = document.createElement('div')
@@ -59,7 +51,10 @@ export class SearchView extends View {
     this.resultsEl = document.createElement('div')
     this.resultsEl.className = 'search-view__results'
     this.containerEl.append(header, this.statusEl, this.resultsEl)
-    this.register(context.onChange(() => this.scheduleSearch(0)))
+    const refresh = () => this.scheduleSearch(0)
+    this.register(this.app.metadataCache.on('changed', refresh))
+    this.register(this.app.metadataCache.on('deleted', refresh))
+    this.register(this.app.metadataCache.on('resolved', refresh))
   }
 
   getViewType(): string {
@@ -122,7 +117,15 @@ export class SearchView extends View {
     const controller = new AbortController()
     this.controller = controller
     try {
-      const results = await this.context.search(query, controller.signal)
+      const vault = this.app.getVault()
+      const results = vault
+        ? await searchMarkdownFiles(
+            vault,
+            this.app.metadataCache.getMarkdownFiles(),
+            query,
+            controller.signal,
+          )
+        : []
       if (controller.signal.aborted || query !== this.query.trim()) return
       this.renderResults(query, results)
     } catch (error) {
@@ -156,7 +159,7 @@ export class SearchView extends View {
       button.appendChild(path)
       if (result.kind === 'content' || result.text !== result.path)
         button.appendChild(text)
-      button.addEventListener('click', () => this.context.openFile(result.path))
+      button.addEventListener('click', () => this.app.openFile(result.path))
       this.resultsEl.appendChild(button)
     }
   }
@@ -169,37 +172,10 @@ export class SearchPlugin extends Plugin {
     description: '按需搜索 Vault 中所有 Markdown 文件的文件名和正文。',
   }
 
-  private renderers = new Set<() => void>()
   private searchLeafId: string | null = null
 
   onload(): void {
-    this.registerView(
-      'search',
-      (leaf) => new SearchView(leaf, {
-        search: (query, signal) => {
-          const vault = this.app.getVault()
-          if (!vault) return Promise.resolve([])
-          return searchMarkdownFiles(
-            vault,
-            this.app.metadataCache.getMarkdownFiles(),
-            query,
-            signal,
-          )
-        },
-        onChange: (render) => {
-          this.renderers.add(render)
-          return () => this.renderers.delete(render)
-        },
-        openFile: (path) => this.app.openFile(path),
-      }),
-    )
-
-    const refresh = () => {
-      for (const render of this.renderers) render()
-    }
-    this.register(this.app.metadataCache.on('changed', refresh))
-    this.register(this.app.metadataCache.on('deleted', refresh))
-    this.register(this.app.metadataCache.on('resolved', refresh))
+    this.registerView('search', (leaf) => new SearchView(leaf))
     this.registerApi<SearchPluginApi>({
       openTag: (tag) => this.openTag(tag),
     })

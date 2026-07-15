@@ -20,20 +20,14 @@ interface MutableTagNode {
   children: Map<string, MutableTagNode>
 }
 
-interface TagsViewContext {
-  getTags(): TagTreeNode[]
-  onChange(callback: () => void): () => void
-  openTag(tag: string): void
-}
-
 export class TagsView extends View {
-  private readonly context: TagsViewContext
-
-  constructor(leaf: WorkspaceLeaf, context: TagsViewContext) {
+  constructor(leaf: WorkspaceLeaf) {
     super(leaf)
-    this.context = context
     this.containerEl.className = 'workspace-view tags-view'
-    this.register(context.onChange(() => this.render()))
+    const refresh = () => this.render()
+    this.register(this.app.metadataCache.on('changed', refresh))
+    this.register(this.app.metadataCache.on('deleted', refresh))
+    this.register(this.app.metadataCache.on('resolved', refresh))
     this.render()
   }
 
@@ -48,7 +42,7 @@ export class TagsView extends View {
   private render(): void {
     const el = this.containerEl
     el.innerHTML = ''
-    const tags = this.context.getTags()
+    const tags = buildTagTree(this.app.metadataCache.getMarkdownFiles())
     if (tags.length === 0) {
       el.classList.add('tags-view--empty')
       el.textContent = '暂无标签'
@@ -58,7 +52,8 @@ export class TagsView extends View {
     const tree = document.createElement('div')
     tree.className = 'tags-view__tree'
     for (const node of tags)
-      tree.appendChild(renderTagNode(node, 0, this.context.openTag))
+      tree.appendChild(renderTagNode(node, 0, (tag) =>
+        this.app.getPluginApi<SearchPluginApi>('search')?.openTag(tag)))
     el.appendChild(tree)
   }
 }
@@ -70,27 +65,8 @@ export class TagsPlugin extends Plugin {
     description: '以嵌套树展示 Vault 中的所有标签及引用文件数。',
   }
 
-  private renderers = new Set<() => void>()
-
   onload(): void {
-    this.registerView(
-      'tags',
-      (leaf) => new TagsView(leaf, {
-        getTags: () => buildTagTree(this.app.metadataCache.getMarkdownFiles()),
-        onChange: (render) => {
-          this.renderers.add(render)
-          return () => this.renderers.delete(render)
-        },
-        openTag: (tag) =>
-          this.app.getPluginApi<SearchPluginApi>('search')?.openTag(tag),
-      }),
-    )
-    const refresh = () => {
-      for (const render of this.renderers) render()
-    }
-    this.register(this.app.metadataCache.on('changed', refresh))
-    this.register(this.app.metadataCache.on('deleted', refresh))
-    this.register(this.app.metadataCache.on('resolved', refresh))
+    this.registerView('tags', (leaf) => new TagsView(leaf))
 
     const workspace = this.app.workspace
     if (!workspace.listLeaves().some((leaf) => leaf.view.type === 'tags')) {

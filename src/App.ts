@@ -22,7 +22,11 @@ import { MemoryVault } from './vault/MemoryVault.ts'
 import type { Vault } from './vault/vault.ts'
 import { openSettingsModal } from './views/settings.ts'
 import { renderVaultGate } from './views/vaultGate.ts'
-import { createWorkspace, Workspace } from './workspace/workspace.ts'
+import {
+  createWorkspace,
+  mountWorkspace,
+  Workspace,
+} from './workspace/workspace.ts'
 
 export type AppEvents = {
   'vault-changed': (vault: Vault | null) => void
@@ -116,7 +120,7 @@ export class App extends Events<AppEvents> {
     applyTheme(readAppearance(config).theme)
 
     this.container.innerHTML = ''
-    const workspace = createWorkspace(this.container, config)
+    const workspace = createWorkspace(config)
     workspace.setStatusBar('left', 'cnote workspace')
     this.initializeSession(workspace, config)
     this.config = config
@@ -150,6 +154,7 @@ export class App extends Events<AppEvents> {
       callback: () => openSettingsModal(this.container!, manager, config, this.commands, this.settings),
     })
     await manager.loadInitial()
+    mountWorkspace(workspace, this.container)
     workspace.markLayoutReady()
     void this.metadataCache.rebuild()
   }
@@ -221,6 +226,7 @@ export class App extends Events<AppEvents> {
     workspace: Workspace,
     pluginData: PluginDataStore | null,
   ): void {
+    workspace.attachApp(this)
     this.workspaceInstance = workspace
     this.pluginData = pluginData
     this.metadataCacheInstance = new MetadataCache(this)

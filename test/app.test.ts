@@ -32,6 +32,16 @@ test('setVault stores the vault and triggers vault-changed', () => {
   assert.deepEqual(got, [vault]);
 });
 
+test('Workspace caches runtime leaves and exposes the owning App through them', () => {
+  const { ws, app } = makeApp();
+  const id = ws.createLeaf({ type: 'placeholder', title: 'runtime' });
+  const first = ws.getOrCreateRuntimeLeaf(id);
+  const second = ws.getOrCreateRuntimeLeaf(id);
+
+  assert.equal(first, second);
+  assert.equal(first?.app, app);
+});
+
 test('openFile dedupes; openViewTab dedupes', () => {
   const { ws, app } = makeApp();
   app.openFile('a.md');

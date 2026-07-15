@@ -12,12 +12,7 @@ export class ImageViewerPlugin extends Plugin {
   }
 
   onload(): void {
-    this.registerView(
-      'image',
-      (leaf) => new ImageView(leaf, {
-        getVault: () => this.app.getVault(),
-      }),
-    )
+    this.registerView('image', (leaf) => new ImageView(leaf))
     for (const ext of IMAGE_EXTENSIONS) this.registerFileViewType(ext, 'image')
   }
 }

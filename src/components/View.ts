@@ -1,4 +1,5 @@
 import { Component } from './Component.ts'
+import type { App } from '../App.ts'
 import type { WorkspaceLeaf } from '../workspace/workspace.ts'
 import { Menu } from './Menu.ts'
 import { Pin, PinOff, SplitSquareHorizontal, X } from 'lucide'
@@ -40,6 +41,10 @@ export class View extends Component {
 
     this.containerEl = document.createElement('div')
     this.containerEl.className = 'workspace-view'
+  }
+
+  get app(): App {
+    return this.leaf.app
   }
 
   /** 每次挂载时同步可能变化的标题和激活状态。 */
