@@ -22,6 +22,7 @@ import { applyTheme, readAppearance } from './theme.ts'
 import { VaultConfigStore, type PluginDataStore } from './vault/config.ts'
 import { reopenStoredVault } from './vault/fsAccess.ts'
 import { MemoryVault } from './vault/MemoryVault.ts'
+import { VaultIndex } from './vault/VaultIndex.ts'
 import type { Vault } from './vault/vault.ts'
 import { openSettingsModal } from './views/settings.ts'
 import { renderVaultGate } from './views/vaultGate.ts'
@@ -40,6 +41,7 @@ export class App extends Events<AppEvents> {
   private readonly container: HTMLElement | null
   private workspaceInstance: Workspace | null = null
   private metadataCacheInstance: MetadataCache | null = null
+  private vaultIndexInstance: VaultIndex | null = null
   private fileManagerInstance: FileManager | null = null
   private vault: Vault | null = null
   private pluginData: PluginDataStore | null = null
@@ -81,6 +83,10 @@ export class App extends Events<AppEvents> {
 
   get metadataCache(): MetadataCache {
     return this.requireSession(this.metadataCacheInstance, 'metadata cache')
+  }
+
+  get vaultIndex(): VaultIndex {
+    return this.requireSession(this.vaultIndexInstance, 'vault index')
   }
 
   get fileManager(): FileManager {
@@ -211,6 +217,7 @@ export class App extends Events<AppEvents> {
 
   setVault(vault: Vault): void {
     this.vault = vault
+    this.vaultIndex.setVault(vault)
     this.metadataCache.setVault(vault)
     this.fileManager.setVault(vault)
     this.trigger('vault-changed', vault)
@@ -251,7 +258,8 @@ export class App extends Events<AppEvents> {
     workspace.attachApp(this)
     this.workspaceInstance = workspace
     this.pluginData = pluginData
-    this.metadataCacheInstance = new MetadataCache()
+    this.vaultIndexInstance = new VaultIndex()
+    this.metadataCacheInstance = new MetadataCache(this.vaultIndexInstance)
     this.fileManagerInstance = new FileManager(workspace)
     this.commandManager = new CommandManager()
     this.settingsRegistry = new SettingsRegistry()
@@ -298,11 +306,13 @@ export class App extends Events<AppEvents> {
     this.workspaceInstance?.setLinkOpener(null)
     this.fileManagerInstance?.dispose()
     this.metadataCacheInstance?.dispose()
+    this.vaultIndexInstance?.dispose()
     this.commandManager?.dispose()
     this.settingsRegistry?.dispose()
     this.workspaceInstance = null
     this.fileManagerInstance = null
     this.metadataCacheInstance = null
+    this.vaultIndexInstance = null
     this.commandManager = null
     this.settingsRegistry = null
     this.pluginData = null

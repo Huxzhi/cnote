@@ -11,7 +11,6 @@ import {
   Trash2,
 } from 'lucide'
 import { ItemView } from '../../../components/ItemView.ts'
-import { Component } from '../../../components/Component.ts'
 import type { VaultEntry } from '../../../vault/vault.ts'
 import { dirname, isValidName, joinPath } from '../../../vault/vault.ts'
 import {
@@ -21,6 +20,7 @@ import {
 } from '../../../vault/fsAccess.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
 import {
+  clearDraggedVaultEntry,
   getDraggedVaultEntry,
   hasDraggedVaultEntry,
   setDraggedVaultEntry,
@@ -47,10 +47,8 @@ function icon(node: IconNode): SVGElement {
   return el
 }
 
-// 文件树视图：惰性展开（点开才 list 该层）+ 完整 CRUD。
+// 文件树视图：目录数据来自 VaultIndex，展开时才惰性渲染 DOM + 完整 CRUD。
 export class FileTreeView extends ItemView {
-  private readonly vaultSubs = new Component()
-
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
     const app = this.app
@@ -72,65 +70,38 @@ export class FileTreeView extends ItemView {
     let editing: Editing = null
     let errorText = ''
 
-    // 树的刷新由 vault 事件驱动；换库时重绑订阅
-    const vaultSubs = this.vaultSubs
-
-    function bindVaultEvents(): void {
-      vaultSubs.unload()
-      const vault = getVault()
-      if (!vault) return
-      const refreshParent = (path: string) => void refreshDirs([dirname(path)])
-      vaultSubs.register(vault.on('create', refreshParent))
-      vaultSubs.register(vault.on('delete', refreshParent))
-      vaultSubs.register(
-        vault.on(
-          'rename',
-          (oldPath, newPath) =>
-            void refreshDirs([dirname(oldPath), dirname(newPath)]),
-        ),
-      )
-    }
-
-    // 只刷新受影响、且当前已在展示的目录层
-    async function refreshDirs(dirs: string[]): Promise<void> {
-      const vault = getVault()
-      if (!vault) return
+    // VaultIndex 变化后只更新已展示目录的视图缓存。
+    function refreshVisibleDirs(dirs: readonly string[]): void {
       for (const dir of new Set(dirs)) {
-        if (dir === '' || children.has(dir)) {
-          try {
-            await listDir(dir)
-          } catch {
-            children.delete(dir)
-            expanded.delete(dir)
-          }
-        }
+        if (dir === '' || children.has(dir))
+          children.set(dir, [...app.vaultIndex.getChildren(dir)])
       }
       render()
     }
 
+    const unwatchIndex = app.vaultIndex.on('change', refreshVisibleDirs)
+
     const unwatchVault = app.on('vault-changed', () => {
-      bindVaultEvents()
+      expanded.clear()
+      children.clear()
+      selected = null
       void refreshAll()
     })
 
     async function listDir(dir: string): Promise<void> {
-      const vault = getVault()
-      if (!vault) return
-      // 隐藏点文件/点目录（含配置目录 .cnote）
-      const entries = await vault.list(dir)
-      children.set(
-        dir,
-        entries.filter((e) => !e.name.startsWith('.')),
-      )
+      await app.vaultIndex.ensureReady()
+      children.set(dir, [...app.vaultIndex.getChildren(dir)])
     }
 
-    async function refreshAll(): Promise<void> {
+    async function refreshAll(force = false): Promise<void> {
       const vault = getVault()
       if (!vault) {
         render()
         return
       }
-      await listDir('')
+      if (force) await app.vaultIndex.rebuild()
+      else await app.vaultIndex.ensureReady()
+      children.set('', [...app.vaultIndex.getChildren('')])
       for (const dir of [...expanded]) {
         try {
           await listDir(dir)
@@ -147,6 +118,7 @@ export class FileTreeView extends ItemView {
       errorText = ''
       editing = null
       try {
+        await app.vaultIndex.refreshDirs([dir])
         await listDir(dir)
       } catch {
         /* 目录本身没了，交给下次全量刷新 */
@@ -227,7 +199,7 @@ export class FileTreeView extends ItemView {
             void ensureListed(targetDir()).then(render)
           },
         },
-        { node: RefreshCw, title: '刷新', onClick: () => void refreshAll() },
+        { node: RefreshCw, title: '刷新', onClick: () => void refreshAll(true) },
         {
           node: FolderOpen,
           title: '打开其他文件夹',
@@ -417,6 +389,7 @@ export class FileTreeView extends ItemView {
         row.classList.add('file-tree__row--dragging')
       })
       row.addEventListener('dragend', () => {
+        clearDraggedVaultEntry()
         row.classList.remove('file-tree__row--dragging')
         el.querySelector('.file-tree__list--drop-target')?.classList.remove(
           'file-tree__list--drop-target',
@@ -460,6 +433,10 @@ export class FileTreeView extends ItemView {
       const nextPath = joinPath(targetDir, source.name)
       try {
         await vault.rename(source.path, nextPath)
+        await app.vaultIndex.refreshDirs([
+          dirname(source.path),
+          targetDir,
+        ])
         selected = { ...source, path: nextPath }
         if (source.kind === 'folder') {
           expanded.clear()
@@ -565,10 +542,10 @@ export class FileTreeView extends ItemView {
       }
     }
 
-    bindVaultEvents()
     void refreshAll()
 
     this.register(() => unwatchVault())
+    this.register(() => unwatchIndex())
     this.register(
       app.workspace.on('file-reveal', (path) => void revealPath(path)),
     )
@@ -578,7 +555,4 @@ export class FileTreeView extends ItemView {
     return 'file-tree'
   }
 
-  onClose(): void {
-    this.vaultSubs.unload()
-  }
 }

@@ -124,6 +124,13 @@ export class CalendarView extends ItemView {
     this.commitState()
   }
 
+  private goToday(): void {
+    const today = todayKey()
+    this.date = today
+    this.month = today.slice(0, 7)
+    this.commitState()
+  }
+
   private move(offset: number): void {
     if (this.mode === 'month') {
       this.setMonth(offsetMonth(this.month, offset))
@@ -190,6 +197,15 @@ export class CalendarView extends ItemView {
     refresh.classList.toggle('calendar-view__refresh--loading', syncState.refreshing)
     syncGroup.append(syncStatus, refresh)
     switcher.appendChild(syncGroup)
+    const today = document.createElement('button')
+    today.type = 'button'
+    today.className = 'calendar-view__today'
+    today.textContent = '今天'
+    today.title = '跳转到今天'
+    today.addEventListener('click', () => this.goToday())
+    switcher.appendChild(today)
+    const modeGroup = document.createElement('div')
+    modeGroup.className = 'calendar-view__mode-group'
     for (const [mode, text] of [['week', '周'], ['month', '月']] as const) {
       const button = document.createElement('button')
       button.type = 'button'
@@ -197,8 +213,9 @@ export class CalendarView extends ItemView {
       button.classList.toggle('calendar-view__mode--active', this.mode === mode)
       button.textContent = text
       button.addEventListener('click', () => this.setMode(mode))
-      switcher.appendChild(button)
+      modeGroup.appendChild(button)
     }
+    switcher.appendChild(modeGroup)
 
     const weekdays = document.createElement('div')
     weekdays.className = 'calendar-view__weekdays'

@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { wikiLinkForPath } from '../src/fileDrag.ts'
+import {
+  clearDraggedVaultEntry,
+  getDraggedVaultEntry,
+  hasDraggedVaultEntry,
+  setDraggedVaultEntry,
+  wikiLinkForPath,
+} from '../src/fileDrag.ts'
 import { canMoveEntry } from '../src/plugins/core/file-explorer/fileTree.ts'
 
 test('wikiLinkForPath creates path-based links and omits Markdown extension', () => {
@@ -41,4 +47,29 @@ test('canMoveEntry rejects no-op moves and moving a folder into itself', () => {
   const folder = { kind: 'folder' as const, name: 'notes', path: 'notes' }
   assert.equal(canMoveEntry(folder, 'notes'), false)
   assert.equal(canMoveEntry(folder, 'notes/nested'), false)
+})
+
+test('dragover can read the in-page entry when DataTransfer data is protected', () => {
+  const values = new Map()
+  let protectedMode = false
+  const transfer = {
+    types: [],
+    effectAllowed: 'none',
+    setData(type, value) {
+      if (!this.types.includes(type)) this.types.push(type)
+      values.set(type, value)
+    },
+    getData(type) {
+      return protectedMode ? '' : values.get(type) ?? ''
+    },
+  }
+  const entry = { kind: 'file', name: 'note.md', path: 'note.md' }
+  setDraggedVaultEntry(transfer, entry)
+  protectedMode = true
+
+  assert.equal(hasDraggedVaultEntry(transfer), true)
+  assert.deepEqual(getDraggedVaultEntry(transfer), entry)
+
+  clearDraggedVaultEntry()
+  assert.equal(getDraggedVaultEntry(transfer), null)
 })

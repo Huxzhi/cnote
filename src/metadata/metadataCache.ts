@@ -4,13 +4,14 @@ import {
   createMarkdownParser,
   type MarkdownParser,
 } from '../lib/cm6/parseMarkdown.ts'
-import type { FileStat, Vault, VaultEntry } from '../vault/vault.ts'
+import type { FileStat, Vault } from '../vault/vault.ts'
 import { basename } from '../vault/vault.ts'
 import {
   VaultMetadataCacheStore,
   type MetadataCacheStore,
 } from './metadataCacheStore.ts'
 import type { FileMeta, ListItem, WikiLinkInfo } from './types.ts'
+import type { VaultIndex } from '../vault/VaultIndex.ts'
 
 export interface CachedFile {
   path: string
@@ -66,6 +67,7 @@ const MARKDOWN_PARSER_VERSION = 4
 const CACHE_SAVE_DELAY = 300
 
 export class MetadataCache extends Events<MetadataCacheEvents> {
+  private readonly vaultIndex: VaultIndex
   private vault: Vault | null = null
   private unsubscribers: Array<() => void> = []
   private files = new Map<string, CachedFile>()
@@ -84,8 +86,9 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private cacheSaveTimer: ReturnType<typeof setTimeout> | null = null
   private scanVersion = 0
 
-  constructor() {
+  constructor(vaultIndex: VaultIndex) {
     super()
+    this.vaultIndex = vaultIndex
   }
 
   setVault(vault: Vault | null): void {
@@ -132,13 +135,14 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
     const version = ++this.scanVersion
     const nextPaths = new Set<string>()
-    const entries = await this.walk(vault, '')
+    await this.vaultIndex.ensureReady()
+    const entries = this.vaultIndex.getEntries()
 
     for (const entry of entries) {
       if (version !== this.scanVersion) return
       if (entry.kind !== 'file') continue
-      const stat = await vault.stat(entry.path)
-      if (!stat || stat.kind !== 'file') continue
+      const stat = entry.stat
+      if (stat.kind !== 'file') continue
       nextPaths.add(entry.path)
       await this.indexFile(vault, entry.path, stat, parser)
     }
@@ -368,17 +372,6 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private unbindVault(): void {
     for (const unsub of this.unsubscribers) unsub()
     this.unsubscribers = []
-  }
-
-  private async walk(vault: Vault, dir: string): Promise<VaultEntry[]> {
-    const out: VaultEntry[] = []
-    for (const entry of await vault.list(dir)) {
-      out.push(entry)
-      if (entry.kind === 'folder' && !isHiddenPath(entry.path)) {
-        out.push(...(await this.walk(vault, entry.path)))
-      }
-    }
-    return out
   }
 
   private buildCachedFile(path: string, stat: FileStat): CachedFile {

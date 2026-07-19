@@ -124,13 +124,32 @@
   font: inherit;
 }
 
-.calendar-view__mode:first-child {
+.calendar-view__mode-group {
+  display: flex;
+}
+
+.calendar-view__mode-group .calendar-view__mode:first-child {
   border-radius: 4px 0 0 4px;
 }
 
-.calendar-view__mode:last-child {
+.calendar-view__mode-group .calendar-view__mode:last-child {
   border-left: 0;
   border-radius: 0 4px 4px 0;
+}
+
+.calendar-view__today {
+  padding: 3px 9px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font: inherit;
+}
+
+.calendar-view__today:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
 }
 
 .calendar-view__mode--active {
