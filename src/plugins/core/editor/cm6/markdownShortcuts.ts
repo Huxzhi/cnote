@@ -1,6 +1,33 @@
-import { EditorSelection, type EditorState, type TransactionSpec } from '@codemirror/state'
+import { EditorSelection, Prec, type EditorState, type TransactionSpec } from '@codemirror/state'
 import { keymap, type Command } from '@codemirror/view'
-import { history, historyKeymap, defaultKeymap } from '@codemirror/commands'
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentLess,
+  indentMore,
+} from '@codemirror/commands'
+
+const LIST_ITEM_RE = /^\s*(?:[-+*]|\d+[.)])\s+/
+
+function selectionContainsOnlyListItems(state: EditorState): boolean {
+  for (const range of state.selection.ranges) {
+    const first = state.doc.lineAt(range.from).number
+    const last = state.doc.lineAt(Math.max(range.from, range.to - 1)).number
+    for (let number = first; number <= last; number++) {
+      if (!LIST_ITEM_RE.test(state.doc.line(number).text)) return false
+    }
+  }
+  return true
+}
+
+/** 列表项内 Tab 缩进；非列表位置返回 false，让焦点导航等默认行为继续处理。 */
+export const indentListItem: Command = (view) =>
+  selectionContainsOnlyListItems(view.state) && indentMore(view)
+
+/** 列表项内 Shift-Tab 反向缩进。 */
+export const outdentListItem: Command = (view) =>
+  selectionContainsOnlyListItems(view.state) && indentLess(view)
 
 /**
  * 切换包裹标记(加粗 `**` / 斜体 `*`),纯函数,对每个选区分别处理:
@@ -69,10 +96,12 @@ export const toggleItalic = toggleCommand('*')
 /** 编辑器键位:历史(撤销/重做)+ 标准编辑键 + Markdown 加粗/斜体。 */
 export const editorKeymap = [
   history(),
-  keymap.of([
+  Prec.high(keymap.of([
+    { key: 'Tab', run: indentListItem },
+    { key: 'Shift-Tab', run: outdentListItem },
     { key: 'Mod-b', run: toggleBold, preventDefault: true },
     { key: 'Mod-i', run: toggleItalic, preventDefault: true },
     ...historyKeymap,
     ...defaultKeymap,
-  ]),
+  ])),
 ]

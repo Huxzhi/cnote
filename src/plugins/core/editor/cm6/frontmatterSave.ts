@@ -1,0 +1,68 @@
+import { Annotation, type EditorState } from '@codemirror/state'
+import type { EditorView } from '@codemirror/view'
+import { formatTimestamp } from '../../../../metadata/parseFrontmatter.ts'
+import { dateFromFilePrefix } from '../../../../metadata/fileDate.ts'
+import { frontmatterStateField } from '../../../../lib/cm6/frontmatterState.ts'
+
+/** 标记保存流程内部的 frontmatter 同步，避免再次触发自动保存。 */
+export const frontmatterSaveSync = Annotation.define<boolean>()
+
+interface ManagedChange {
+  from: number
+  to?: number
+  insert: string
+}
+
+export function managedFrontmatterChanges(
+  state: EditorState,
+  path: string,
+  now: Date = new Date(),
+): ManagedChange[] {
+  const frontmatter = state.field(frontmatterStateField)
+  const timestamp = formatTimestamp(now.getTime())
+  const dated = dateFromFilePrefix(path)
+
+  if (!frontmatter.range) {
+    const fields = [`created: ${timestamp}`, `updated: ${timestamp}`]
+    if (dated) fields.push(`dated: ${dated}`)
+    const separator = state.doc.length === 0 ? '' : '\n'
+    return [{
+      from: 0,
+      insert: `---\n${fields.join('\n')}\n---\n${separator}`,
+    }]
+  }
+
+  const changes: ManagedChange[] = []
+  const additions: string[] = []
+  const update = (key: string, value: string) => {
+    const range = frontmatter.fieldRanges.get(key)
+    if (range) changes.push({ ...range, insert: `${key}: ${value}` })
+    else additions.push(`${key}: ${value}`)
+  }
+
+  if (!frontmatter.fieldRanges.has('created'))
+    additions.push(`created: ${timestamp}`)
+  update('updated', timestamp)
+  if (dated) update('dated', dated)
+  if (additions.length > 0) {
+    changes.push({
+      from: frontmatter.range.yamlTo,
+      insert: `${additions.join('\n')}\n`,
+    })
+  }
+  return changes.sort((left, right) => left.from - right.from)
+}
+
+export function applyManagedFrontmatter(
+  view: EditorView,
+  path: string,
+  now: Date = new Date(),
+): boolean {
+  const changes = managedFrontmatterChanges(view.state, path, now)
+  if (changes.length === 0) return false
+  view.dispatch({
+    changes,
+    annotations: frontmatterSaveSync.of(true),
+  })
+  return true
+}

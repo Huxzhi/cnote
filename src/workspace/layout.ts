@@ -34,7 +34,7 @@ function icon(node: IconNode): SVGElement {
 // 挂载 — 构建静态骨架，订阅 layout-change 做全量重渲染
 // =====================================================================
 
-export function mountLayout(ws: Workspace, container: HTMLElement): void {
+export function mountLayout(ws: Workspace, container: HTMLElement): () => void {
   container.innerHTML = ''
   const shell = div('workspace')
   // body = flex 的控制范围：ribbon / left / main / right 四个并排
@@ -62,8 +62,13 @@ export function mountLayout(ws: Workspace, container: HTMLElement): void {
     if (has('statusbar')) renderStatusBar(ws, statusEl)
     switcher.render()
   }
-  ws.on('layout-change', render)
+  const unwatchLayout = ws.on('layout-change', render)
   render()
+  return () => {
+    unwatchLayout()
+    switcher.dispose()
+    shell.remove()
+  }
 }
 
 function div(className: string): HTMLDivElement {
@@ -80,6 +85,7 @@ interface SwitcherHandle {
   el: HTMLElement
   toggle(): void
   render(): void
+  dispose(): void
 }
 
 function renderRibbon(
@@ -376,7 +382,7 @@ function createSwitcher(ws: Workspace): SwitcherHandle {
     close()
   })
 
-  document.addEventListener('click', (e) => {
+  const handleDocumentClick = (e: MouseEvent) => {
     if (!isOpen) return
     const target = e.target as HTMLElement
     if (
@@ -385,7 +391,8 @@ function createSwitcher(ws: Workspace): SwitcherHandle {
     ) {
       close()
     }
-  })
+  }
+  document.addEventListener('click', handleDocumentClick)
 
   function renderList(): void {
     list.innerHTML = ''
@@ -423,6 +430,9 @@ function createSwitcher(ws: Workspace): SwitcherHandle {
     },
     render() {
       if (isOpen) renderList()
+    },
+    dispose() {
+      document.removeEventListener('click', handleDocumentClick)
     },
   }
 }

@@ -2,7 +2,7 @@ import { Settings } from 'lucide'
 import { Events } from './events.ts'
 import { CommandManager } from './commands.ts'
 import { SettingsRegistry } from './settings.ts'
-import { ItemView } from './components/ItemView.ts'
+import { EditableFileView } from './components/FileView.ts'
 import { FileManager } from './fileManager.ts'
 import { MetadataCache } from './metadata/metadataCache.ts'
 import { CalendarPlugin } from './plugins/calendar/calendar.ts'
@@ -10,9 +10,12 @@ import { MarkdownEditorPlugin } from './plugins/core/editor/markdownEditor.ts'
 import { BacklinksPlugin } from './plugins/core/backlinks/backlinks.ts'
 import { FileExplorerPlugin } from './plugins/core/file-explorer/fileExplorer.ts'
 import { ImageViewerPlugin } from './plugins/core/image-viewer/imageViewerPlugin.ts'
+import { PdfViewerPlugin } from './plugins/core/pdf-viewer/pdfViewerPlugin.ts'
 import { TagsPlugin } from './plugins/core/tags/tags.ts'
 import { SearchPlugin } from './plugins/core/search/search.ts'
 import { ExcalidrawPlugin } from './plugins/excalidraw/excalidrawPlugin.ts'
+import { TemplatesPlugin } from './plugins/core/templates/templates.ts'
+import { DailyNotesPlugin } from './plugins/core/daily-notes/dailyNotes.ts'
 import { PluginManager } from './plugins/plugins.ts'
 import { RecentFilesPlugin } from './plugins/recent-files/recentFiles.ts'
 import { applyTheme, readAppearance } from './theme.ts'
@@ -45,6 +48,15 @@ export class App extends Events<AppEvents> {
   private pluginApis = new Map<string, unknown>()
   private commandManager: CommandManager | null = null
   private settingsRegistry: SettingsRegistry | null = null
+  private unmountWorkspace: (() => void) | null = null
+  private readonly handleBeforeUnload = (event: BeforeUnloadEvent) => {
+    if (!this.hasUnsavedChanges()) return
+    event.preventDefault()
+    event.returnValue = ''
+  }
+  private readonly handlePageHide = () => {
+    void this.flushSession()
+  }
 
   constructor(container: HTMLElement)
   constructor(workspace: Workspace, pluginData?: PluginDataStore | null)
@@ -58,6 +70,8 @@ export class App extends Events<AppEvents> {
       this.initializeSession(target, pluginData)
     } else {
       this.container = target
+      window.addEventListener('beforeunload', this.handleBeforeUnload)
+      window.addEventListener('pagehide', this.handlePageHide)
     }
   }
 
@@ -135,9 +149,12 @@ export class App extends Events<AppEvents> {
         BacklinksPlugin,
         FileExplorerPlugin,
         ImageViewerPlugin,
+        PdfViewerPlugin,
         SearchPlugin,
         TagsPlugin,
         ExcalidrawPlugin,
+        TemplatesPlugin,
+        DailyNotesPlugin,
       ],
     )
     this.pluginManager = manager
@@ -154,7 +171,7 @@ export class App extends Events<AppEvents> {
       callback: () => openSettingsModal(this.container!, manager, config, this.commands, this.settings),
     })
     await manager.loadInitial()
-    mountWorkspace(workspace, this.container)
+    this.unmountWorkspace = mountWorkspace(workspace, this.container)
     workspace.markLayoutReady()
     void this.metadataCache.rebuild()
   }
@@ -200,12 +217,17 @@ export class App extends Events<AppEvents> {
   }
 
   dispose(): void {
+    if (this.container) {
+      window.removeEventListener('beforeunload', this.handleBeforeUnload)
+      window.removeEventListener('pagehide', this.handlePageHide)
+    }
+    void this.flushSession()
     this.pluginManager?.disposeAll()
     this.pluginManager = null
     this.disposeSession()
   }
 
-  /** 已打开则激活，否则在主区新建对应类型的 leaf。 */
+  /** 已打开则激活，否则优先复用当前未固定的文件 leaf。 */
   openFile(path: string): void {
     this.fileManager.openFile(path)
   }
@@ -229,7 +251,7 @@ export class App extends Events<AppEvents> {
     workspace.attachApp(this)
     this.workspaceInstance = workspace
     this.pluginData = pluginData
-    this.metadataCacheInstance = new MetadataCache(this)
+    this.metadataCacheInstance = new MetadataCache()
     this.fileManagerInstance = new FileManager(workspace)
     this.commandManager = new CommandManager()
     this.settingsRegistry = new SettingsRegistry()
@@ -251,7 +273,7 @@ export class App extends Events<AppEvents> {
       hotkeys: [{ modifiers: ['Mod'], key: 's' }],
       checkCallback: (checking) => {
         const view = workspace.activeLeaf?.getView() ?? null
-        if (!(view instanceof ItemView)) return false
+        if (!(view instanceof EditableFileView)) return false
         if (!checking) void view.save()
         return true
       },
@@ -262,8 +284,8 @@ export class App extends Events<AppEvents> {
   }
 
   private async closeVaultSession(): Promise<void> {
-    await this.config?.flush()
-    await this.metadataCacheInstance?.flush()
+    await this.saveOpenFiles()
+    await this.flushSession()
     this.pluginManager?.disposeAll()
     this.pluginManager = null
     this.config = null
@@ -271,6 +293,8 @@ export class App extends Events<AppEvents> {
   }
 
   private disposeSession(): void {
+    this.unmountWorkspace?.()
+    this.unmountWorkspace = null
     this.workspaceInstance?.setLinkOpener(null)
     this.fileManagerInstance?.dispose()
     this.metadataCacheInstance?.dispose()
@@ -284,6 +308,28 @@ export class App extends Events<AppEvents> {
     this.pluginData = null
     this.pluginApis.clear()
     this.vault = null
+  }
+
+  private hasUnsavedChanges(): boolean {
+    return this.workspaceInstance?.listViewInstances().some(
+      (view) => view instanceof EditableFileView && view.isDirty(),
+    ) ?? false
+  }
+
+  private async saveOpenFiles(): Promise<void> {
+    const views = this.workspaceInstance?.listViewInstances() ?? []
+    await Promise.all(
+      views
+        .filter((view): view is EditableFileView => view instanceof EditableFileView)
+        .map((view) => view.save()),
+    )
+  }
+
+  private async flushSession(): Promise<void> {
+    await Promise.allSettled([
+      this.config?.flush() ?? Promise.resolve(),
+      this.metadataCacheInstance?.flush() ?? Promise.resolve(),
+    ])
   }
 
   private requireSession<T>(value: T | null, name: string): T {

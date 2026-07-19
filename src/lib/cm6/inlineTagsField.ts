@@ -1,8 +1,7 @@
-import { Decoration, type DecorationSet, EditorView } from '@codemirror/view'
-import { RangeSetBuilder, StateField } from '@codemirror/state'
+import { StateField } from '@codemirror/state'
 import { syntaxTree } from '@codemirror/language'
 import type { EditorState } from '@codemirror/state'
-import { detectFrontmatter } from './frontmatterField.ts'
+import { detectFrontmatter } from './frontmatterState.ts'
 
 export interface TagMatch {
   tag: string  // without #
@@ -61,25 +60,4 @@ export const inlineTagsField = StateField.define<TagMatch[]>({
     ) return matches
     return next
   },
-})
-
-function buildDecos(matches: TagMatch[]): DecorationSet {
-  const builder = new RangeSetBuilder<Decoration>()
-  // RangeSetBuilder requires ranges sorted by `from`
-  const sorted = [...matches].sort((a, b) => a.from - b.from)
-  for (const { from, to } of sorted) {
-    builder.add(from, to, Decoration.mark({ class: 'cm-hashtag' }))
-  }
-  return builder.finish()
-}
-
-export const inlineTagDecoField = StateField.define<DecorationSet>({
-  create(state) {
-    return buildDecos(state.field(inlineTagsField))
-  },
-  update(decos, tr) {
-    if (!tr.docChanged) return decos.map(tr.changes)
-    return buildDecos(tr.state.field(inlineTagsField))
-  },
-  provide: f => EditorView.decorations.from(f),
 })

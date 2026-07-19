@@ -5,10 +5,12 @@ import {
   RefreshCw,
   createElement as createLucideElement,
 } from 'lucide'
-import { View } from '../../components/View.ts'
+import { ItemView } from '../../components/ItemView.ts'
 import { basename } from '../../vault/vault.ts'
 import type { WorkspaceLeaf } from '../../workspace/workspace.ts'
 import { Plugin } from '../plugins.ts'
+import type { DailyNotesApi } from '../core/daily-notes/dailyNotes.ts'
+import { Notice } from '../../components/Notice.ts'
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
 
@@ -65,7 +67,7 @@ export interface CalendarPluginApi {
   onChange(callback: () => void): () => void
 }
 
-export class CalendarView extends View {
+export class CalendarView extends ItemView {
   private readonly api: CalendarPluginApi
   private month: string = currentMonth()
   private date: string = todayKey()
@@ -73,7 +75,7 @@ export class CalendarView extends View {
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
-    this.containerEl.className = 'workspace-view calendar-view'
+    this.contentEl.className = 'workspace-view-content calendar-view'
     this.api = this.app.getPluginApi<CalendarPluginApi>('calendar')!
     const refresh = () => this.render()
     this.register(this.app.metadataCache.on('changed', refresh))
@@ -138,7 +140,7 @@ export class CalendarView extends View {
   }
 
   private render(): void {
-    this.containerEl.innerHTML = ''
+    this.contentEl.innerHTML = ''
     const days = this.mode === 'month'
       ? (() => {
           const { year, month } = parseMonth(this.month)
@@ -207,6 +209,7 @@ export class CalendarView extends View {
     }
 
     const itemsByDate = groupItemsByDate(this.api.getItems())
+    const dailyNotes = this.app.getPluginApi<DailyNotesApi>('daily-notes')
     const grid = document.createElement('div')
     grid.className = 'calendar-view__grid'
     grid.classList.toggle('calendar-view__grid--week', this.mode === 'week')
@@ -220,11 +223,15 @@ export class CalendarView extends View {
       cell.classList.toggle('calendar-view__day--outside', day.key.slice(0, 7) !== this.month)
       cell.classList.toggle('calendar-view__day--today', day.key === todayKey())
 
-      const number = document.createElement(dateFiles.length ? 'button' : 'div')
+      const number = document.createElement(dateFiles.length || dailyNotes ? 'button' : 'div')
       number.className = 'calendar-view__date'
       number.classList.toggle(
         'calendar-view__date--linked',
         dateFiles.length > 0,
+      )
+      number.classList.toggle(
+        'calendar-view__date--create',
+        dateFiles.length === 0 && dailyNotes !== null,
       )
       number.textContent = String(day.day)
       if (dateFiles.length) {
@@ -232,6 +239,15 @@ export class CalendarView extends View {
         number.setAttribute('type', 'button')
         number.title = dateFiles.map((file) => file.path).join('\n')
         number.addEventListener('click', () => this.app.openFile(target.path!))
+      } else if (dailyNotes) {
+        number.setAttribute('type', 'button')
+        number.title = `打开或创建 ${day.key} 的日记`
+        number.addEventListener('click', () => {
+          void dailyNotes.openDailyNote(day.key).catch((error) => {
+            const detail = error instanceof Error ? error.message : String(error)
+            new Notice(`创建日记失败：${detail}`)
+          })
+        })
       }
       cell.appendChild(number)
       for (const entry of dayItems) {
@@ -255,7 +271,7 @@ export class CalendarView extends View {
       grid.appendChild(cell)
     }
 
-    this.containerEl.append(header, switcher, weekdays, grid)
+    this.contentEl.append(header, switcher, weekdays, grid)
   }
 }
 
@@ -448,6 +464,7 @@ export function collectCalendarItems(
     path: string
     frontmatter: Record<string, unknown>
     lists: ReadonlyArray<{
+      kind: 'list' | 'task' | 'bujo'
       visual: string
       line: number
       checked: boolean
@@ -467,7 +484,10 @@ export function collectCalendarItems(
     const byLine = new Map(file.lists.map((item) => [item.line, item]))
     const dates = new Map<number, string>()
     for (const listItem of file.lists) {
-      const date = normalizeDateKey(listItem.fields.due) ?? fileDate
+      const explicitDate = normalizeDateKey(listItem.fields.due)
+      const date = listItem.kind === 'list'
+        ? explicitDate
+        : explicitDate ?? fileDate
       if (date) dates.set(listItem.line, date)
     }
     for (const listItem of file.lists) {

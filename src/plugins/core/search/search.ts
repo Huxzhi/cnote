@@ -1,4 +1,4 @@
-import { View } from '../../../components/View.ts'
+import { ItemView } from '../../../components/ItemView.ts'
 import type { CachedMarkdown } from '../../../metadata/metadataCache.ts'
 import type { Vault } from '../../../vault/vault.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
@@ -19,7 +19,7 @@ export interface SearchPluginApi {
   openTag(tag: string): void
 }
 
-export class SearchView extends View {
+export class SearchView extends ItemView {
   private readonly inputEl: HTMLInputElement
   private readonly statusEl: HTMLElement
   private readonly resultsEl: HTMLElement
@@ -29,7 +29,7 @@ export class SearchView extends View {
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
-    this.containerEl.className = 'workspace-view search-view'
+    this.contentEl.className = 'workspace-view-content search-view'
 
     const header = document.createElement('div')
     header.className = 'search-view__header'
@@ -50,7 +50,7 @@ export class SearchView extends View {
     this.statusEl.className = 'search-view__status'
     this.resultsEl = document.createElement('div')
     this.resultsEl.className = 'search-view__results'
-    this.containerEl.append(header, this.statusEl, this.resultsEl)
+    this.contentEl.append(header, this.statusEl, this.resultsEl)
     const refresh = () => this.scheduleSearch(0)
     this.register(this.app.metadataCache.on('changed', refresh))
     this.register(this.app.metadataCache.on('deleted', refresh))

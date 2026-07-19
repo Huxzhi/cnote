@@ -1,7 +1,7 @@
 import { syntaxTree } from '@codemirror/language'
 import { StateField } from '@codemirror/state'
 import type { EditorState } from '@codemirror/state'
-import { detectFrontmatter } from './frontmatterField.ts'
+import { detectFrontmatter } from './frontmatterState.ts'
 
 export interface Heading {
   level: number

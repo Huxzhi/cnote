@@ -10,7 +10,7 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide'
-import { View } from '../../../components/View.ts'
+import { ItemView } from '../../../components/ItemView.ts'
 import { Component } from '../../../components/Component.ts'
 import type { VaultEntry } from '../../../vault/vault.ts'
 import { dirname, isValidName, joinPath } from '../../../vault/vault.ts'
@@ -20,11 +20,25 @@ import {
   reopenStoredVault,
 } from '../../../vault/fsAccess.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
+import {
+  getDraggedVaultEntry,
+  hasDraggedVaultEntry,
+  setDraggedVaultEntry,
+} from '../../../fileDrag.ts'
 
 type Editing =
   | { mode: 'create-file' | 'create-folder'; dir: string }
   | { mode: 'rename'; entry: VaultEntry }
   | null
+
+export function canMoveEntry(entry: VaultEntry, targetDir: string): boolean {
+  if (dirname(entry.path) === targetDir) return false
+  if (entry.kind === 'folder') {
+    if (targetDir === entry.path || targetDir.startsWith(`${entry.path}/`))
+      return false
+  }
+  return true
+}
 
 function icon(node: IconNode): SVGElement {
   const el = createLucideElement(node)
@@ -34,7 +48,7 @@ function icon(node: IconNode): SVGElement {
 }
 
 // 文件树视图：惰性展开（点开才 list 该层）+ 完整 CRUD。
-export class FileTreeView extends View {
+export class FileTreeView extends ItemView {
   private readonly vaultSubs = new Component()
 
   constructor(leaf: WorkspaceLeaf) {
@@ -49,8 +63,8 @@ export class FileTreeView extends View {
         return false
       }
     }
-    this.containerEl.className = 'workspace-view file-tree'
-    const el = this.containerEl
+    this.contentEl.className = 'workspace-view-content file-tree'
+    const el = this.contentEl
 
     const expanded = new Set<string>()
     const children = new Map<string, VaultEntry[]>()
@@ -248,9 +262,58 @@ export class FileTreeView extends View {
       if (!children.has(dir)) await listDir(dir).catch(() => {})
     }
 
+    async function revealPath(path: string): Promise<void> {
+      const parts = path.split('/').filter(Boolean)
+      let parent = ''
+      await ensureListed(parent)
+      for (const part of parts) {
+        const current = joinPath(parent, part)
+        expanded.add(current)
+        await ensureListed(current)
+        parent = current
+      }
+      const entry = (children.get(dirname(path)) ?? []).find(
+        (candidate) => candidate.path === path,
+      )
+      if (entry) selected = entry
+      render()
+      queueMicrotask(() => {
+        const row = [...el.querySelectorAll<HTMLElement>('.file-tree__row')]
+          .find((candidate) => candidate.dataset.path === path)
+        row?.scrollIntoView({ block: 'nearest' })
+      })
+    }
+
     function buildList(): HTMLElement {
       const list = document.createElement('div')
       list.className = 'file-tree__list'
+      list.addEventListener('dragover', (event) => {
+        if (
+          event.target instanceof Element &&
+          event.target.closest('.file-tree__row')
+        ) return
+        const dragged = getDraggedVaultEntry(event.dataTransfer)
+        if (!dragged || !canMoveEntry(dragged, '')) return
+        event.preventDefault()
+        event.dataTransfer!.dropEffect = 'move'
+        list.classList.add('file-tree__list--drop-target')
+      })
+      list.addEventListener('dragleave', (event) => {
+        if (event.relatedTarget instanceof Node && list.contains(event.relatedTarget))
+          return
+        list.classList.remove('file-tree__list--drop-target')
+      })
+      list.addEventListener('drop', (event) => {
+        if (
+          event.target instanceof Element &&
+          event.target.closest('.file-tree__row')
+        ) return
+        const dragged = getDraggedVaultEntry(event.dataTransfer)
+        if (!dragged || !canMoveEntry(dragged, '')) return
+        event.preventDefault()
+        list.classList.remove('file-tree__list--drop-target')
+        void moveEntry(dragged, '')
+      })
       if (errorText) {
         const err = document.createElement('div')
         err.className = 'file-tree__error'
@@ -287,11 +350,13 @@ export class FileTreeView extends View {
     function buildRow(entry: VaultEntry, depth: number): HTMLElement {
       const row = document.createElement('div')
       row.className = 'file-tree__row'
+      row.dataset.path = entry.path
       row.classList.toggle(
         'file-tree__row--selected',
         selected?.path === entry.path,
       )
       row.style.paddingLeft = `${8 + depth * 14}px`
+      row.draggable = true
 
       if (entry.kind === 'folder') {
         row.appendChild(
@@ -346,7 +411,66 @@ export class FileTreeView extends View {
           app.openFile(entry.path)
         }
       })
+      row.addEventListener('dragstart', (event) => {
+        if (!event.dataTransfer) return
+        setDraggedVaultEntry(event.dataTransfer, entry)
+        row.classList.add('file-tree__row--dragging')
+      })
+      row.addEventListener('dragend', () => {
+        row.classList.remove('file-tree__row--dragging')
+        el.querySelector('.file-tree__list--drop-target')?.classList.remove(
+          'file-tree__list--drop-target',
+        )
+        el.querySelectorAll('.file-tree__row--drop-target').forEach((target) =>
+          target.classList.remove('file-tree__row--drop-target'))
+      })
+      if (entry.kind === 'folder') {
+        row.addEventListener('dragover', (event) => {
+          if (!hasDraggedVaultEntry(event.dataTransfer)) return
+          const dragged = getDraggedVaultEntry(event.dataTransfer)
+          if (!dragged || !canMoveEntry(dragged, entry.path)) return
+          event.preventDefault()
+          event.stopPropagation()
+          event.dataTransfer!.dropEffect = 'move'
+          el.querySelector('.file-tree__list--drop-target')?.classList.remove(
+            'file-tree__list--drop-target',
+          )
+          row.classList.add('file-tree__row--drop-target')
+        })
+        row.addEventListener('dragleave', (event) => {
+          if (event.relatedTarget instanceof Node && row.contains(event.relatedTarget))
+            return
+          row.classList.remove('file-tree__row--drop-target')
+        })
+        row.addEventListener('drop', (event) => {
+          const dragged = getDraggedVaultEntry(event.dataTransfer)
+          if (!dragged || !canMoveEntry(dragged, entry.path)) return
+          event.preventDefault()
+          event.stopPropagation()
+          row.classList.remove('file-tree__row--drop-target')
+          void moveEntry(dragged, entry.path)
+        })
+      }
       return row
+    }
+
+    async function moveEntry(source: VaultEntry, targetDir: string): Promise<void> {
+      const vault = getVault()
+      if (!vault) return
+      const nextPath = joinPath(targetDir, source.name)
+      try {
+        await vault.rename(source.path, nextPath)
+        selected = { ...source, path: nextPath }
+        if (source.kind === 'folder') {
+          expanded.clear()
+          children.clear()
+        }
+        expanded.add(targetDir)
+        await refreshAll()
+      } catch (err) {
+        errorText = err instanceof Error ? err.message : String(err)
+        render()
+      }
     }
 
     function buildInputRow(
@@ -445,6 +569,9 @@ export class FileTreeView extends View {
     void refreshAll()
 
     this.register(() => unwatchVault())
+    this.register(
+      app.workspace.on('file-reveal', (path) => void revealPath(path)),
+    )
   }
 
   getViewType(): string {

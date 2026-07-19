@@ -1,14 +1,8 @@
 import { syntaxTree } from '@codemirror/language'
 import { StateField } from '@codemirror/state'
 import type { EditorState } from '@codemirror/state'
-import {
-  startCompletion,
-  type CompletionContext,
-  type CompletionResult,
-} from '@codemirror/autocomplete'
-import type { EditorView } from '@codemirror/view'
 import type { SyntaxNodeRef } from '@lezer/common'
-import type { ListItem } from '../../../../metadata/types.ts'
+import type { ListItem } from '../../metadata/types.ts'
 import { extractHeadings } from './headingsField.ts'
 
 const INLINE_FIELD_RE = /\[([^\]]+?)::([^\]]*)\]/g
@@ -136,6 +130,7 @@ function buildListItem(node: SyntaxNodeRef, state: EditorState): ListItem {
   const endLine = state.doc.lineAt(Math.max(markTo, node.to - 1)).number
 
   return {
+    kind: status !== null ? 'task' : signifier !== null ? 'bujo' : 'list',
     text: rawBody.trim(),
     visual,
     line: markLine.number - 1,
@@ -147,7 +142,6 @@ function buildListItem(node: SyntaxNodeRef, state: EditorState): ListItem {
     signifier,
     status,
     checked: status === 'x' || status === 'X',
-    task: status !== null,
     fields,
     tags: extractTagsFrom(rawBody),
   }
@@ -206,78 +200,3 @@ export const listsField = StateField.define<ListItem[]>({
     return items
   },
 })
-
-// ── Inline-field autocomplete ────────────────────────────────────────────────
-
-const FIELD_KEYS = ['due', 'completion', 'priority'] as const
-const PRIORITY_VALUES = ['high', 'medium', 'low'] as const
-const VALUE_TRIGGER_RE = /\[(due|completion|priority)::([^\]\n]*)$/
-
-type DateOption = { label: string; resolve: () => string }
-const DATE_OPTIONS: DateOption[] = [
-  { label: '今天', resolve: () => offsetISO(0) },
-  { label: '明天', resolve: () => offsetISO(1) },
-  { label: '后天', resolve: () => offsetISO(2) },
-  { label: '昨天', resolve: () => offsetISO(-1) },
-  { label: '一周后', resolve: () => offsetISO(7) },
-  { label: '上周', resolve: () => offsetISO(-7) },
-  { label: '下周一', resolve: () => nextMondayISO() },
-]
-
-/**
- * 任务行内输入 `[`（非 `[[`）→ 字段补全：due/completion/priority。
- * 关键：result.from 必须落在 `[` 之后——补全列表用 from..cursor 之间的文本做过滤，
- * 若把 `[` 算进去，"["` 不匹配任何字段标签，下拉会被全部过滤掉而不显示。
- * 匹配 `\[\w*` 让用户输入字段名时仍能继续按前缀过滤。
- */
-export function fieldCompletionSource(ctx: CompletionContext): CompletionResult | null {
-  const line = ctx.state.doc.lineAt(ctx.pos)
-  if (!isTaskLine(line.text)) return null
-  const match = ctx.matchBefore(/\[\w*$/)
-  if (!match) return null
-  const bracket = match.from // `[` 的位置
-  // 排除 wikilink `[[`：`[` 前一字符不能是 `[`
-  if (bracket > 0 && ctx.state.sliceDoc(bracket - 1, bracket) === '[') return null
-  return {
-    from: bracket + 1, // `[` 之后
-    options: FIELD_KEYS.map((key) => ({
-      label: key,
-      type: 'property',
-      apply: (view: EditorView, _c: unknown, from: number, to: number) => {
-        const insert = `${key}:: ]` // `[` 已在文档中；`::` 后留一个空格（Dataview 习惯）
-        view.dispatch({
-          changes: { from, to, insert },
-          selection: { anchor: from + insert.length - 1 }, // 落在 `]` 前（即空格之后）
-        })
-        startCompletion(view)
-      },
-    })),
-  }
-}
-
-/** 光标在 `[due::|completion::|priority::` 之后 → 值补全（日期 / 优先级）。 */
-export function valueCompletionSource(ctx: CompletionContext): CompletionResult | null {
-  const line = ctx.state.doc.lineAt(ctx.pos)
-  if (!isTaskLine(line.text)) return null
-  const match = ctx.matchBefore(VALUE_TRIGGER_RE)
-  if (!match) return null
-  const m = VALUE_TRIGGER_RE.exec(match.text)
-  if (!m) return null
-  const field = m[1]
-  let valueStart = match.from + match.text.indexOf('::') + 2
-  // 跳过 `::` 后的空格，让插入的值落在空格之后：[due:: 2026-05-21]
-  while (ctx.state.sliceDoc(valueStart, valueStart + 1) === ' ') valueStart++
-  if (field === 'priority') {
-    return {
-      from: valueStart,
-      options: PRIORITY_VALUES.map((v) => ({ label: v, type: 'enum' })),
-    }
-  }
-  return {
-    from: valueStart,
-    options: DATE_OPTIONS.map((opt) => {
-      const date = opt.resolve()
-      return { label: opt.label, detail: date, apply: date, type: 'text' }
-    }),
-  }
-}

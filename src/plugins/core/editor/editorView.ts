@@ -1,7 +1,6 @@
 import { syntaxHighlighting } from '@codemirror/language'
 import { EditorView, basicSetup } from 'codemirror'
-import { ItemView } from '../../../components/ItemView.ts'
-import { Notice } from '../../../components/Notice.ts'
+import { TextFileView } from '../../../components/TextFileView.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
 import { darkHighlightStyle, darkTheme } from './cm6/cmTheme.ts'
 import { createEditorCompletion } from './cm6/editorCompletion.ts'
@@ -11,207 +10,121 @@ import {
   refreshEmbedPreviews,
 } from './cm6/embedExtension.ts'
 import { frontmatterField } from './cm6/frontmatterField.ts'
-import { headingsField } from './cm6/headingsField.ts'
-import { inlineTagDecoField, inlineTagsField } from './cm6/inlineTagsField.ts'
+import { frontmatterStateField } from '../../../lib/cm6/frontmatterState.ts'
+import { headingsField } from '../../../lib/cm6/headingsField.ts'
+import { inlineTagsField } from '../../../lib/cm6/inlineTagsField.ts'
+import { inlineTagDecoField } from './cm6/inlineTagDecorations.ts'
 import { createLivePreviewExtension } from './cm6/livePreviewExtension.ts'
-import { outLinksField } from './cm6/outLinksField.ts'
-import { markdownSyntaxExtension } from '../../../metadata/parseMarkdown.ts'
+import { outLinksField } from '../../../lib/cm6/outLinksField.ts'
+import { editorMarkdownSyntaxExtension } from '../../../lib/cm6/parseMarkdown.ts'
+import { createFileDropExtension } from './cm6/fileDropExtension.ts'
+import { editorKeymap } from './cm6/markdownShortcuts.ts'
+import {
+  applyManagedFrontmatter,
+  frontmatterSaveSync,
+} from './cm6/frontmatterSave.ts'
 
-interface MarkdownLeafState {
-  path: string
-}
-
-// Markdown 编辑视图：CodeMirror 6 + 防抖自动保存。
-// 内容只存在 vault 里，工作区持久化的 leaf state 仅存 { path }。
-export class MarkdownView extends ItemView {
-  private getStateHandler: () => unknown = () => null
-  private setStateHandler: (state: unknown) => void = () => {}
-  private closeHandler: () => void = () => {}
-  private saveHandler: () => Promise<void> = async () => {}
-  private cancelSaveHandler: () => void = () => {}
+/** Markdown 文本文件视图：TextFileView 负责文件读写，CM6 负责编辑。 */
+export class MarkdownView extends TextFileView {
+  private readonly messageEl: HTMLElement
+  private readonly unwatchMetadata: (() => void)[]
+  private cm: EditorView | null = null
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
-    const app = this.app
-    this.containerEl.className = 'workspace-view markdown-editor'
-    const el = this.containerEl
-    const message = document.createElement('div')
-    message.className = 'markdown-editor__message'
-    el.appendChild(message)
+    this.contentEl.className = 'workspace-view-content markdown-editor'
+    this.messageEl = document.createElement('div')
+    this.messageEl.className = 'markdown-editor__message'
+    this.contentEl.appendChild(this.messageEl)
 
-    let path = ''
-    let cm: EditorView | null = null
-    let saveTimer: number | null = null
-    let loadVersion = 0
-    let saveErrorNotice: Notice | null = null
     const refreshMetadata = () => {
-      cm?.dispatch({ effects: refreshEmbedPreviews.of(undefined) })
+      this.cm?.dispatch({ effects: refreshEmbedPreviews.of(undefined) })
     }
-    const unwatchMetadata = [
-      app.metadataCache.on('changed', refreshMetadata),
-      app.metadataCache.on('deleted', refreshMetadata),
-      app.metadataCache.on('resolved', refreshMetadata),
+    this.unwatchMetadata = [
+      this.app.metadataCache.on('changed', refreshMetadata),
+      this.app.metadataCache.on('deleted', refreshMetadata),
+      this.app.metadataCache.on('resolved', refreshMetadata),
     ]
-
-    function showMessage(text: string): void {
-      message.textContent = text
-      message.style.display = 'block'
-    }
-
-    async function save(): Promise<void> {
-      if (!cm || path === '') return
-      const vault = app.getVault()
-      if (!vault) {
-        showSaveError('保存失败：尚未打开文件夹')
-        return
-      }
-      try {
-        // 不用 write() 复活被删除的文件，但要告知用户。
-        if (!(await vault.stat(path))) {
-          showSaveError(`保存失败：文件不存在 ${path}`)
-          return
-        }
-        await vault.write(path, cm.state.doc.toString())
-        saveErrorNotice?.hide()
-        saveErrorNotice = null
-        const now = new Date()
-        app.workspace.setStatusBar(
-          'right',
-          `已保存 ${now.toLocaleTimeString('zh-CN', { hour12: false })}`,
-        )
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error)
-        showSaveError(`保存失败：${detail}`)
-      }
-    }
-
-    function showSaveError(message: string): void {
-      if (saveErrorNotice?.isShown()) {
-        saveErrorNotice.setMessage(message).setDuration(5000)
-      } else {
-        saveErrorNotice = new Notice(message)
-      }
-    }
-
-    function armSave(): void {
-      if (saveTimer !== null) clearTimeout(saveTimer)
-      saveTimer = window.setTimeout(() => {
-        saveTimer = null
-        void save()
-      }, 1500)
-    }
-
-    function cancelPendingSave(): void {
-      if (saveTimer !== null) {
-        clearTimeout(saveTimer)
-        saveTimer = null
-      }
-    }
-
-    async function load(target: string): Promise<void> {
-      path = target
-      const version = ++loadVersion
-      const vault = app.getVault()
-      if (!vault) {
-        showMessage('尚未打开文件夹')
-        return
-      }
-      let content: string
-      try {
-        content = await vault.read(target)
-      } catch {
-        if (version === loadVersion) showMessage(`文件不存在: ${target}`)
-        return
-      }
-      if (version !== loadVersion) return
-      message.style.display = 'none'
-      if (!cm) {
-        cm = new EditorView({
-          doc: content,
-          selection: { anchor: content.length },
-          extensions: [
-            basicSetup,
-            [
-              markdownSyntaxExtension,
-              syntaxHighlighting(darkHighlightStyle),
-              darkTheme,
-              frontmatterField,
-              inlineTagsField,
-              inlineTagDecoField,
-              headingsField,
-              outLinksField,
-              createLivePreviewExtension(
-                (target) => app.metadataCache.resolveLink(target),
-                async (path) => {
-                  await app.workspace.openLinkText(path)
-                },
-              ),
-              createEmbedPreviewPlugin({
-                getVault: () => app.getVault(),
-                resolveLink: (target) => app.metadataCache.resolveLink(target),
-              }),
-              embedTheme,
-              createEditorCompletion(() => app.metadataCache.getFileMetas()),
-              EditorView.lineWrapping,
-            ],
-            EditorView.updateListener.of((update) => {
-              if (update.docChanged) armSave()
-            }),
-          ],
-          parent: el,
-        })
-      } else {
-        cm.dispatch({
-          changes: { from: 0, to: cm.state.doc.length, insert: content },
-          selection: { anchor: content.length },
-          scrollIntoView: true,
-        })
-        cancelPendingSave() // 载入不算编辑
-      }
-    }
-
-    const unwatchVault = app.on('vault-changed', () => {
-      // 恢复布局时 vault 可能迟到；就绪后补一次加载
-      if (!cm && path !== '') void load(path)
-    })
-
-    this.setStateHandler = (state: unknown) => {
-      const s = state as MarkdownLeafState | null
-      if (s && typeof s.path === 'string' && s.path !== '') void load(s.path)
-      else showMessage('无效的文件路径')
-    }
-    this.getStateHandler = () => ({ path })
-    this.saveHandler = save
-    this.cancelSaveHandler = cancelPendingSave
-    this.closeHandler = () => {
-      unwatchMetadata.forEach((unwatch) => unwatch())
-      unwatchVault()
-      if (saveTimer !== null) {
-        cancelPendingSave()
-        void save() // 有未落盘的编辑才冲刷
-      }
-      cm?.destroy()
-    }
   }
 
   getViewType(): string {
     return 'markdown'
   }
 
-  setState(state: unknown): void {
-    this.setStateHandler(state)
+  protected getViewData(): string {
+    return this.cm?.state.doc.toString() ?? ''
   }
 
-  getState(): unknown {
-    return this.getStateHandler()
+  protected override beforeSave(file: string): void {
+    if (this.cm) applyManagedFrontmatter(this.cm, file)
   }
 
-  async save(): Promise<void> {
-    this.cancelSaveHandler()
-    await this.saveHandler()
+  protected setViewData(data: string, clear: boolean): void {
+    this.messageEl.style.display = 'none'
+    if (!this.cm) {
+      this.cm = new EditorView({
+        doc: data,
+        selection: { anchor: data.length },
+        extensions: [
+          basicSetup,
+          [
+            editorMarkdownSyntaxExtension,
+            editorKeymap,
+            syntaxHighlighting(darkHighlightStyle),
+            darkTheme,
+            frontmatterStateField,
+            frontmatterField,
+            inlineTagsField,
+            inlineTagDecoField,
+            headingsField,
+            outLinksField,
+            createLivePreviewExtension(
+              (target) => this.app.metadataCache.resolveLink(target),
+              async (path) => {
+                await this.app.workspace.openLinkText(path)
+              },
+            ),
+            createEmbedPreviewPlugin({
+              getVault: () => this.app.getVault(),
+              resolveLink: (target) =>
+                this.app.metadataCache.resolveLink(target),
+            }),
+            embedTheme,
+            createEditorCompletion(() =>
+              this.app.metadataCache.getFileMetas(),
+            ),
+            createFileDropExtension((target) =>
+              this.app.metadataCache.resolveLink(target)),
+            EditorView.lineWrapping,
+          ],
+          EditorView.updateListener.of((update) => {
+            if (!update.docChanged) return
+            const saveSync = update.transactions.some((transaction) =>
+              transaction.annotation(frontmatterSaveSync) === true)
+            if (!saveSync) this.requestSave()
+          }),
+        ],
+        parent: this.contentEl,
+      })
+      return
+    }
+
+    this.cm.dispatch({
+      changes: { from: 0, to: this.cm.state.doc.length, insert: data },
+      selection: { anchor: data.length },
+      scrollIntoView: clear,
+    })
   }
 
-  onClose(): void {
-    this.closeHandler()
+  protected override onFileError(message: string): void {
+    this.messageEl.textContent = message
+    this.messageEl.style.display = 'block'
+  }
+
+  override onClose(): void {
+    this.unwatchMetadata.forEach((unwatch) => unwatch())
+    super.onClose()
+    this.cm?.destroy()
+    this.cm = null
   }
 }

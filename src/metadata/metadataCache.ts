@@ -1,10 +1,9 @@
-import type { App } from '../App.ts'
 import { Events } from '../events.ts'
 import { parseFrontmatter } from './parseFrontmatter.ts'
-import type {
-  MarkdownEditorApi,
-  MarkdownParser,
-} from './parseMarkdown.ts'
+import {
+  createMarkdownParser,
+  type MarkdownParser,
+} from '../lib/cm6/parseMarkdown.ts'
 import type { FileStat, Vault, VaultEntry } from '../vault/vault.ts'
 import { basename } from '../vault/vault.ts'
 import {
@@ -62,13 +61,11 @@ interface PersistedMetadataCache {
   markdown: CachedMarkdown[]
 }
 
-const MARKDOWN_EDITOR_API_ID = 'markdown-editor'
-const CACHE_SCHEMA_VERSION = 2
+const CACHE_SCHEMA_VERSION = 3
 const MARKDOWN_PARSER_VERSION = 4
 const CACHE_SAVE_DELAY = 300
 
 export class MetadataCache extends Events<MetadataCacheEvents> {
-  private app: App
   private vault: Vault | null = null
   private unsubscribers: Array<() => void> = []
   private files = new Map<string, CachedFile>()
@@ -87,9 +84,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private cacheSaveTimer: ReturnType<typeof setTimeout> | null = null
   private scanVersion = 0
 
-  constructor(app: App) {
+  constructor() {
     super()
-    this.app = app
   }
 
   setVault(vault: Vault | null): void {
@@ -133,7 +129,6 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (!vault) return
     await this.loadCache()
     const parser = this.createParser()
-    if (!parser) return
 
     const version = ++this.scanVersion
     const nextPaths = new Set<string>()
@@ -244,12 +239,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     return { kind: 'missing' }
   }
 
-  private createParser(): MarkdownParser | null {
-    return (
-      this.app
-        .getPluginApi<MarkdownEditorApi>(MARKDOWN_EDITOR_API_ID)
-        ?.createParser() ?? null
-    )
+  private createParser(): MarkdownParser {
+    return createMarkdownParser()
   }
 
   private async refreshPath(path: string): Promise<void> {
@@ -262,7 +253,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     }
     const vault = this.vault
     const parser = this.createParser()
-    if (!vault || !parser) return
+    if (!vault) return
     const stat = await vault.stat(path)
     if (!stat) {
       this.deletePath(path)

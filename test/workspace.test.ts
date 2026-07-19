@@ -503,6 +503,27 @@ test('WorkspaceLeaf.setViewState replaces only the view descriptor', () => {
   })
 })
 
+test('WorkspaceLeaf keeps independent backward and forward navigation history', () => {
+  const { ws } = makeWs()
+  const leaf = ws.getLeaf(false)
+  leaf.navigate({ type: 'markdown', title: 'a.md', state: { path: 'a.md' } })
+  leaf.navigate({ type: 'markdown', title: 'b.md', state: { path: 'b.md' } })
+  leaf.navigate({ type: 'image', title: 'c.png', state: { path: 'c.png' } })
+
+  assert.equal(leaf.canGoBack(), true)
+  assert.equal(leaf.canGoForward(), false)
+  assert.equal(leaf.goBack(), true)
+  assert.equal(leaf.getViewState()?.state?.path, 'b.md')
+  assert.equal(leaf.goBack(), true)
+  assert.equal(leaf.getViewState()?.state?.path, 'a.md')
+  assert.equal(leaf.canGoBack(), false)
+  assert.equal(leaf.goForward(), true)
+  assert.equal(leaf.getViewState()?.state?.path, 'b.md')
+
+  leaf.navigate({ type: 'markdown', title: 'd.md', state: { path: 'd.md' } })
+  assert.equal(leaf.canGoForward(), false)
+})
+
 test('WorkspaceLeaf persists pinned/group metadata but keeps ephemeral state in memory', () => {
   const { ws, storage } = makeWs()
   const leaf = ws.getLeaf('tab')

@@ -1,4 +1,4 @@
-import { View } from '../../../components/View.ts'
+import { FileView } from '../../../components/FileView.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
 
 export const IMAGE_EXTENSIONS = [
@@ -17,16 +17,15 @@ interface ImageLeafState {
   path: string
 }
 
-export class ImageView extends View {
-  private getStateHandler: () => unknown = () => null
+export class ImageView extends FileView {
   private setStateHandler: (state: unknown) => void = () => {}
   private closeHandler: () => void = () => {}
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
     const app = this.app
-    this.containerEl.className = 'workspace-view image-viewer'
-    const el = this.containerEl
+    this.contentEl.className = 'workspace-view-content image-viewer'
+    const el = this.contentEl
 
     const img = document.createElement('img')
     img.className = 'image-viewer__img'
@@ -77,7 +76,6 @@ export class ImageView extends View {
       if (s && typeof s.path === 'string' && s.path !== '') void load(s.path)
       else showMessage('无效的图片路径')
     }
-    this.getStateHandler = () => ({ path })
     this.closeHandler = () => {
       loadVersion++
       clearObjectUrl()
@@ -88,15 +86,16 @@ export class ImageView extends View {
     return 'image'
   }
 
-  setState(state: unknown): void {
-    this.setStateHandler(state)
+  protected onLoadFile(file: string): void {
+    this.setStateHandler({ path: file })
   }
 
-  getState(): unknown {
-    return this.getStateHandler()
+  protected override onFileError(_message: string): void {
+    this.setStateHandler(null)
   }
 
   onClose(): void {
+    super.onClose()
     this.closeHandler()
   }
 }

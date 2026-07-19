@@ -47,3 +47,25 @@ test('plugin data round-trips under .cnote/plugins/<id>/data.json, auto-creating
   assert.deepEqual(await store.readPluginData('recent-files'), ['a.md', 'b.md']);
   assert.deepEqual(JSON.parse(await vault.read('.cnote/plugins/recent-files/data.json')), ['a.md', 'b.md']);
 });
+
+test('a failed flush keeps dirty config so a later flush can retry', async () => {
+  class FailingVault extends MemoryVault {
+    failNextWrite = true;
+    override async write(path, content) {
+      if (path.endsWith('/workspace.json') && this.failNextWrite) {
+        this.failNextWrite = false;
+        throw new Error('disk full');
+      }
+      return super.write(path, content);
+    }
+  }
+  const vault = new FailingVault();
+  await vault.mkdir('.cnote');
+  const store = new VaultConfigStore(vault);
+  store.setItem('cnote:workspace', '{"safe":true}');
+  await assert.rejects(store.flush(), /disk full/);
+  await store.flush();
+  assert.deepEqual(JSON.parse(await vault.read('.cnote/workspace.json')), {
+    safe: true,
+  });
+});

@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { wikiLinkForPath } from '../src/fileDrag.ts'
+import { canMoveEntry } from '../src/plugins/core/file-explorer/fileTree.ts'
+
+test('wikiLinkForPath creates path-based links and omits Markdown extension', () => {
+  assert.equal(wikiLinkForPath('notes/topic.md'), '[[notes/topic]]')
+  assert.equal(wikiLinkForPath('assets/photo.png'), '[[assets/photo.png]]')
+})
+
+test('wikiLinkForPath omits directories only when the short target is unique', () => {
+  assert.equal(
+    wikiLinkForPath('notes/topic.md', () => ({
+      kind: 'resolved',
+      path: 'notes/topic.md',
+    })),
+    '[[topic]]',
+  )
+  assert.equal(
+    wikiLinkForPath('notes/topic.md', () => ({ kind: 'ambiguous' })),
+    '[[notes/topic]]',
+  )
+  assert.equal(
+    wikiLinkForPath('notes/topic.md', () => ({
+      kind: 'resolved',
+      path: 'archive/topic.md',
+    })),
+    '[[notes/topic]]',
+  )
+})
+
+test('canMoveEntry rejects no-op moves and moving a folder into itself', () => {
+  assert.equal(canMoveEntry(
+    { kind: 'file', name: 'a.md', path: 'notes/a.md' },
+    'archive',
+  ), true)
+  assert.equal(canMoveEntry(
+    { kind: 'file', name: 'a.md', path: 'notes/a.md' },
+    'notes',
+  ), false)
+  const folder = { kind: 'folder' as const, name: 'notes', path: 'notes' }
+  assert.equal(canMoveEntry(folder, 'notes'), false)
+  assert.equal(canMoveEntry(folder, 'notes/nested'), false)
+})

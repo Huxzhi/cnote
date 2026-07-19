@@ -13,6 +13,8 @@ export interface ViewState {
 
 /** 一个由 Workspace leaf 承载的页面实例。 */
 export class View extends Component {
+  /** 是否允许普通“打开文件”操作在当前 leaf 中切换内容。 */
+  readonly navigation: boolean = false
   readonly leaf: WorkspaceLeaf
   /** 由 View 自己定义，Workspace 只负责将其挂入标签条。 */
   readonly tabEl: HTMLElement

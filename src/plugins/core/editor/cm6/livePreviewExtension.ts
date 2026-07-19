@@ -14,8 +14,12 @@ import {
   type ViewUpdate,
   WidgetType,
 } from '@codemirror/view'
-import { detectFrontmatter } from './frontmatterField.ts'
-import { completionLineEdit, todayISO, listsField } from './listsField.ts'
+import { detectFrontmatter } from '../../../../lib/cm6/frontmatterState.ts'
+import {
+  completionLineEdit,
+  listsField,
+  todayISO,
+} from '../../../../lib/cm6/listsField.ts'
 import { bujoHighlight } from './bujoHighlight.ts'
 import type { LinkResolution } from '../../../../metadata/metadataCache.ts'
 import { refreshEmbedPreviews } from './embedExtension.ts'

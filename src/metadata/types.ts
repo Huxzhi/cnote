@@ -1,4 +1,5 @@
 export interface ListItem {
+  kind: 'list' | 'task' | 'bujo'
   text: string
   visual: string
   line: number
@@ -13,7 +14,6 @@ export interface ListItem {
   signifier: string | null
   status: string | null
   checked: boolean
-  task: boolean
   fields: Record<string, string>
   tags: string[]
 }

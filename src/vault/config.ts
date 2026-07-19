@@ -36,6 +36,7 @@ export class VaultConfigStore implements StorageLike, PluginDataStore {
   private snapshot = new Map<string, string>(); // name(不含 .json) -> 原始 JSON 串
   private dirty = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private flushPromise: Promise<void> | null = null;
 
   constructor(vault: Vault, dir = '.cnote') {
     this.vault = vault;
@@ -95,10 +96,22 @@ export class VaultConfigStore implements StorageLike, PluginDataStore {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    const names = [...this.dirty];
-    this.dirty.clear();
-    for (const name of names) {
-      await this.vault.write(`${this.dir}/${name}.json`, prettyOrRaw(this.snapshot.get(name) ?? ''));
+    if (this.flushPromise) return this.flushPromise;
+    this.flushPromise = this.flushDirty();
+    try {
+      await this.flushPromise;
+    } finally {
+      this.flushPromise = null;
+      if (this.dirty.size > 0) this.schedule();
+    }
+  }
+
+  private async flushDirty(): Promise<void> {
+    for (const name of [...this.dirty]) {
+      const value = this.snapshot.get(name) ?? '';
+      await this.vault.write(`${this.dir}/${name}.json`, prettyOrRaw(value));
+      // 只清除仍对应本次快照的项；写入期间发生的新修改留给下一轮。
+      if (this.snapshot.get(name) === value) this.dirty.delete(name);
     }
   }
 

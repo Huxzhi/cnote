@@ -60,16 +60,39 @@ test('openFile routes registered extensions to their view type', () => {
   app.openFile('photo.png');
   app.openFile('note.md');
 
-  assert.equal(ws.listLeaves().filter((l) => l.view.type === 'image').length, 1);
-  assert.deepEqual(
-    ws.listLeaves().filter((l) => l.view.type === 'image').map((l) => l.view.state?.path),
-    ['photo.png'],
-  );
+  assert.equal(ws.listLeaves().filter((l) => l.view.type === 'image').length, 0);
   assert.deepEqual(markdownPaths(ws), ['note.md']);
 
   unregister();
   app.openFile('other.png');
-  assert.deepEqual(markdownPaths(ws), ['note.md', 'other.png']);
+  assert.deepEqual(markdownPaths(ws), ['other.png']);
+});
+
+test('openFile routes PDF files to the registered native PDF view', () => {
+  const { ws, app } = makeApp();
+  app.registerFileViewType('pdf', 'pdf');
+
+  app.openFile('documents/report.pdf');
+
+  assert.equal(ws.activeLeaf?.getViewType(), 'pdf');
+  assert.deepEqual(ws.activeLeaf?.getViewData(), {
+    path: 'documents/report.pdf',
+  });
+});
+
+test('openFile reuses an unpinned file leaf but preserves pinned leaves', () => {
+  const { ws, app } = makeApp();
+
+  app.openFile('first.md');
+  const reusable = ws.activeLeaf;
+  app.openFile('second.md');
+  assert.equal(ws.activeLeaf?.id, reusable?.id);
+  assert.deepEqual(markdownPaths(ws), ['second.md']);
+
+  ws.activeLeaf?.setPinned(true);
+  app.openFile('third.md');
+  assert.notEqual(ws.activeLeaf?.id, reusable?.id);
+  assert.deepEqual(markdownPaths(ws), ['second.md', 'third.md']);
 });
 
 test('openFile prefers the longest registered compound extension', () => {

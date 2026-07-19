@@ -75,6 +75,8 @@ export interface PluginManifest {
   id: string
   name: string
   description: string
+  /** 未出现过用户偏好时是否自动启用；大型可选插件可按需启用。 */
+  defaultEnabled?: boolean
 }
 
 // 插件类本身即注册单元：带静态 manifest 元数据的构造函数。
@@ -145,7 +147,9 @@ export class PluginManager extends Events<{ change: () => void }> {
   async loadInitial(): Promise<void> {
     for (const cls of this.corePlugins) await this.load(cls, false)
     for (const cls of this.plugins) {
-      if (this.stored[cls.manifest.id] ?? true) await this.load(cls, false)
+      if (
+        this.stored[cls.manifest.id] ?? cls.manifest.defaultEnabled ?? true
+      ) await this.load(cls, false)
     }
   }
 

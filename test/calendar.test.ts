@@ -79,10 +79,10 @@ test('collectCalendarItems includes list items on their due date', () => {
       path: 'Tasks.md',
       frontmatter: {},
       lists: [
-        { visual: 'Ship release', line: 3, checked: false, parent: null, fields: { due: '2026-07-14' } },
-        { visual: 'Finished', line: 5, checked: true, parent: null, fields: { due: '2026-07-14' } },
-        { visual: 'No date', line: 6, checked: false, parent: null, fields: {} },
-        { visual: 'Bad date', line: 7, checked: false, parent: null, fields: { due: '2026-02-30' } },
+        { kind: 'list', visual: 'Ship release', line: 3, checked: false, parent: null, fields: { due: '2026-07-14' } },
+        { kind: 'task', visual: 'Finished', line: 5, checked: true, parent: null, fields: { due: '2026-07-14' } },
+        { kind: 'task', visual: 'No date', line: 6, checked: false, parent: null, fields: {} },
+        { kind: 'bujo', visual: 'Bad date', line: 7, checked: false, parent: null, fields: { due: '2026-02-30' } },
       ],
     }]),
     [
@@ -92,14 +92,16 @@ test('collectCalendarItems includes list items on their due date', () => {
   )
 })
 
-test('collectCalendarItems places ordinary list items on the file date', () => {
+test('calendar hides ordinary lists without due but uses file dates for tasks and BuJo', () => {
   assert.deepEqual(
     collectCalendarItems([{
       path: '2026-07-15 Daily.md',
       frontmatter: {},
       lists: [
-        { visual: 'Daily note item', line: 2, checked: false, parent: null, fields: {} },
-        { visual: 'Scheduled elsewhere', line: 3, checked: false, parent: null, fields: { due: '2026-07-18' } },
+        { kind: 'list', visual: 'Hidden ordinary item', line: 2, checked: false, parent: null, fields: {} },
+        { kind: 'list', visual: 'Scheduled elsewhere', line: 3, checked: false, parent: null, fields: { due: '2026-07-18' } },
+        { kind: 'task', visual: 'Daily task', line: 4, checked: false, parent: null, fields: {} },
+        { kind: 'bujo', visual: 'Daily event', line: 5, checked: false, parent: null, fields: {} },
       ],
     }]),
     [
@@ -112,8 +114,17 @@ test('collectCalendarItems places ordinary list items on the file date', () => {
       {
         path: '2026-07-15 Daily.md',
         date: '2026-07-15',
-        text: 'Daily note item',
-        line: 2,
+        text: 'Daily task',
+        line: 4,
+        kind: 'list-item',
+        checked: false,
+        depth: 0,
+      },
+      {
+        path: '2026-07-15 Daily.md',
+        date: '2026-07-15',
+        text: 'Daily event',
+        line: 5,
         kind: 'list-item',
         checked: false,
         depth: 0,

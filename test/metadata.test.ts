@@ -44,7 +44,7 @@ async function indexVault(vault) {
   return { app, manager };
 }
 
-test('metadata cache indexes markdown through the editor parser API', async () => {
+test('metadata cache indexes markdown through the independent parser', async () => {
   const { app } = await makeIndexedApp({
     'Note.md': '---\naliases:\n  - Alias\n---\n\n# H\n\n#tag [[Other#Part|Label]]\n- [ ] task',
     'Other.md': '# Other',
@@ -58,7 +58,7 @@ test('metadata cache indexes markdown through the editor parser API', async () =
   assert.deepEqual(note.tags, ['tag']);
   assert.equal(note.links[0].target, 'Other.md');
   assert.equal(note.links[0].anchor, 'Part');
-  assert.equal(note.lists.some((item) => item.task), true);
+  assert.equal(note.lists.some((item) => item.kind === 'task'), true);
   assert.equal(app.metadataCache.getFile('asset.png')?.name, 'asset.png');
   assert.equal(app.metadataCache.getFileCache('.private/hidden.md'), null);
 });

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { App } from '../src/App.ts'
 import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.ts'
+import { parseMarkdown } from '../src/lib/cm6/parseMarkdown.ts'
 import { BacklinksPlugin } from '../src/plugins/core/backlinks/backlinks.ts'
 import { buildTagTree, TagsPlugin } from '../src/plugins/core/tags/tags.ts'
 import {
@@ -147,6 +148,25 @@ test('core plugins load unconditionally, stay out of the settings list, ignore s
   ) // 列表里没有核心插件
 })
 
+test('optional plugins can default to disabled until explicitly enabled', async () => {
+  const { app } = makeApp()
+  const storage = new MemoryStorage()
+  class Heavy extends Plugin {
+    static manifest = {
+      id: 'heavy',
+      name: 'Heavy',
+      description: '',
+      defaultEnabled: false,
+    }
+    onload() {}
+  }
+  const manager = new PluginManager(app, storage, [Heavy])
+  await manager.loadInitial()
+  assert.equal(manager.isEnabled('heavy'), false)
+  await manager.enable('heavy')
+  assert.equal(manager.isEnabled('heavy'), true)
+})
+
 test('Plugin loadData/saveData round-trip through the app plugin-data store', async () => {
   const dataStore = {
     map: new Map(),
@@ -193,33 +213,21 @@ test('disposeAll unloads active plugins without touching persisted enabled-state
   assert.equal(storage.getItem(PLUGINS_STORAGE_KEY), null) // disposeAll 不写存储
 })
 
-test('core editor plugin exposes markdown parse API and unregisters it on dispose', async () => {
-  const { app } = makeApp()
-  const m = new PluginManager(
-    app,
-    new MemoryStorage(),
-    [],
-    [MarkdownEditorPlugin],
-  )
-
-  assert.equal(app.getPluginApi('markdown-editor'), null)
-  await m.loadInitial()
-
-  const api = app.getPluginApi('markdown-editor')
-  assert.ok(api)
-  const parsed = api.parseMarkdown(
+test('independent markdown parser extracts links, tags, and structured lists', () => {
+  const parsed = parseMarkdown(
     '# 标题\n\n#tag [[Note#Part|显示名]]\n- [ ] task',
   )
   assert.deepEqual(parsed.inlineTags, ['tag'])
   assert.equal(parsed.outLinks[0].target, 'Note.md')
   assert.equal(parsed.outLinks[0].anchor, 'Part')
   assert.equal(parsed.outLinks[0].alias, '显示名')
-  assert.equal(parsed.lists[0].task, true)
+  assert.equal(parsed.lists[0].kind, 'task')
   assert.equal(parsed.lists[0].heading, '标题')
 
-  const bujo = api.parseMarkdown('- -  event\n- parent\n  - child')
+  const bujo = parseMarkdown('- -  event\n- parent\n  - child')
   assert.equal(bujo.lists.length, 3)
   assert.deepEqual(bujo.lists[0], {
+    kind: 'bujo',
     text: 'event',
     visual: 'event',
     line: 0,
@@ -231,7 +239,6 @@ test('core editor plugin exposes markdown parse API and unregisters it on dispos
     signifier: '-',
     status: null,
     checked: false,
-    task: false,
     fields: {},
     tags: [],
   })
@@ -243,16 +250,13 @@ test('core editor plugin exposes markdown parse API and unregisters it on dispos
   assert.equal(bujo.lists[2].parent, 1)
   assert.equal(bujo.lists[1].children[0], bujo.lists[2])
 
-  const headed = api.parseMarkdown(
+  const headed = parseMarkdown(
     '- before\n# Project\n- first\n\nDetails\n---\n- second',
   )
   assert.deepEqual(
     headed.lists.map((item) => item.heading),
     [null, 'Project', 'Details'],
   )
-
-  m.disposeAll()
-  assert.equal(app.getPluginApi('markdown-editor'), null)
 })
 
 test('wiki links use different classes for resolved and unresolved targets', () => {

@@ -1,4 +1,4 @@
-import { View } from '../../../components/View.ts'
+import { ItemView } from '../../../components/ItemView.ts'
 import type { CachedMarkdown } from '../../../metadata/metadataCache.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
 import type { SearchPluginApi } from '../search/search.ts'
@@ -20,10 +20,10 @@ interface MutableTagNode {
   children: Map<string, MutableTagNode>
 }
 
-export class TagsView extends View {
+export class TagsView extends ItemView {
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
-    this.containerEl.className = 'workspace-view tags-view'
+    this.contentEl.className = 'workspace-view-content tags-view'
     const refresh = () => this.render()
     this.register(this.app.metadataCache.on('changed', refresh))
     this.register(this.app.metadataCache.on('deleted', refresh))
@@ -40,7 +40,7 @@ export class TagsView extends View {
   }
 
   private render(): void {
-    const el = this.containerEl
+    const el = this.contentEl
     el.innerHTML = ''
     const tags = buildTagTree(this.app.metadataCache.getMarkdownFiles())
     if (tags.length === 0) {

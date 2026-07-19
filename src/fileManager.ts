@@ -2,11 +2,16 @@ import { Component } from './components/Component.ts'
 import type { ViewState } from './components/View.ts'
 import type { Vault } from './vault/vault.ts'
 import { basename } from './vault/vault.ts'
-import type { Workspace, WorkspaceLeaf } from './workspace/workspace.ts'
+import {
+  PLACEHOLDER_VIEW_TYPE,
+  type Workspace,
+  type WorkspaceLeaf,
+} from './workspace/workspace.ts'
 
 /**
  * 文件打开与文件生命周期协调。
- * 打开具有path的文件时，FileManager会根据已注册的文件扩展名映射到对应的view type，并在Workspace中创建或激活leaf。
+ * 打开具有 path 的文件时，FileManager 根据扩展名选择 view type，并优先复用
+ * 当前未固定、可导航的 leaf；明确传入 target 时始终在该 leaf 中打开。
  * 当文件被重命名或删除时，FileManager会自动更新或关闭对应的leaf。
  *
  */
@@ -52,7 +57,7 @@ export class FileManager {
   openFile(path: string, target?: WorkspaceLeaf): WorkspaceLeaf {
     const viewType = this.viewTypeForPath(path)
     if (target) {
-      target.setViewState({
+      target.navigate({
         type: viewType,
         title: basename(path),
         state: { path },
@@ -65,12 +70,14 @@ export class FileManager {
       this.workspace.setActiveLeaf(existing.id)
       return this.workspace.activeLeaf!
     }
-    this.workspace.createLeaf({
+    const leaf = this.workspace.getLeaf(false)
+    leaf.navigate({
       type: viewType,
       title: basename(path),
       state: { path },
     })
-    return this.workspace.activeLeaf!
+    leaf.setActive()
+    return leaf
   }
 
   private renameOpenLeaves(oldPath: string, newPath: string): void {
@@ -91,6 +98,14 @@ export class FileManager {
       const leafPath = filePathOf(leaf.view)
       if (leafPath && matchesPathOrDescendant(leafPath, path)) {
         this.workspace.closeLeaf(leaf.id)
+        // 区域的最后一个 leaf 无法被删除，退回可复用的空白 leaf。
+        if (this.workspace.getLeafById(leaf.id)) {
+          this.workspace.updateLeafView(leaf.id, {
+            type: PLACEHOLDER_VIEW_TYPE,
+            title: 'Untitled',
+            state: null,
+          })
+        }
       }
     }
   }

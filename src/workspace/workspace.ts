@@ -529,6 +529,7 @@ export interface LayoutChange {
 export type WorkspaceEvents = {
   'active-leaf-change': (leaf: WorkspaceLeaf | null) => void
   'file-open': (path: string, leaf: WorkspaceLeaf) => void
+  'file-reveal': (path: string) => void
   'tab-menu': (menu: Menu, leaf: WorkspaceLeaf) => void
   'layout-change': (change: LayoutChange) => void
 }
@@ -676,12 +677,18 @@ export class Workspace extends Events<WorkspaceEvents> {
   }
 
   /**
-   * 获取一个运行时 leaf。false 复用活动 leaf；true/'tab' 新建标签；
-   * 'split' 在主区活动组旁新建分屏。
+   * 获取一个运行时 leaf。false 只复用未固定且可导航的活动 leaf；
+   * true/'tab' 新建标签；'split' 在主区活动组旁新建分屏。
    */
   getLeaf(newLeaf: LeafTarget = false): WorkspaceLeaf {
-    if (newLeaf === false && this.activeLeaf && !this.activeLeaf.isPinned()) {
-      return this.activeLeaf
+    const activeLeaf = this.activeLeaf
+    if (
+      newLeaf === false &&
+      activeLeaf &&
+      !activeLeaf.isPinned() &&
+      this.isLeafNavigable(activeLeaf)
+    ) {
+      return activeLeaf
     }
     const target = newLeaf === 'split' ? { split: 'right' as const } : undefined
     const id = this.createLeaf(
@@ -689,6 +696,21 @@ export class Workspace extends Events<WorkspaceEvents> {
       target,
     )
     return this.getOrCreateRuntimeLeaf(id)!
+  }
+
+  private isLeafNavigable(leaf: WorkspaceLeaf): boolean {
+    const node = this.getLeafById(leaf.id)
+    if (!node) return false
+    if (node.view.type === PLACEHOLDER_VIEW_TYPE) return true
+    const instance = leaf.getView()
+    if (instance) return instance.navigation
+    // 尚未挂载的文件 leaf 仍可根据持久化的 { path } 判断为可导航。
+    const state = node.view.state
+    return (
+      !!state &&
+      typeof state === 'object' &&
+      typeof (state as { path?: unknown }).path === 'string'
+    )
   }
 
   /** 由 App 注入文件解析/打开实现，Workspace 本身不依赖 Vault。 */
@@ -707,6 +729,11 @@ export class Workspace extends Events<WorkspaceEvents> {
     await this.linkOpener(linktext, leaf)
     this.trigger('file-open', linktext, leaf)
     return leaf
+  }
+
+  /** 请求文件浏览器展开并选中指定文件或文件夹。 */
+  revealFile(path: string): void {
+    this.trigger('file-reveal', path)
   }
 
   onLayoutReady(callback: () => void): () => void {
@@ -736,6 +763,13 @@ export class Workspace extends Events<WorkspaceEvents> {
 
   getViewOfLeaf(leafId: string): View | null {
     return this.leaves.get(leafId)?.view ?? null
+  }
+
+  /** 当前已实例化的视图；用于 session 关闭前完成待处理的持久化工作。 */
+  listViewInstances(): View[] {
+    return [...this.leaves.values()]
+      .map((leaf) => leaf.view)
+      .filter((view): view is View => view !== null)
   }
 
   buildTabMenu(menu: Menu, leafId: string): void {
@@ -1197,6 +1231,8 @@ export class WorkspaceLeaf {
   readonly workspace: Workspace
   private container: HTMLElement | null = null
   private viewInstance: View | null = null
+  private navigationBack: ViewState[] = []
+  private navigationForward: ViewState[] = []
 
   constructor(workspace: Workspace, id: string) {
     this.workspace = workspace
@@ -1243,6 +1279,44 @@ export class WorkspaceLeaf {
 
   setViewState(viewState: ViewState): void {
     this.workspace.updateLeafView(this.id, viewState)
+  }
+
+  /** 在当前 leaf 中打开新内容，并记录可前进/后退的文件历史。 */
+  navigate(viewState: ViewState): void {
+    const current = this.getViewState()
+    if (current && sameViewState(current, viewState)) return
+    if (current && filePathOfViewState(current) !== null) {
+      this.navigationBack.push(current)
+      if (this.navigationBack.length > 100) this.navigationBack.shift()
+    }
+    this.navigationForward = []
+    this.setViewState(viewState)
+  }
+
+  canGoBack(): boolean {
+    return this.navigationBack.length > 0
+  }
+
+  canGoForward(): boolean {
+    return this.navigationForward.length > 0
+  }
+
+  goBack(): boolean {
+    const previous = this.navigationBack.pop()
+    const current = this.getViewState()
+    if (!previous || !current) return false
+    this.navigationForward.push(current)
+    this.setViewState(previous)
+    return true
+  }
+
+  goForward(): boolean {
+    const next = this.navigationForward.pop()
+    const current = this.getViewState()
+    if (!next || !current) return false
+    this.navigationBack.push(current)
+    this.setViewState(next)
+    return true
   }
 
   /** 保存当前 View 自己解释的数据，不改变 type 和 title。 */
@@ -1328,6 +1402,20 @@ export class WorkspaceLeaf {
   }
 }
 
+function filePathOfViewState(viewState: ViewState): string | null {
+  const state = viewState.state
+  if (!state || typeof state !== 'object') return null
+  const path = (state as { path?: unknown }).path
+  return typeof path === 'string' && path !== '' ? path : null
+}
+
+function sameViewState(left: ViewState, right: ViewState): boolean {
+  return (
+    left.type === right.type &&
+    filePathOfViewState(left) === filePathOfViewState(right)
+  )
+}
+
 // =====================================================================
 // 入口 — 状态创建与 DOM 挂载分离，让插件先完成全部注册。
 // =====================================================================
@@ -1339,6 +1427,6 @@ export function createWorkspace(storage: StorageLike): Workspace {
 export function mountWorkspace(
   workspace: Workspace,
   container: HTMLElement,
-): void {
-  mountLayout(workspace, container)
+): () => void {
+  return mountLayout(workspace, container)
 }

@@ -6,47 +6,25 @@ import {
 } from '@codemirror/view'
 import { EditorSelection, RangeSetBuilder, StateField } from '@codemirror/state'
 import type { EditorState } from '@codemirror/state'
-import { parseYamlSubset } from '../../../../metadata/parseFrontmatter.ts'
-
-interface FrontmatterRange {
-  blockFrom: number
-  blockTo: number
-  yamlFrom: number
-  yamlTo: number
-}
-
-export function detectFrontmatter(state: EditorState): FrontmatterRange | null {
-  if (state.doc.lines < 3) return null
-  const firstLine = state.doc.line(1)
-  if (firstLine.text.trim() !== '---') return null
-  for (let i = 2; i <= Math.min(state.doc.lines, 100); i++) {
-    const line = state.doc.line(i)
-    if (line.text.trim() === '---') {
-      return {
-        blockFrom: firstLine.from,
-        blockTo: Math.min(line.to + 1, state.doc.length),
-        yamlFrom: firstLine.to + 1,
-        yamlTo: line.from,
-      }
-    }
-  }
-  return null
-}
+import { frontmatterStateField } from '../../../../lib/cm6/frontmatterState.ts'
 
 class FrontmatterWidget extends WidgetType {
   readonly yaml: string
   readonly yamlFrom: number
   readonly yamlTo: number
+  readonly fields: Record<string, unknown>
 
   constructor(
     yaml: string,
     yamlFrom: number,
     yamlTo: number,
+    fields: Record<string, unknown>,
   ) {
     super()
     this.yaml = yaml
     this.yamlFrom = yamlFrom
     this.yamlTo = yamlTo
+    this.fields = fields
   }
 
   eq(other: FrontmatterWidget) {
@@ -56,8 +34,6 @@ class FrontmatterWidget extends WidgetType {
   }
 
   toDOM(view: EditorView): HTMLElement {
-    const parsed = parseYamlSubset(this.yaml)
-
     const wrapper = document.createElement('div')
     wrapper.className = 'cm-frontmatter-widget'
 
@@ -121,7 +97,7 @@ class FrontmatterWidget extends WidgetType {
     })
     wrapper.appendChild(addBtn)
 
-    for (const [key, value] of Object.entries(parsed)) {
+    for (const [key, value] of Object.entries(this.fields)) {
       const isArray = Array.isArray(value)
       addRow(
         key,
@@ -154,7 +130,8 @@ class AddFrontmatterWidget extends WidgetType {
 }
 
 function buildFrontmatterDecos(state: EditorState): DecorationSet {
-  const fm = detectFrontmatter(state)
+  const frontmatter = state.field(frontmatterStateField)
+  const fm = frontmatter.range
   if (!fm) {
     const builder = new RangeSetBuilder<Decoration>()
     builder.add(0, 0, Decoration.widget({ widget: new AddFrontmatterWidget(), block: true, side: -1 }))
@@ -164,13 +141,17 @@ function buildFrontmatterDecos(state: EditorState): DecorationSet {
   const { from: selFrom, to: selTo } = state.selection.main
   if (selFrom < fm.blockTo && selTo >= fm.blockFrom) return Decoration.none
 
-  const yaml = state.doc.sliceString(fm.yamlFrom, fm.yamlTo)
   const builder = new RangeSetBuilder<Decoration>()
   builder.add(
     fm.blockFrom,
     fm.blockTo,
     Decoration.replace({
-      widget: new FrontmatterWidget(yaml, fm.yamlFrom, fm.yamlTo),
+      widget: new FrontmatterWidget(
+        frontmatter.yaml,
+        fm.yamlFrom,
+        fm.yamlTo,
+        frontmatter.fields,
+      ),
       block: true,
     }),
   )

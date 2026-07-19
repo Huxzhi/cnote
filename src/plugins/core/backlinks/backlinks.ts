@@ -1,14 +1,14 @@
-import { View } from '../../../components/View.ts'
+import { ItemView } from '../../../components/ItemView.ts'
 import { basename } from '../../../vault/vault.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
 import { Plugin } from '../../plugins.ts'
 
-export class BacklinksView extends View {
+export class BacklinksView extends ItemView {
   private activePath: string | null = null
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
-    this.containerEl.className = 'workspace-view backlinks-view'
+    this.contentEl.className = 'workspace-view-content backlinks-view'
     this.updateActivePath(this.app.workspace.activeLeaf)
     this.register(this.app.workspace.on('active-leaf-change', (active) => {
       if (this.updateActivePath(active)) this.render()
@@ -29,7 +29,7 @@ export class BacklinksView extends View {
   }
 
   private render(): void {
-    const el = this.containerEl
+    const el = this.contentEl
     el.innerHTML = ''
     const path = this.activePath
     if (!path) {

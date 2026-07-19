@@ -1,14 +1,15 @@
 import { markdown } from '@codemirror/lang-markdown'
 import { EditorState } from '@codemirror/state'
 import { GFM } from '@lezer/markdown'
-import type { ListItem, WikiLinkInfo } from './types.ts'
-import { inlineTagsField } from '../plugins/core/editor/cm6/inlineTagsField.ts'
-import { listsField } from '../plugins/core/editor/cm6/listsField.ts'
-import { outLinksField } from '../plugins/core/editor/cm6/outLinksField.ts'
+import type { ListItem, WikiLinkInfo } from '../../metadata/types.ts'
+import { inlineTagsField } from './inlineTagsField.ts'
+import { listsField } from './listsField.ts'
+import { outLinksField } from './outLinksField.ts'
 import {
   wikiEmbedParser,
   wikiLinkParser,
-} from '../plugins/core/editor/cm6/wikiLinkParser.ts'
+} from './wikiLinkParser.ts'
+import { matchCodeLanguage } from './codeLanguages.ts'
 
 export interface ParseResult {
   outLinks: WikiLinkInfo[]
@@ -20,13 +21,14 @@ export interface MarkdownParser {
   parse(content: string): ParseResult
 }
 
-export interface MarkdownEditorApi {
-  parseMarkdown(content: string): ParseResult
-  parseFromState(state: EditorState): ParseResult
-  createParser(): MarkdownParser
-}
-
 export const markdownSyntaxExtension = markdown({
+  extensions: [GFM, wikiLinkParser, wikiEmbedParser],
+})
+
+// 只给交互式编辑器启用嵌套语言。MetadataCache 使用上面的轻量版本，
+// 扫描整个 Vault 时不会因为代码块而下载语言解析器。
+export const editorMarkdownSyntaxExtension = markdown({
+  codeLanguages: matchCodeLanguage,
   extensions: [GFM, wikiLinkParser, wikiEmbedParser],
 })
 

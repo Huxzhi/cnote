@@ -3,14 +3,10 @@ import type { OrderedExcalidrawElement } from '@excalidraw/excalidraw/element/ty
 import type { AppState, BinaryFiles } from '@excalidraw/excalidraw/types'
 import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { ItemView } from '../../components/ItemView.ts'
+import { EditableFileView } from '../../components/FileView.ts'
 import { Notice } from '../../components/Notice.ts'
 import type { WorkspaceLeaf } from '../../workspace/workspace.ts'
 import { parseExcalidrawDocument } from './excalidrawDocument.ts'
-
-interface ExcalidrawLeafState {
-  path: string
-}
 
 interface ExcalidrawScene {
   type: 'excalidraw'
@@ -21,12 +17,12 @@ interface ExcalidrawScene {
   files?: BinaryFiles
 }
 
-export class ExcalidrawView extends ItemView {
+export class ExcalidrawView extends EditableFileView {
   private readonly editorEl: HTMLElement
   private readonly messageEl: HTMLElement
   private root: Root | null = null
   private path = ''
-  private loadVersion = 0
+  private sceneLoadVersion = 0
   private saveTimer: number | null = null
   private serializedScene: string | null = null
   private saveErrorNotice: Notice | null = null
@@ -35,44 +31,40 @@ export class ExcalidrawView extends ItemView {
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
-    this.containerEl.className = 'workspace-view excalidraw-view'
+    this.contentEl.className = 'workspace-view-content excalidraw-view'
     this.editorEl = document.createElement('div')
     this.editorEl.className = 'excalidraw-view__editor'
     this.messageEl = document.createElement('div')
     this.messageEl.className = 'excalidraw-view__message'
-    this.containerEl.append(this.editorEl, this.messageEl)
+    this.contentEl.append(this.editorEl, this.messageEl)
   }
 
   getViewType(): string {
     return 'excalidraw'
   }
 
-  setState(state: unknown): void {
-    const path = (state as ExcalidrawLeafState | null)?.path
-    if (typeof path !== 'string' || path === '') {
-      this.showMessage('无效的 Excalidraw 文件路径')
-      return
-    }
-    void this.load(path)
+  protected onLoadFile(file: string): void {
+    void this.load(file)
   }
 
-  getState(): unknown {
-    return { path: this.path }
+  protected override onFileError(message: string): void {
+    this.showMessage(message)
   }
 
   onClose(): void {
-    this.loadVersion++
+    this.sceneLoadVersion++
     this.cancelSaveTimer()
     void this.save()
+    super.onClose()
     this.root?.unmount()
     this.root = null
   }
 
   private async load(path: string): Promise<void> {
-    const version = ++this.loadVersion
+    const version = ++this.sceneLoadVersion
     this.cancelSaveTimer()
     await this.save()
-    if (version !== this.loadVersion) return
+    if (version !== this.sceneLoadVersion) return
     this.serializedScene = null
     this.path = path
     const vault = this.app.getVault()
@@ -87,13 +79,13 @@ export class ExcalidrawView extends ItemView {
       scene = parseScene(document.sceneJson)
       this.serializeDocument = document.serialize
     } catch (error) {
-      if (version === this.loadVersion) {
+      if (version === this.sceneLoadVersion) {
         const detail = error instanceof Error ? error.message : String(error)
         this.showMessage(`无法打开 Excalidraw 文件: ${detail}`)
       }
       return
     }
-    if (version !== this.loadVersion) return
+    if (version !== this.sceneLoadVersion) return
 
     this.hideMessage()
     this.root ??= createRoot(this.editorEl)
@@ -111,7 +103,7 @@ export class ExcalidrawView extends ItemView {
           appState: AppState,
           files: BinaryFiles,
         ) => {
-          if (version !== this.loadVersion) return
+          if (version !== this.sceneLoadVersion) return
           this.serializedScene = serializeAsJSON(
             elements,
             appState,
@@ -167,6 +159,10 @@ export class ExcalidrawView extends ItemView {
       const detail = error instanceof Error ? error.message : String(error)
       this.showSaveError(`保存 Excalidraw 失败：${detail}`)
     }
+  }
+
+  isDirty(): boolean {
+    return this.serializedScene !== null
   }
 
   private showSaveError(message: string): void {

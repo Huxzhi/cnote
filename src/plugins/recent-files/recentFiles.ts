@@ -1,29 +1,44 @@
-import { View } from '../../components/View.ts'
+import { ItemView } from '../../components/ItemView.ts'
+import { basename, dirname } from '../../vault/vault.ts'
 import type { WorkspaceLeaf } from '../../workspace/workspace.ts'
 import { Plugin } from '../plugins.ts'
 
-export class RecentFilesView extends View {
+export class RecentFilesView extends ItemView {
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
-    this.containerEl.className = 'workspace-view recent-files'
-    const el = this.containerEl
+    this.contentEl.className = 'workspace-view-content recent-files'
+    const el = this.contentEl
+    const listEl = document.createElement('div')
+    listEl.className = 'recent-files__list'
+    el.appendChild(listEl)
 
     const render = () => {
-      el.innerHTML = ''
-      const recent = this.app.getPluginApi<RecentFilesApi>('recent-files')?.getPaths() ?? []
+      listEl.replaceChildren()
+      const recent =
+        this.app.getPluginApi<RecentFilesApi>('recent-files')?.getPaths() ?? []
       if (recent.length === 0) {
-        el.textContent = '还没有打开过文件'
-        el.classList.add('recent-files--empty')
+        listEl.textContent = '还没有打开过文件'
+        listEl.classList.add('recent-files__list--empty')
         return
       }
-      el.classList.remove('recent-files--empty')
+      listEl.classList.remove('recent-files__list--empty')
       for (const path of recent) {
         const row = document.createElement('div')
         row.className = 'recent-files__row'
-        row.textContent = path
         row.title = path
+        const directory = dirname(path)
+        if (directory !== '') {
+          const directoryEl = document.createElement('span')
+          directoryEl.className = 'recent-files__directory'
+          directoryEl.textContent = directory
+          row.appendChild(directoryEl)
+        }
+        const filenameEl = document.createElement('span')
+        filenameEl.className = 'recent-files__filename'
+        filenameEl.textContent = `/${basename(path)}`
+        row.appendChild(filenameEl)
         row.addEventListener('click', () => this.app.openFile(path))
-        el.appendChild(row)
+        listEl.appendChild(row)
       }
     }
 
@@ -35,7 +50,6 @@ export class RecentFilesView extends View {
   getViewType(): string {
     return 'recent-files'
   }
-
 }
 
 export interface RecentFilesApi {

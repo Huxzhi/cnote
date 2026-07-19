@@ -6,7 +6,7 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from '@codemirror/view'
-import { listsField } from './listsField.ts'
+import { listsField } from '../../../../lib/cm6/listsField.ts'
 import type { ListItem } from '../../../../metadata/types.ts'
 
 /** 渲染插件自有的语义映射：signifier → 整行背景 class。解析层不涉及含义。 */
@@ -22,7 +22,9 @@ export const SIGNIFIER_CLASS: Record<string, string> = {
 export function buildLineClassMap(items: ListItem[]): Map<number, string> {
   const map = new Map<number, string>()
   for (const it of items) {
-    const cls = it.signifier ? SIGNIFIER_CLASS[it.signifier] : undefined
+    const cls = it.kind === 'bujo' && it.signifier
+      ? SIGNIFIER_CLASS[it.signifier]
+      : undefined
     if (cls) map.set(it.line, cls)
   }
   return map

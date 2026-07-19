@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { EditorState } from '@codemirror/state'
+import {
+  frontmatterStateField,
+} from '../src/lib/cm6/frontmatterState.ts'
+import {
+  frontmatterSaveSync,
+  managedFrontmatterChanges,
+} from '../src/plugins/core/editor/cm6/frontmatterSave.ts'
+import { dateFromFilePrefix } from '../src/metadata/fileDate.ts'
+
+const now = new Date(2026, 6, 19, 16, 30)
+
+function stateWithFrontmatter(doc, anchor = 0) {
+  return EditorState.create({
+    doc,
+    selection: { anchor },
+    extensions: [frontmatterStateField],
+  })
+}
+
+test('frontmatterStateField exposes parsed values and source ranges', () => {
+  const state = stateWithFrontmatter(
+    '---\ntitle: Note\nupdated: old\ntags:\n  - one\n---\nBody',
+  )
+  const frontmatter = state.field(frontmatterStateField)
+  assert.equal(frontmatter.fields.title, 'Note')
+  assert.deepEqual(frontmatter.fields.tags, ['one'])
+  assert.equal(
+    state.sliceDoc(
+      frontmatter.fieldRanges.get('updated').from,
+      frontmatter.fieldRanges.get('updated').to,
+    ),
+    'updated: old',
+  )
+})
+
+test('managed frontmatter changes update CM state and preserve the body cursor', () => {
+  const doc = '---\ntitle: Note\nupdated: old\n---\nBody text'
+  const state = stateWithFrontmatter(doc, doc.indexOf('text'))
+  const transaction = state.update({
+    changes: managedFrontmatterChanges(
+      state,
+      '20260720 Note.md',
+      now,
+    ),
+    annotations: frontmatterSaveSync.of(true),
+  })
+  const next = transaction.state
+  assert.equal(next.selection.main.head, next.doc.toString().indexOf('text'))
+  assert.match(next.doc.toString(), /created: 2026-07-19T16:30/)
+  assert.match(next.doc.toString(), /updated: 2026-07-19T16:30/)
+  assert.match(next.doc.toString(), /dated: 2026-07-20/)
+  assert.equal(transaction.annotation(frontmatterSaveSync), true)
+})
+
+test('managed frontmatter changes create a block in an unadorned document', () => {
+  const state = stateWithFrontmatter('Body', 4)
+  const next = state.update({
+    changes: managedFrontmatterChanges(state, 'Note.md', now),
+  }).state
+  assert.equal(
+    next.doc.toString(),
+    '---\ncreated: 2026-07-19T16:30\nupdated: 2026-07-19T16:30\n---\n\nBody',
+  )
+  assert.equal(next.selection.main.head, next.doc.length)
+})
+
+test('date prefixes accept dashed and compact forms and reject invalid dates', () => {
+  assert.equal(dateFromFilePrefix('2026-07-20 daily.md'), '2026-07-20')
+  assert.equal(dateFromFilePrefix('folder/20260720.md'), '2026-07-20')
+  assert.equal(dateFromFilePrefix('2026-02-30.md'), null)
+  assert.equal(dateFromFilePrefix('note-20260720.md'), null)
+})

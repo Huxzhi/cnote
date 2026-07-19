@@ -8,4 +8,8 @@ import './workspace/layout.css'
 const appRoot = document.querySelector<HTMLDivElement>('#app')!
 const app = new App(appRoot)
 
+// 仅供本地开发时在浏览器控制台检查 workspace、metadata 等运行状态。
+// import.meta.env.DEV 在生产构建中为 false，整个分支会被构建器移除。
+if (import.meta.env.DEV) Object.assign(window, { cnoteApp: app })
+
 void app.start()

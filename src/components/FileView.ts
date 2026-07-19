@@ -1,0 +1,149 @@
+import { ItemView } from './ItemView.ts'
+import type { WorkspaceLeaf } from '../workspace/workspace.ts'
+import {
+  ChevronLeft,
+  ChevronRight,
+  createElement as createLucideElement,
+  type IconNode,
+} from 'lucide'
+
+/**
+ * 与 vault 中单个文件关联的视图。
+ * cnote 当前以相对路径标识文件；以后引入 TFile 时只需替换 file 的类型。
+ */
+export abstract class FileView extends ItemView {
+  override readonly navigation = true
+  file: string | null = null
+  allowNoFile = false
+  private loadVersion = 0
+  private readonly backButton: HTMLButtonElement
+  private readonly forwardButton: HTMLButtonElement
+  private readonly pathEl: HTMLElement
+
+  constructor(leaf: WorkspaceLeaf) {
+    super(leaf)
+    this.containerEl.className =
+      'workspace-view workspace-item-view workspace-file-view'
+    const navigationEl = document.createElement('div')
+    navigationEl.className = 'file-view-navigation'
+    this.backButton = createNavigationButton('后退', ChevronLeft)
+    this.forwardButton = createNavigationButton('前进', ChevronRight)
+    this.pathEl = document.createElement('div')
+    this.pathEl.className = 'file-view-navigation__path'
+    this.backButton.addEventListener('click', () => leaf.goBack())
+    this.forwardButton.addEventListener('click', () => leaf.goForward())
+    navigationEl.append(this.backButton, this.forwardButton, this.pathEl)
+    this.containerEl.insertBefore(navigationEl, this.contentEl)
+    this.updateNavigationButtons()
+  }
+
+  override setState(state: unknown): void {
+    const path = filePathFromState(state)
+    if (path === null && !this.allowNoFile) {
+      void this.openFile(null)
+      this.onFileError('无效的文件路径')
+      this.updateNavigationButtons()
+      return
+    }
+    void this.openFile(path)
+    this.updateNavigationButtons()
+  }
+
+  override getState(): unknown {
+    return this.file === null ? {} : { path: this.file }
+  }
+
+  protected async openFile(file: string | null): Promise<void> {
+    if (file === this.file) return
+    const version = ++this.loadVersion
+    const previous = this.file
+    if (previous !== null) await this.onUnloadFile(previous)
+    if (version !== this.loadVersion) return
+    this.file = file
+    this.updateNavigationButtons()
+    if (file !== null) await this.onLoadFile(file)
+  }
+
+  protected reloadFile(): void {
+    const file = this.file
+    if (file !== null) void this.onLoadFile(file)
+  }
+
+  protected abstract onLoadFile(file: string): void | Promise<void>
+
+  protected onUnloadFile(_file: string): void | Promise<void> {}
+
+  protected onFileError(_message: string): void {}
+
+  override onClose(): void {
+    this.loadVersion++
+    const file = this.file
+    if (file !== null) void this.onUnloadFile(file)
+    this.file = null
+  }
+
+  private updateNavigationButtons(): void {
+    this.backButton.disabled = !this.leaf.canGoBack()
+    this.forwardButton.disabled = !this.leaf.canGoForward()
+    this.renderPath(this.file ?? '')
+  }
+
+  private renderPath(path: string): void {
+    this.pathEl.replaceChildren()
+    this.pathEl.title = path
+    if (path === '') return
+    const parts = path.split('/')
+    let current = ''
+    parts.forEach((part, index) => {
+      if (index > 0) {
+        const separator = document.createElement('span')
+        separator.className = 'file-view-navigation__separator'
+        separator.textContent = '/'
+        this.pathEl.appendChild(separator)
+      }
+      current = current === '' ? part : `${current}/${part}`
+      if (index === parts.length - 1) {
+        const file = document.createElement('span')
+        file.className = 'file-view-navigation__filename'
+        file.textContent = part
+        this.pathEl.appendChild(file)
+        return
+      }
+      const folderPath = current
+      const folder = document.createElement('button')
+      folder.type = 'button'
+      folder.className = 'file-view-navigation__folder'
+      folder.textContent = part
+      folder.title = `在文件浏览器中显示 ${folderPath}`
+      folder.addEventListener('click', () => {
+        this.app.workspace.revealFile(folderPath)
+      })
+      this.pathEl.appendChild(folder)
+    })
+  }
+}
+
+function createNavigationButton(
+  label: string,
+  icon: IconNode,
+): HTMLButtonElement {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'file-view-navigation__button'
+  button.title = label
+  button.setAttribute('aria-label', label)
+  button.appendChild(createLucideElement(icon))
+  return button
+}
+
+function filePathFromState(state: unknown): string | null {
+  if (!state || typeof state !== 'object') return null
+  const path = (state as { path?: unknown }).path
+  return typeof path === 'string' && path !== '' ? path : null
+}
+
+/** 绑定文件且可以显式保存的视图。 */
+export abstract class EditableFileView extends FileView {
+  abstract save(): void | Promise<void>
+  abstract isDirty(): boolean
+}
