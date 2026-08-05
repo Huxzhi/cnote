@@ -245,6 +245,12 @@ function makeWs() {
 
 function makeView(leaf, hooks = {}) {
   return new (class extends View {
+    getState() {
+      return hooks.getState?.() ?? leaf.getViewData()
+    }
+    getCachePolicy() {
+      return hooks.cachePolicy ?? super.getCachePolicy()
+    }
     setState(state) {
       hooks.setState?.(state)
     }
@@ -286,6 +292,26 @@ test('createLeaf default: appended to main active group and activated; emits act
     state: { f: 'a' },
   })
   assert.deepEqual(events, [id])
+})
+
+test('createLeaf can target an explicit tabs position or split edge', () => {
+  const { ws } = makeWs()
+  const tabs = findFirstTabs(ws.getRegionState('left').root)
+  const inserted = ws.createLeaf(
+    { type: 'tool', title: 'inserted' },
+    { tabsId: tabs.id, index: 1 },
+  )
+  assert.equal(
+    findFirstTabs(ws.getRegionState('left').root).children[1].id,
+    inserted,
+  )
+
+  const split = ws.createLeaf(
+    { type: 'tool', title: 'split' },
+    { tabsId: tabs.id, split: 'right' },
+  )
+  assert.equal(ws.getRegionState('left').root.type, 'split')
+  assert.ok(findLeaf(ws.getRegionState('left').root, split))
 })
 
 test('createLeaf target {region} and {split}', () => {
@@ -435,6 +461,64 @@ test('getOrCreateViewInstance: lazy, cached, calls setState, null when unregiste
 
   const phId = findFirstTabs(ws.getRegionState('left').root).children[0].id
   assert.equal(ws.getOrCreateViewInstance(phId), null)
+})
+
+test('view runtime moves through deferred, active, and cached states', () => {
+  const { ws } = makeWs()
+  ws.registerView('tool', (leaf) => makeView(leaf))
+  const first = ws.createLeaf({ type: 'tool', title: 'first' })
+  assert.equal(ws.getViewRuntimeState(first), 'deferred')
+
+  ws.getOrCreateViewInstance(first)
+  assert.equal(ws.getViewRuntimeState(first), 'active')
+
+  ws.createLeaf({ type: 'tool', title: 'second' })
+  assert.equal(ws.getViewRuntimeState(first), 'cached')
+})
+
+test('LRU eviction snapshots state before returning a view to deferred', () => {
+  const { ws, storage } = makeWs()
+  ws.setViewCacheLimit(0)
+  ws.registerView('editor', (leaf) =>
+    makeView(leaf, {
+      cachePolicy: 'lru',
+      getState: () => ({ cursor: 7 }),
+    }),
+  )
+  const first = ws.createLeaf({
+    type: 'editor',
+    title: 'first',
+    state: { cursor: 0 },
+  })
+  ws.getOrCreateViewInstance(first)
+  ws.createLeaf({ type: 'editor', title: 'second' })
+
+  assert.equal(ws.getViewRuntimeState(first), 'deferred')
+  assert.deepEqual(ws.getLeafById(first).view.state, { cursor: 7 })
+  assert.deepEqual(new Workspace(storage).getLeafById(first).view.state, {
+    cursor: 7,
+  })
+})
+
+test('destroy-on-deactivate snapshots and destroys immediately', () => {
+  const { ws } = makeWs()
+  let closed = 0
+  ws.registerView('heavy', (leaf) =>
+    makeView(leaf, {
+      cachePolicy: 'destroy-on-deactivate',
+      getState: () => ({ page: 3 }),
+      onClose: () => {
+        closed += 1
+      },
+    }),
+  )
+  const first = ws.createLeaf({ type: 'heavy', title: 'first' })
+  ws.getOrCreateViewInstance(first)
+  ws.createLeaf({ type: 'heavy', title: 'second' })
+
+  assert.equal(closed, 1)
+  assert.equal(ws.getViewRuntimeState(first), 'deferred')
+  assert.deepEqual(ws.getLeafById(first).view.state, { page: 3 })
 })
 
 test('view activation follows the active tab without creating hidden views', () => {

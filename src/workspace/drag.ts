@@ -1,17 +1,19 @@
 import type { Workspace, TabsNode, SplitNode, RegionKind, SidebarKind, Edge } from './workspace.ts';
 import { clamp, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from './workspace.ts';
+import {
+  clearDragSession,
+  setDragPayload,
+  type DragPayload,
+  type DropIntent,
+  type DropRouter,
+} from '../drag/drag.ts';
 
 // =====================================================================
 // 拖动交互 — tab 拖拽（分屏/重排/跨组）与指针拖动（分屏把手/侧栏拖宽）。
 // 只翻译手势并提交到 Workspace，不做常规渲染；DOM 结构由 views.ts 搭建。
 // =====================================================================
 
-const DRAG_MIME = 'application/x-cnote-leaf';
 const MIN_PANE_FRACTION = 0.1;
-
-interface DragPayload {
-  leafId: string;
-}
 
 const draggableTabs = new WeakSet<HTMLElement>();
 
@@ -22,111 +24,168 @@ export function makeTabDraggable(tabEl: HTMLElement, leafId: string): void {
   draggableTabs.add(tabEl);
   tabEl.draggable = true;
   tabEl.addEventListener('dragstart', (e) => {
-    e.dataTransfer?.setData(DRAG_MIME, JSON.stringify({ leafId }));
-    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+    if (!e.dataTransfer) return;
+    setDragPayload(e.dataTransfer, { kind: 'leaf', leafId }, tabEl);
+    e.dataTransfer.effectAllowed = 'move';
   });
+  tabEl.addEventListener('dragend', clearDragSession);
 }
 
 // 标签条落点：插入线指示 + 组内重排 / 跨组移动
-export function attachStripDropTarget(ws: Workspace, strip: HTMLElement, node: TabsNode): void {
+export function attachStripDropTarget(
+  router: DropRouter,
+  ws: Workspace,
+  strip: HTMLElement,
+  node: TabsNode,
+): void {
   const insertionLine = document.createElement('div');
   insertionLine.className = 'pane-tabs__insertion-line';
   strip.appendChild(insertionLine);
-  let currentInsertIndex: number | null = null;
-
-  strip.addEventListener('dragover', (e) => {
-    if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
-    e.preventDefault();
-    const tabEls = Array.from(strip.querySelectorAll<HTMLElement>('.pane-tabs__tab'));
-    let index = tabEls.length;
-    for (let i = 0; i < tabEls.length; i++) {
-      const rect = tabEls[i].getBoundingClientRect();
-      if (e.clientX < rect.left + rect.width / 2) {
-        index = i;
-        break;
+  router.register(strip, {
+    accepts: isWorkspacePayload,
+    resolve(event): DropIntent {
+      return {
+        kind: 'insert-tab',
+        tabsId: node.id,
+        index: tabInsertIndex(strip, event.clientX),
+      };
+    },
+    preview(intent) {
+      if (intent?.kind !== 'insert-tab') {
+        insertionLine.style.display = 'none';
+        return;
       }
-    }
-    currentInsertIndex = index;
-    insertionLine.style.display = 'block';
-    const stripRect = strip.getBoundingClientRect();
-    let x: number;
-    if (tabEls.length === 0) x = 0;
-    else if (index >= tabEls.length) x = tabEls[tabEls.length - 1].getBoundingClientRect().right - stripRect.left;
-    else x = tabEls[index].getBoundingClientRect().left - stripRect.left;
-    insertionLine.style.left = `${x}px`;
-  });
-
-  strip.addEventListener('dragleave', () => {
-    insertionLine.style.display = 'none';
-  });
-
-  strip.addEventListener('drop', (e) => {
-    if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
-    e.preventDefault();
-    insertionLine.style.display = 'none';
-    const raw = e.dataTransfer.getData(DRAG_MIME);
-    if (raw && currentInsertIndex !== null) {
-      const payload = JSON.parse(raw) as DragPayload;
-      ws.moveLeaf(payload.leafId, node.id, currentInsertIndex);
-    }
-    currentInsertIndex = null;
+      const tabEls = tabElements(strip);
+      const stripRect = strip.getBoundingClientRect();
+      const index = intent.index;
+      let x: number;
+      if (tabEls.length === 0) x = 0;
+      else if (index >= tabEls.length)
+        x = tabEls[tabEls.length - 1].getBoundingClientRect().right - stripRect.left;
+      else x = tabEls[index].getBoundingClientRect().left - stripRect.left;
+      insertionLine.style.display = 'block';
+      insertionLine.style.left = `${x}px`;
+    },
+    drop(intent, payload) {
+      if (intent.kind !== 'insert-tab') return;
+      if (payload.kind === 'leaf')
+        ws.moveLeaf(payload.leafId, node.id, intent.index);
+      else if (payload.kind === 'view-type')
+        ws.createLeaf(
+          {
+            type: payload.viewType,
+            title: payload.title,
+            state: payload.state,
+          },
+          { tabsId: node.id, index: intent.index },
+        );
+    },
   });
 }
 
 // 内容区落点：边缘 25% 分带 → 分屏；中央 → 并入该组末尾
-export function attachContentDropTarget(ws: Workspace, content: HTMLElement, node: TabsNode): void {
+export function attachContentDropTarget(
+  router: DropRouter,
+  ws: Workspace,
+  content: HTMLElement,
+  node: TabsNode,
+): void {
   const overlay = document.createElement('div');
   overlay.className = 'pane-tabs__drop-overlay';
   content.appendChild(overlay);
-  let currentEdge: Edge | null = null;
-
-  content.addEventListener('dragover', (e) => {
-    if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
-    e.preventDefault();
-    const rect = content.getBoundingClientRect();
-    const relX = (e.clientX - rect.left) / rect.width;
-    const relY = (e.clientY - rect.top) / rect.height;
-    currentEdge =
-      relY < 0.25 ? 'top' : relY > 0.75 ? 'bottom' : relX < 0.25 ? 'left' : relX > 0.75 ? 'right' : null;
-    overlay.style.display = 'block';
-    switch (currentEdge) {
-      case 'top':
-        overlay.style.inset = '0 0 75% 0';
-        break;
-      case 'bottom':
-        overlay.style.inset = '75% 0 0 0';
-        break;
-      case 'left':
-        overlay.style.inset = '0 75% 0 0';
-        break;
-      case 'right':
-        overlay.style.inset = '0 0 0 75%';
-        break;
-      default:
-        overlay.style.inset = '0';
-    }
-  });
-
-  content.addEventListener('dragleave', () => {
-    overlay.style.display = 'none';
-  });
-
-  content.addEventListener('drop', (e) => {
-    if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
-    e.preventDefault();
-    overlay.style.display = 'none';
-    const raw = e.dataTransfer.getData(DRAG_MIME);
-    if (raw) {
-      const payload = JSON.parse(raw) as DragPayload;
-      if (currentEdge === null) {
-        // 中央落点 = 并入该组末尾（同组内等价于移到最后）
-        ws.moveLeaf(payload.leafId, node.id, node.children.length);
-      } else {
-        ws.splitLeaf(payload.leafId, node.id, currentEdge);
+  router.register(content, {
+    accepts: isWorkspacePayload,
+    resolve(event): DropIntent {
+      const edge = contentDropEdge(content, event.clientX, event.clientY);
+      return edge
+        ? { kind: 'split-pane', tabsId: node.id, edge }
+        : {
+            kind: 'insert-tab',
+            tabsId: node.id,
+            index: node.children.length,
+          };
+    },
+    preview(intent) {
+      if (!intent) {
+        overlay.style.display = 'none';
+        return;
       }
-    }
-    currentEdge = null;
+      overlay.style.display = 'block';
+      const edge = intent.kind === 'split-pane' ? intent.edge : null;
+      switch (edge) {
+        case 'top':
+          overlay.style.inset = '0 0 75% 0';
+          break;
+        case 'bottom':
+          overlay.style.inset = '75% 0 0 0';
+          break;
+        case 'left':
+          overlay.style.inset = '0 75% 0 0';
+          break;
+        case 'right':
+          overlay.style.inset = '0 0 0 75%';
+          break;
+        default:
+          overlay.style.inset = '0';
+      }
+    },
+    drop(intent, payload) {
+      if (payload.kind === 'leaf') {
+        if (intent.kind === 'split-pane')
+          ws.splitLeaf(payload.leafId, node.id, intent.edge);
+        else if (intent.kind === 'insert-tab')
+          ws.moveLeaf(payload.leafId, node.id, intent.index);
+      } else if (payload.kind === 'view-type') {
+        const options = {
+          type: payload.viewType,
+          title: payload.title,
+          state: payload.state,
+        };
+        if (intent.kind === 'split-pane')
+          ws.createLeaf(options, { tabsId: node.id, split: intent.edge });
+        else if (intent.kind === 'insert-tab')
+          ws.createLeaf(options, { tabsId: node.id, index: intent.index });
+      }
+    },
   });
+}
+
+function isWorkspacePayload(payload: DragPayload): boolean {
+  return payload.kind === 'leaf' || payload.kind === 'view-type';
+}
+
+function tabElements(strip: HTMLElement): HTMLElement[] {
+  return Array.from(
+    strip.querySelectorAll<HTMLElement>('.pane-tabs__tab'),
+  );
+}
+
+function tabInsertIndex(strip: HTMLElement, clientX: number): number {
+  const tabs = tabElements(strip);
+  for (let i = 0; i < tabs.length; i++) {
+    const rect = tabs[i].getBoundingClientRect();
+    if (clientX < rect.left + rect.width / 2) return i;
+  }
+  return tabs.length;
+}
+
+function contentDropEdge(
+  content: HTMLElement,
+  clientX: number,
+  clientY: number,
+): Edge | null {
+  const rect = content.getBoundingClientRect();
+  const relX = (clientX - rect.left) / rect.width;
+  const relY = (clientY - rect.top) / rect.height;
+  return relY < 0.25
+    ? 'top'
+    : relY > 0.75
+      ? 'bottom'
+      : relX < 0.25
+        ? 'left'
+        : relX > 0.75
+          ? 'right'
+          : null;
 }
 
 // ----- 指针拖动（Pointer Events）-----

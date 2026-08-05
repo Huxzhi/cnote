@@ -6,7 +6,13 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Pin,
+  PinOff,
+  SplitSquareHorizontal,
+  X,
 } from 'lucide'
+import { Menu } from '../components/Menu.ts'
+import { getDropRouter, type DropRouter } from '../drag/drag.ts'
 import {
   attachContentDropTarget,
   attachStripDropTarget,
@@ -16,6 +22,7 @@ import {
 } from './drag.ts'
 import type {
   PaneNode,
+  LeafNode,
   RegionKind,
   SidebarKind,
   SplitNode,
@@ -36,6 +43,7 @@ function icon(node: IconNode): SVGElement {
 
 export function mountLayout(ws: Workspace, container: HTMLElement): () => void {
   container.innerHTML = ''
+  const dropRouter = getDropRouter(container.ownerDocument)
   const shell = div('workspace')
   // body = flex 的控制范围：ribbon / left / main / right 四个并排
   const bodyEl = div('workspace-body')
@@ -56,9 +64,9 @@ export function mountLayout(ws: Workspace, container: HTMLElement): () => void {
     const parts = change?.parts ?? 'all'
     const has = (p: string) => parts === 'all' || parts.includes(p)
     if (has('ribbon')) renderRibbon(ws, ribbonEl, switcher)
-    if (has('left')) renderRegion(ws, leftEl, 'left')
-    if (has('main')) renderRegion(ws, mainEl, 'main')
-    if (has('right')) renderRegion(ws, rightEl, 'right')
+    if (has('left')) renderRegion(dropRouter, ws, leftEl, 'left')
+    if (has('main')) renderRegion(dropRouter, ws, mainEl, 'main')
+    if (has('right')) renderRegion(dropRouter, ws, rightEl, 'right')
     if (has('statusbar')) renderStatusBar(ws, statusEl)
     switcher.render()
   }
@@ -133,6 +141,7 @@ function renderRibbon(
 // =====================================================================
 
 function renderRegion(
+  dropRouter: DropRouter,
   ws: Workspace,
   root: HTMLElement,
   kind: RegionKind,
@@ -146,7 +155,7 @@ function renderRegion(
   const body = div('workspace-region__body')
   // 右侧栏折叠钮放在主区最右上角那个 tab 组的标签条末端（对齐 Obsidian）
   const topRightTabsId = kind === 'main' ? findTopRightTabsId(state.root) : null
-  const pane = renderPane(ws, kind, state.root, topRightTabsId)
+  const pane = renderPane(dropRouter, ws, kind, state.root, topRightTabsId)
   pane.classList.add('pane-split__child')
   pane.style.flexBasis = '100%'
   const tree = div('pane-tree')
@@ -178,17 +187,19 @@ function findTopRightTabsId(node: PaneNode): string {
 // =====================================================================
 
 function renderPane(
+  dropRouter: DropRouter,
   ws: Workspace,
   kind: RegionKind,
   node: PaneNode,
   topRightTabsId: string | null,
 ): HTMLElement {
   return node.type === 'split'
-    ? renderSplit(ws, kind, node, topRightTabsId)
-    : renderTabs(ws, node, node.id === topRightTabsId)
+    ? renderSplit(dropRouter, ws, kind, node, topRightTabsId)
+    : renderTabs(dropRouter, ws, node, node.id === topRightTabsId)
 }
 
 function renderSplit(
+  dropRouter: DropRouter,
   ws: Workspace,
   kind: RegionKind,
   node: SplitNode,
@@ -196,7 +207,7 @@ function renderSplit(
 ): HTMLElement {
   const el = div(`pane-split pane-split--${node.direction}`)
   node.children.forEach((child, index) => {
-    const childEl = renderPane(ws, kind, child, topRightTabsId)
+    const childEl = renderPane(dropRouter, ws, kind, child, topRightTabsId)
     childEl.classList.add('pane-split__child')
     childEl.style.flexBasis = `${node.sizes[index] * 100}%`
     el.appendChild(childEl)
@@ -214,6 +225,7 @@ function renderSplit(
 }
 
 function renderTabs(
+  dropRouter: DropRouter,
   ws: Workspace,
   node: TabsNode,
   showRightToggle: boolean,
@@ -224,16 +236,12 @@ function renderTabs(
   attachHorizontalWheelScroll(strip)
 
   for (const leaf of node.children) {
-    const instance = ws.getOrCreateViewInstance(leaf.id)
-    const tabEl =
-      instance?.tabEl ?? createUnavailableTab(ws, leaf.id, leaf.view.title)
-    instance?.updateTab(leaf.id === node.activeId)
-    tabEl.classList.toggle('pane-tabs__tab--active', leaf.id === node.activeId)
+    const tabEl = createTab(ws, leaf, leaf.id === node.activeId)
     makeTabDraggable(tabEl, leaf.id)
     strip.appendChild(tabEl)
   }
 
-  attachStripDropTarget(ws, strip, node)
+  attachStripDropTarget(dropRouter, ws, strip, node)
 
   const addBtn = document.createElement('button')
   addBtn.type = 'button'
@@ -271,33 +279,83 @@ function renderTabs(
     content.textContent = '没有打开的标签页'
   }
 
-  attachContentDropTarget(ws, content, node)
+  attachContentDropTarget(dropRouter, ws, content, node)
 
   bar.prepend(strip)
   container.append(bar, content)
   return container
 }
 
-/** 未注册类型还没有 View 实例，仅保留可激活、可关闭的降级标签。 */
-function createUnavailableTab(
+/** 标签 chrome 只依赖持久化 Leaf 元数据，不会实例化后台 View。 */
+function createTab(
   ws: Workspace,
-  leafId: string,
-  title: string,
+  leaf: LeafNode,
+  active: boolean,
 ): HTMLElement {
   const tabEl = div('pane-tabs__tab')
+  tabEl.classList.toggle('pane-tabs__tab--active', active)
   const titleEl = document.createElement('span')
-  titleEl.textContent = title
+  titleEl.textContent =
+    ws.getViewOfLeaf(leaf.id)?.getDisplayText() ?? leaf.view.title
   const closeBtn = document.createElement('button')
   closeBtn.type = 'button'
   closeBtn.className = 'pane-tabs__tab-close'
   closeBtn.textContent = '×'
   closeBtn.addEventListener('click', (event) => {
     event.stopPropagation()
-    ws.closeLeaf(leafId)
+    ws.closeLeaf(leaf.id)
   })
-  tabEl.addEventListener('click', () => ws.setActiveLeaf(leafId))
+  tabEl.addEventListener('click', () => ws.setActiveLeaf(leaf.id))
+  tabEl.addEventListener('contextmenu', (event) =>
+    showTabMenu(ws, leaf.id, event),
+  )
   tabEl.append(titleEl, closeBtn)
   return tabEl
+}
+
+function showTabMenu(
+  ws: Workspace,
+  leafId: string,
+  event: MouseEvent,
+): void {
+  const leaf = ws.getOrCreateRuntimeLeaf(leafId)
+  if (!leaf) return
+  const menu = new Menu()
+  menu.addItem((item) =>
+    item
+      .setTitle(leaf.isPinned() ? '取消固定' : '固定标签页')
+      .setIcon(leaf.isPinned() ? PinOff : Pin)
+      .onClick(() => leaf.setPinned(!leaf.isPinned())),
+  )
+  menu.addItem((item) =>
+    item
+      .setTitle('向右分屏')
+      .setIcon(SplitSquareHorizontal)
+      .onClick(() => leaf.split('right')),
+  )
+  leaf.getView()?.populateTabMenu(menu)
+  menu.addSeparator()
+  menu.addItem((item) =>
+    item
+      .setTitle('关闭其他页面')
+      .setDisabled(!leaf.hasOtherTabs())
+      .onClick(() => leaf.closeOtherTabs()),
+  )
+  menu.addItem((item) =>
+    item
+      .setTitle('关闭右侧页面')
+      .setDisabled(!leaf.hasTabsToRight())
+      .onClick(() => leaf.closeTabsToRight()),
+  )
+  menu.addItem((item) =>
+    item
+      .setTitle('关闭')
+      .setIcon(X)
+      .setWarning(true)
+      .onClick(() => leaf.close()),
+  )
+  leaf.buildTabMenu(menu)
+  menu.showAtMouseEvent(event)
 }
 
 // 标签栏超过宽度时启用水平滚动，并把鼠标滚轮事件映射为水平滚动，避免垂直滚动页面。

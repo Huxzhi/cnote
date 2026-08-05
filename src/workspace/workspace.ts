@@ -1,7 +1,7 @@
 import type { IconNode } from 'lucide'
 import type { App } from '../App.ts'
 import type { Menu } from '../components/Menu.ts'
-import type { ViewState } from '../components/View.ts'
+import type { ViewCachePolicy, ViewState } from '../components/View.ts'
 import { View } from '../components/View.ts'
 import { Events } from '../events.ts'
 import { mountLayout } from './layout.ts'
@@ -509,7 +509,11 @@ export interface CreateLeafOptions {
   state?: unknown
 }
 
-export type CreateLeafTarget = { region: RegionKind } | { split: Edge }
+export type CreateLeafTarget =
+  | { region: RegionKind }
+  | { split: Edge }
+  | { tabsId: string; index?: number }
+  | { tabsId: string; split: Edge }
 
 export interface RibbonAction {
   id: string
@@ -535,6 +539,7 @@ export type WorkspaceEvents = {
 }
 
 export type LeafTarget = boolean | 'tab' | 'split'
+export type ViewRuntimeState = 'deferred' | 'active' | 'cached'
 export type LinkOpener = (
   path: string,
   leaf: WorkspaceLeaf,
@@ -549,6 +554,9 @@ export class Workspace extends Events<WorkspaceEvents> {
   private factories = new Map<string, ViewFactory>()
   private leaves = new Map<string, WorkspaceLeaf>()
   private activeViewIds = new Set<string>()
+  private viewLastActive = new Map<string, number>()
+  private viewAccessSequence = 0
+  private cachedViewLimit = 8
   private lastActiveTabs: Record<RegionKind, string | null> = {
     left: null,
     main: null,
@@ -606,7 +614,7 @@ export class Workspace extends Events<WorkspaceEvents> {
       if (this.getLeafById(leafId)?.view.type === type)
         this.destroyInstance(leafId)
     }
-    this.commit(false)
+    this.commit(true)
   }
 
   /** 添加 ribbon 动作；返回移除函数。重复 id 抛错 */
@@ -634,7 +642,10 @@ export class Workspace extends Events<WorkspaceEvents> {
     const leaf = this.getOrCreateRuntimeLeaf(leafId)
     if (!leaf) return null
     const existing = leaf.view
-    if (existing) return existing
+    if (existing) {
+      if (this.isLeafActive(leafId)) this.touchView(leafId)
+      return existing
+    }
     const leafNode = this.getLeafById(leafId)
     if (!leafNode) return null
     const factory = this.factories.get(leafNode.view.type)
@@ -643,17 +654,35 @@ export class Workspace extends Events<WorkspaceEvents> {
     leaf.setView(instance)
     instance.setState(leafNode.view.state)
     instance.onOpen()
+    this.touchView(leafId)
     this.activateInstance(leafId, instance)
     return instance
   }
 
-  private destroyInstance(leafId: string): void {
+  private snapshotViewState(leafId: string): void {
+    const instance = this.leaves.get(leafId)?.view
+    const kind = this.findLeafRegion(leafId)
+    if (!instance || !kind) return
+    if (instance.getState === View.prototype.getState) return
+    try {
+      const ws = getActiveWorkspace(this.root)
+      ws[kind].root = updateLeaf(ws[kind].root, leafId, {
+        state: instance.getState(),
+      })
+    } catch (error) {
+      console.error(`View "${leafId}" state snapshot failed:`, error)
+    }
+  }
+
+  private destroyInstance(leafId: string, snapshot = true): void {
     const leaf = this.leaves.get(leafId)
     const instance = leaf?.view
     if (!instance) return
+    if (snapshot) this.snapshotViewState(leafId)
     if (this.activeViewIds.delete(leafId)) instance.onDeactivate()
     instance.destroy()
     leaf?.setView(null)
+    this.viewLastActive.delete(leafId)
   }
 
   getOrCreateRuntimeLeaf(leafId: string): WorkspaceLeaf | null {
@@ -765,6 +794,28 @@ export class Workspace extends Events<WorkspaceEvents> {
     return this.leaves.get(leafId)?.view ?? null
   }
 
+  getViewRuntimeState(leafId: string): ViewRuntimeState | null {
+    if (!this.getLeafById(leafId)) return null
+    if (!this.getViewOfLeaf(leafId)) return 'deferred'
+    return this.activeViewIds.has(leafId) ? 'active' : 'cached'
+  }
+
+  getViewCachePolicy(leafId: string): ViewCachePolicy | null {
+    return this.getViewOfLeaf(leafId)?.getCachePolicy() ?? null
+  }
+
+  getViewCacheLimit(): number {
+    return this.cachedViewLimit
+  }
+
+  setViewCacheLimit(limit: number): void {
+    if (!Number.isFinite(limit) || limit < 0)
+      throw new Error('View cache limit must be a non-negative number')
+    this.cachedViewLimit = Math.floor(limit)
+    this.enforceViewCacheLimit()
+    this.commit(true, [])
+  }
+
   /** 当前已实例化的视图；用于 session 关闭前完成待处理的持久化工作。 */
   listViewInstances(): View[] {
     return [...this.leaves.values()]
@@ -857,8 +908,36 @@ export class Workspace extends Events<WorkspaceEvents> {
     })
     const ws = getActiveWorkspace(this.root)
     let kind: RegionKind = 'main'
-    if (target && 'region' in target) kind = target.region
-    if (target && 'split' in target) {
+    if (target && 'tabsId' in target) {
+      const targetKind = this.findTabsRegion(target.tabsId)
+      if (!targetKind) throw new Error(`Tabs "${target.tabsId}" does not exist`)
+      kind = targetKind
+      if ('split' in target) {
+        ws[kind].root = splitTabs(
+          ws[kind].root,
+          target.tabsId,
+          target.split,
+          leaf,
+        )
+      } else {
+        const tabs = findTabsNode(ws[kind].root, target.tabsId)!
+        ws[kind].root = insertLeafIntoTabs(
+          ws[kind].root,
+          target.tabsId,
+          leaf,
+          Math.min(target.index ?? tabs.children.length, tabs.children.length),
+        )
+      }
+    } else if (target && 'region' in target) {
+      kind = target.region
+      const tabs = this.activeTabsOf(kind)
+      ws[kind].root = insertLeafIntoTabs(
+        ws[kind].root,
+        tabs.id,
+        leaf,
+        tabs.children.length,
+      )
+    } else if (target && 'split' in target) {
       const tabs = this.activeTabsOf('main')
       ws.main.root = splitTabs(ws.main.root, tabs.id, target.split, leaf)
     } else {
@@ -947,10 +1026,15 @@ export class Workspace extends Events<WorkspaceEvents> {
     const previous = this.getLeafById(leafId)
     if (!previous) return
     const ws = getActiveWorkspace(this.root)
-    ws[kind].root = updateLeaf(ws[kind].root, leafId, patch)
     if (patch.type !== undefined && patch.type !== previous.view.type) {
-      this.destroyInstance(leafId)
-    } else if ('state' in patch) {
+      // 新类型的 state 已由调用方给出，不能用旧 View 的快照覆盖。
+      this.destroyInstance(leafId, false)
+    }
+    ws[kind].root = updateLeaf(ws[kind].root, leafId, patch)
+    if (
+      (patch.type === undefined || patch.type === previous.view.type) &&
+      'state' in patch
+    ) {
       this.leaves.get(leafId)?.view?.setState(patch.state)
     }
     this.commit(true, [kind])
@@ -992,12 +1076,12 @@ export class Workspace extends Events<WorkspaceEvents> {
   // persist=false 用于拖拽过程中的瞬时状态（重渲染但不写 localStorage）。
   // parts 声明本次变更影响的范围，视图层据此做局部重渲染。
   private commit(persist = true, parts: LayoutPart[] | 'all' = 'all'): void {
+    this.syncActiveViews()
     if (persist) {
       getActiveWorkspace(this.root).mtime = Date.now()
       saveState(this.storage, this.root)
     }
     const change: LayoutChange = { parts }
-    this.syncActiveViews()
     this.trigger('layout-change', change)
   }
 
@@ -1018,19 +1102,48 @@ export class Workspace extends Events<WorkspaceEvents> {
     }
     for (const id of [...this.activeViewIds]) {
       if (next.has(id)) continue
-      this.leaves.get(id)?.view?.onDeactivate()
+      const instance = this.leaves.get(id)?.view
+      instance?.onDeactivate()
       this.activeViewIds.delete(id)
+      if (instance?.getCachePolicy() === 'destroy-on-deactivate') {
+        this.destroyInstance(id)
+      }
     }
     for (const id of next) {
       const instance = this.leaves.get(id)?.view
       if (instance) this.activateInstance(id, instance)
     }
+    this.enforceViewCacheLimit()
   }
 
   private activateInstance(leafId: string, instance: View): void {
     if (this.activeViewIds.has(leafId) || !this.isLeafActive(leafId)) return
     this.activeViewIds.add(leafId)
+    this.touchView(leafId)
     instance.onActivate()
+  }
+
+  private touchView(leafId: string): void {
+    this.viewAccessSequence += 1
+    this.viewLastActive.set(leafId, this.viewAccessSequence)
+  }
+
+  private enforceViewCacheLimit(): void {
+    const candidates = [...this.leaves.entries()]
+      .filter(([leafId, leaf]) =>
+        leaf.view !== null &&
+        !this.activeViewIds.has(leafId) &&
+        leaf.view.getCachePolicy() === 'lru',
+      )
+      .sort(
+        ([leftId], [rightId]) =>
+          (this.viewLastActive.get(leftId) ?? 0) -
+          (this.viewLastActive.get(rightId) ?? 0),
+      )
+    const overflow = candidates.length - this.cachedViewLimit
+    if (overflow <= 0) return
+    for (const [leafId] of candidates.slice(0, overflow))
+      this.destroyInstance(leafId)
   }
 
   private isLeafActive(leafId: string): boolean {
@@ -1207,9 +1320,9 @@ export class Workspace extends Events<WorkspaceEvents> {
 
   deleteWorkspace(name: string): void {
     const wasActive = this.root.active === name
+    if (wasActive) this.destroyAllInstances()
     this.root = removeWorkspaceState(this.root, name)
     if (wasActive) {
-      this.destroyAllInstances()
       this.lastActiveTabs = { left: null, main: null, right: null }
       this.activeLeafId = this.findInitialActiveLeafId()
     }
@@ -1222,6 +1335,7 @@ export class Workspace extends Events<WorkspaceEvents> {
       this.destroyInstance(leafId)
     this.leaves.clear()
     this.ephemeralStates.clear()
+    this.viewLastActive.clear()
   }
 }
 

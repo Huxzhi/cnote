@@ -19,10 +19,9 @@ import {
   reopenStoredVault,
 } from '../../../vault/fsAccess.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
+import { getDropRouter } from '../../../drag/drag.ts'
 import {
   clearDraggedVaultEntry,
-  getDraggedVaultEntry,
-  hasDraggedVaultEntry,
   setDraggedVaultEntry,
 } from '../../../fileDrag.ts'
 
@@ -47,7 +46,7 @@ function icon(node: IconNode): SVGElement {
   return el
 }
 
-// 文件树视图：目录数据来自 VaultIndex，展开时才惰性渲染 DOM + 完整 CRUD。
+// 文件树视图：VaultIndex 是唯一目录数据源；这里只保留展开、选中、编辑等 UI 状态。
 export class FileTreeView extends ItemView {
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
@@ -63,34 +62,35 @@ export class FileTreeView extends ItemView {
     }
     this.contentEl.className = 'workspace-view-content file-tree'
     const el = this.contentEl
+    const dropRouter = getDropRouter(el.ownerDocument)
 
     const expanded = new Set<string>()
-    const children = new Map<string, VaultEntry[]>()
     let selected: VaultEntry | null = null
     let editing: Editing = null
     let errorText = ''
+    let renderQueued = false
 
-    // VaultIndex 变化后只更新已展示目录的视图缓存。
-    function refreshVisibleDirs(dirs: readonly string[]): void {
-      for (const dir of new Set(dirs)) {
-        if (dir === '' || children.has(dir))
-          children.set(dir, [...app.vaultIndex.getChildren(dir)])
-      }
-      render()
+    function scheduleRender(): void {
+      if (renderQueued) return
+      renderQueued = true
+      queueMicrotask(() => {
+        renderQueued = false
+        render()
+      })
     }
 
-    const unwatchIndex = app.vaultIndex.on('change', refreshVisibleDirs)
+    const unwatchIndex = app.vaultIndex.on('change', scheduleRender)
 
     const unwatchVault = app.on('vault-changed', () => {
       expanded.clear()
-      children.clear()
       selected = null
       void refreshAll()
     })
 
     async function listDir(dir: string): Promise<void> {
       await app.vaultIndex.ensureReady()
-      children.set(dir, [...app.vaultIndex.getChildren(dir)])
+      // Reading the directory is deliberately side-effect free: VaultIndex owns it.
+      app.vaultIndex.getChildren(dir)
     }
 
     async function refreshAll(force = false): Promise<void> {
@@ -101,15 +101,6 @@ export class FileTreeView extends ItemView {
       }
       if (force) await app.vaultIndex.rebuild()
       else await app.vaultIndex.ensureReady()
-      children.set('', [...app.vaultIndex.getChildren('')])
-      for (const dir of [...expanded]) {
-        try {
-          await listDir(dir)
-        } catch {
-          expanded.delete(dir) // 目录已不存在
-          children.delete(dir)
-        }
-      }
       render()
     }
 
@@ -119,7 +110,6 @@ export class FileTreeView extends ItemView {
       editing = null
       try {
         await app.vaultIndex.refreshDirs([dir])
-        await listDir(dir)
       } catch {
         /* 目录本身没了，交给下次全量刷新 */
       }
@@ -208,7 +198,6 @@ export class FileTreeView extends ItemView {
               if (ok) {
                 // 换库后旧的展开/缓存/选中全部失效
                 expanded.clear()
-                children.clear()
                 selected = null
                 editing = null
                 errorText = ''
@@ -231,7 +220,7 @@ export class FileTreeView extends ItemView {
     }
 
     async function ensureListed(dir: string): Promise<void> {
-      if (!children.has(dir)) await listDir(dir).catch(() => {})
+      await listDir(dir).catch(() => {})
     }
 
     async function revealPath(path: string): Promise<void> {
@@ -244,7 +233,7 @@ export class FileTreeView extends ItemView {
         await ensureListed(current)
         parent = current
       }
-      const entry = (children.get(dirname(path)) ?? []).find(
+      const entry = app.vaultIndex.getChildren(dirname(path)).find(
         (candidate) => candidate.path === path,
       )
       if (entry) selected = entry
@@ -259,32 +248,20 @@ export class FileTreeView extends ItemView {
     function buildList(): HTMLElement {
       const list = document.createElement('div')
       list.className = 'file-tree__list'
-      list.addEventListener('dragover', (event) => {
-        if (
-          event.target instanceof Element &&
-          event.target.closest('.file-tree__row')
-        ) return
-        const dragged = getDraggedVaultEntry(event.dataTransfer)
-        if (!dragged || !canMoveEntry(dragged, '')) return
-        event.preventDefault()
-        event.dataTransfer!.dropEffect = 'move'
-        list.classList.add('file-tree__list--drop-target')
-      })
-      list.addEventListener('dragleave', (event) => {
-        if (event.relatedTarget instanceof Node && list.contains(event.relatedTarget))
-          return
-        list.classList.remove('file-tree__list--drop-target')
-      })
-      list.addEventListener('drop', (event) => {
-        if (
-          event.target instanceof Element &&
-          event.target.closest('.file-tree__row')
-        ) return
-        const dragged = getDraggedVaultEntry(event.dataTransfer)
-        if (!dragged || !canMoveEntry(dragged, '')) return
-        event.preventDefault()
-        list.classList.remove('file-tree__list--drop-target')
-        void moveEntry(dragged, '')
+      dropRouter.register(list, {
+        accepts: (payload) =>
+          payload.kind === 'vault-entry' &&
+          canMoveEntry(payload.entry, ''),
+        resolve: () => ({ kind: 'move-vault-entry', targetDir: '' }),
+        preview: (intent) =>
+          list.classList.toggle(
+            'file-tree__list--drop-target',
+            intent?.kind === 'move-vault-entry',
+          ),
+        drop: (_intent, payload) => {
+          if (payload.kind === 'vault-entry')
+            void moveEntry(payload.entry, '')
+        },
       })
       if (errorText) {
         const err = document.createElement('div')
@@ -300,7 +277,7 @@ export class FileTreeView extends ItemView {
     }
 
     function appendDir(list: HTMLElement, dir: string, depth: number): void {
-      for (const entry of children.get(dir) ?? []) {
+      for (const entry of app.vaultIndex.getChildren(dir)) {
         if (editing?.mode === 'rename' && editing.entry.path === entry.path) {
           list.appendChild(buildInputRow(depth, entry))
           continue
@@ -398,30 +375,23 @@ export class FileTreeView extends ItemView {
           target.classList.remove('file-tree__row--drop-target'))
       })
       if (entry.kind === 'folder') {
-        row.addEventListener('dragover', (event) => {
-          if (!hasDraggedVaultEntry(event.dataTransfer)) return
-          const dragged = getDraggedVaultEntry(event.dataTransfer)
-          if (!dragged || !canMoveEntry(dragged, entry.path)) return
-          event.preventDefault()
-          event.stopPropagation()
-          event.dataTransfer!.dropEffect = 'move'
-          el.querySelector('.file-tree__list--drop-target')?.classList.remove(
-            'file-tree__list--drop-target',
-          )
-          row.classList.add('file-tree__row--drop-target')
-        })
-        row.addEventListener('dragleave', (event) => {
-          if (event.relatedTarget instanceof Node && row.contains(event.relatedTarget))
-            return
-          row.classList.remove('file-tree__row--drop-target')
-        })
-        row.addEventListener('drop', (event) => {
-          const dragged = getDraggedVaultEntry(event.dataTransfer)
-          if (!dragged || !canMoveEntry(dragged, entry.path)) return
-          event.preventDefault()
-          event.stopPropagation()
-          row.classList.remove('file-tree__row--drop-target')
-          void moveEntry(dragged, entry.path)
+        dropRouter.register(row, {
+          accepts: (payload) =>
+            payload.kind === 'vault-entry' &&
+            canMoveEntry(payload.entry, entry.path),
+          resolve: () => ({
+            kind: 'move-vault-entry',
+            targetDir: entry.path,
+          }),
+          preview: (intent) =>
+            row.classList.toggle(
+              'file-tree__row--drop-target',
+              intent?.kind === 'move-vault-entry',
+            ),
+          drop: (_intent, payload) => {
+            if (payload.kind === 'vault-entry')
+              void moveEntry(payload.entry, entry.path)
+          },
         })
       }
       return row
@@ -440,7 +410,6 @@ export class FileTreeView extends ItemView {
         selected = { ...source, path: nextPath }
         if (source.kind === 'folder') {
           expanded.clear()
-          children.clear()
         }
         expanded.add(targetDir)
         await refreshAll()
@@ -505,10 +474,9 @@ export class FileTreeView extends ItemView {
                   expanded.add(newPath + d.slice(renameTarget.path.length))
                 }
               }
-              children.clear()
-              await listDir('')
-              for (const d of [...expanded])
-                await listDir(d).catch(() => expanded.delete(d))
+              for (const d of [...expanded]) {
+                if (!app.vaultIndex.getStat(d)) expanded.delete(d)
+              }
             }
           }
           await afterMutation(dirname(renameTarget.path))
@@ -534,7 +502,6 @@ export class FileTreeView extends ItemView {
         await vault.remove(entry.path)
         if (selected?.path === entry.path) selected = null
         expanded.delete(entry.path)
-        children.delete(entry.path)
         await afterMutation(dirname(entry.path))
       } catch (err) {
         errorText = err instanceof Error ? err.message : String(err)
@@ -542,6 +509,7 @@ export class FileTreeView extends ItemView {
       }
     }
 
+    render()
     void refreshAll()
 
     this.register(() => unwatchVault())
