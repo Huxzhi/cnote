@@ -23,6 +23,7 @@ import {
   applyManagedFrontmatter,
   frontmatterSaveSync,
 } from './cm6/frontmatterSave.ts'
+import { createBaseCodeBlockExtension } from '../bases/baseCodeBlockExtension.ts'
 
 /** Markdown 文本文件视图：TextFileView 负责文件读写，CM6 负责编辑。 */
 export class MarkdownView extends TextFileView {
@@ -88,6 +89,13 @@ export class MarkdownView extends TextFileView {
               getVault: () => this.app.getVault(),
               resolveLink: (target) =>
                 this.app.metadataCache.resolveLink(target),
+            }),
+            createBaseCodeBlockExtension({
+              metadata: this.app.metadataCache,
+              openFile: async (path) => {
+                await this.app.workspace.openLinkText(path)
+              },
+              sourcePath: () => this.file ?? undefined,
             }),
             embedTheme,
             createEditorCompletion(() =>

@@ -265,6 +265,9 @@ function buildBlockDecos(state: EditorState): DecorationSet {
               closeMarkFrom = c.from
           } while (c.nextSibling())
         }
+        // `base` code blocks are replaced as one database widget by the Bases
+        // extension, so regular fenced-code decorations must not overlap it.
+        if (lang.toLocaleLowerCase() === 'base') return false
         const closeLine = state.doc.lineAt(closeMarkFrom)
 
         const cursorOnOpen = sel.from <= openLine.to && sel.to >= openLine.from
