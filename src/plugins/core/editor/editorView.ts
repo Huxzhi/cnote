@@ -1,4 +1,5 @@
 import { syntaxHighlighting } from '@codemirror/language'
+import { EditorState, type Extension } from '@codemirror/state'
 import { EditorView, basicSetup } from 'codemirror'
 import { TextFileView } from '../../../components/TextFileView.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
@@ -8,6 +9,7 @@ import {
   createEmbedPreviewPlugin,
   embedTheme,
   refreshEmbedPreviews,
+  type MarkdownEmbedExtensionContext,
 } from './cm6/embedExtension.ts'
 import { frontmatterField } from './cm6/frontmatterField.ts'
 import { frontmatterStateField } from '../../../lib/cm6/frontmatterState.ts'
@@ -30,6 +32,7 @@ export class MarkdownView extends TextFileView {
   private readonly messageEl: HTMLElement
   private readonly unwatchMetadata: (() => void)[]
   private cm: EditorView | null = null
+  private embedRevision = 0
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
@@ -39,6 +42,7 @@ export class MarkdownView extends TextFileView {
     this.contentEl.appendChild(this.messageEl)
 
     const refreshMetadata = () => {
+      this.embedRevision++
       this.cm?.dispatch({ effects: refreshEmbedPreviews.of(undefined) })
     }
     this.unwatchMetadata = [
@@ -63,6 +67,49 @@ export class MarkdownView extends TextFileView {
   protected setViewData(data: string, clear: boolean): void {
     this.messageEl.style.display = 'none'
     if (!this.cm) {
+      const resolveLink = (target: string) =>
+        this.app.metadataCache.resolveLink(target)
+      const openLink = async (path: string) => {
+        await this.app.workspace.openLinkText(path)
+      }
+      const getRevision = (path: string) => {
+        const file = this.app.metadataCache.getFile(path)
+        const revision =
+          file?.contentHash ?? file?.sourceRevision ?? file?.mtime ?? ''
+        return `${revision}:${this.embedRevision}`
+      }
+      const createNestedMarkdownExtensions = (
+        context: MarkdownEmbedExtensionContext,
+      ): Extension => [
+        EditorState.readOnly.of(true),
+        EditorView.editable.of(false),
+        editorMarkdownSyntaxExtension,
+        syntaxHighlighting(darkHighlightStyle),
+        darkTheme,
+        inlineTagsField,
+        inlineTagDecoField,
+        createLivePreviewExtension(resolveLink, openLink, {
+          previewOnly: true,
+        }),
+        createEmbedPreviewPlugin({
+          getVault: () => this.app.getVault(),
+          resolveLink,
+          getSourcePath: () => context.sourcePath,
+          getRevision,
+          openLink,
+          createMarkdownExtensions: createNestedMarkdownExtensions,
+          embedStack: context.embedStack,
+        }),
+        createBaseCodeBlockExtension({
+          metadata: this.app.metadataCache,
+          openFile: openLink,
+          sourcePath: () => context.sourcePath,
+          previewOnly: true,
+        }),
+        embedTheme,
+        EditorView.lineWrapping,
+      ]
+
       this.cm = new EditorView({
         doc: data,
         selection: { anchor: data.length },
@@ -80,15 +127,16 @@ export class MarkdownView extends TextFileView {
             headingsField,
             outLinksField,
             createLivePreviewExtension(
-              (target) => this.app.metadataCache.resolveLink(target),
-              async (path) => {
-                await this.app.workspace.openLinkText(path)
-              },
+              resolveLink,
+              openLink,
             ),
             createEmbedPreviewPlugin({
               getVault: () => this.app.getVault(),
-              resolveLink: (target) =>
-                this.app.metadataCache.resolveLink(target),
+              resolveLink,
+              getSourcePath: () => this.file ?? undefined,
+              getRevision,
+              openLink,
+              createMarkdownExtensions: createNestedMarkdownExtensions,
             }),
             createBaseCodeBlockExtension({
               metadata: this.app.metadataCache,

@@ -68,14 +68,19 @@ function wikiLinkTargetAt(state: EditorState, position: number): string | null {
 
 class CheckboxWidget extends WidgetType {
   readonly checked: boolean
+  readonly interactive: boolean
 
-  constructor(checked: boolean) {
+  constructor(checked: boolean, interactive = true) {
     super()
     this.checked = checked
+    this.interactive = interactive
   }
 
   eq(other: CheckboxWidget) {
-    return other.checked === this.checked
+    return (
+      other.checked === this.checked &&
+      other.interactive === this.interactive
+    )
   }
 
   toDOM(view: EditorView) {
@@ -83,6 +88,10 @@ class CheckboxWidget extends WidgetType {
     el.type = 'checkbox'
     el.checked = this.checked
     el.className = 'cm-task-checkbox'
+    if (!this.interactive) {
+      el.disabled = true
+      return el
+    }
     el.addEventListener('mousedown', (e) => {
       e.preventDefault()
       // Derive the marker position live from the DOM. A stored position goes
@@ -227,9 +236,14 @@ class TableWidget extends WidgetType {
 
 const blockquoteLine = Decoration.line({ class: 'cm-blockquote' })
 
-function buildBlockDecos(state: EditorState): DecorationSet {
+function buildBlockDecos(
+  state: EditorState,
+  previewOnly = false,
+): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>()
   const sel = state.selection.main
+  const selectionOverlaps = (from: number, to: number) =>
+    !previewOnly && sel.from <= to && sel.to >= from
   const seenLines = new Set<number>()
   const fm = detectFrontmatter(state)
 
@@ -242,7 +256,7 @@ function buildBlockDecos(state: EditorState): DecorationSet {
       // with the ViewPlugin's Decoration.replace for the same QuoteMark.
       if (node.name === 'QuoteMark') {
         const line = state.doc.lineAt(node.from)
-        if (sel.from <= line.to && sel.to >= line.from) return
+        if (selectionOverlaps(line.from, line.to)) return
         if (!seenLines.has(line.number)) {
           seenLines.add(line.number)
           builder.add(line.from, line.from, blockquoteLine)
@@ -270,9 +284,8 @@ function buildBlockDecos(state: EditorState): DecorationSet {
         if (lang.toLocaleLowerCase() === 'base') return false
         const closeLine = state.doc.lineAt(closeMarkFrom)
 
-        const cursorOnOpen = sel.from <= openLine.to && sel.to >= openLine.from
-        const cursorOnClose =
-          sel.from <= closeLine.to && sel.to >= closeLine.from
+        const cursorOnOpen = selectionOverlaps(openLine.from, openLine.to)
+        const cursorOnClose = selectionOverlaps(closeLine.from, closeLine.to)
 
         // Opening ``` line → top border widget (hide only if cursor is on that line)
         // 这里没有添加 openLine.to + 1 ，因为第一行被top widget完全覆盖了
@@ -318,7 +331,7 @@ function buildBlockDecos(state: EditorState): DecorationSet {
           return
         // +1 to include the trailing \n — block decorations must cover complete lines
         const to = Math.min(node.to + 1, state.doc.length)
-        if (sel.from < to && sel.to >= node.from) return
+        if (!previewOnly && sel.from < to && sel.to >= node.from) return
 
         if (node.name === 'HorizontalRule') {
           builder.add(
@@ -343,24 +356,28 @@ function buildBlockDecos(state: EditorState): DecorationSet {
   return builder.finish()
 }
 
-const blockPreviewField = StateField.define<DecorationSet>({
-  create(state) {
-    return buildBlockDecos(state)
-  },
-  update(decos, tr) {
-    const selMoved =
-      tr.state.selection.main.head !== tr.startState.selection.main.head
-    if (tr.docChanged || selMoved) return buildBlockDecos(tr.state)
-    return decos.map(tr.changes)
-  },
-  provide: (f) => EditorView.decorations.from(f),
-})
+function createBlockPreviewField(previewOnly: boolean) {
+  return StateField.define<DecorationSet>({
+    create(state) {
+      return buildBlockDecos(state, previewOnly)
+    },
+    update(decos, tr) {
+      const selMoved =
+        tr.state.selection.main.head !== tr.startState.selection.main.head
+      if (tr.docChanged || (!previewOnly && selMoved))
+        return buildBlockDecos(tr.state, previewOnly)
+      return decos.map(tr.changes)
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  })
+}
 
 // ── ViewPlugin: inline decorations (bold / italic / code / wikilink) ─────────
 
 function buildInlineDecos(
   view: EditorView,
   resolveLink: ResolveLink,
+  previewOnly = false,
 ): DecorationSet {
   // Inline syntax nodes can nest. For example, StrongEmphasis contributes its
   // closing mark before traversal reaches a WikiLink inside it. RangeSetBuilder
@@ -381,7 +398,8 @@ function buildInlineDecos(
       from,
       to,
       enter(node) {
-        const selOverlaps = sel.from <= node.to && sel.to >= node.from
+        const selOverlaps =
+          !previewOnly && sel.from <= node.to && sel.to >= node.from
         switch (node.name) {
           case 'FencedCode':
           case 'CodeBlock':
@@ -390,7 +408,11 @@ function buildInlineDecos(
           case 'QuoteMark': {
             // Use line-level check: cursor anywhere on the blockquote line reveals >
             const line = state.doc.lineAt(node.from)
-            if (sel.from <= line.to && sel.to >= line.from) return
+            if (
+              !previewOnly &&
+              sel.from <= line.to &&
+              sel.to >= line.from
+            ) return
             builder.add(node.from, node.to, hide)
             break
           }
@@ -422,7 +444,7 @@ function buildInlineDecos(
               node.from,
               node.to,
               Decoration.replace({
-                widget: new CheckboxWidget(checked),
+                widget: new CheckboxWidget(checked, !previewOnly),
               }),
             )
             break
@@ -563,12 +585,19 @@ function buildInlineDecos(
   return Decoration.set(ranges, true)
 }
 
-function createInlinePreviewPlugin(resolveLink: ResolveLink) {
+function createInlinePreviewPlugin(
+  resolveLink: ResolveLink,
+  previewOnly: boolean,
+) {
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet
       constructor(view: EditorView) {
-        this.decorations = buildInlineDecos(view, resolveLink)
+        this.decorations = buildInlineDecos(
+          view,
+          resolveLink,
+          previewOnly,
+        )
       }
       update(update: ViewUpdate) {
         const metadataChanged = update.transactions.some((transaction) =>
@@ -578,11 +607,15 @@ function createInlinePreviewPlugin(resolveLink: ResolveLink) {
         )
         if (
           update.docChanged ||
-          update.selectionSet ||
+          (!previewOnly && update.selectionSet) ||
           update.viewportChanged ||
           metadataChanged
         ) {
-          this.decorations = buildInlineDecos(update.view, resolveLink)
+          this.decorations = buildInlineDecos(
+            update.view,
+            resolveLink,
+            previewOnly,
+          )
         }
       }
     },
@@ -621,12 +654,14 @@ function createWikiLinkNavigation(
 export function createLivePreviewExtension(
   resolveLink: ResolveLink,
   openLink: OpenLink,
+  options: { previewOnly?: boolean } = {},
 ) {
+  const previewOnly = options.previewOnly === true
   return [
     listsField,
-    createInlinePreviewPlugin(resolveLink),
+    createInlinePreviewPlugin(resolveLink, previewOnly),
     createWikiLinkNavigation(resolveLink, openLink),
-    blockPreviewField,
+    createBlockPreviewField(previewOnly),
     bujoHighlight,
   ]
 }

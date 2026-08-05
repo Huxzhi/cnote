@@ -18,6 +18,7 @@ export interface BaseCodeBlockOptions {
   metadata: MetadataCache
   openFile: (path: string) => void | Promise<void>
   sourcePath: () => string | undefined
+  previewOnly?: boolean
 }
 
 class BaseWidget extends WidgetType {
@@ -88,7 +89,11 @@ function buildDecorations(
         } while (cursor.nextSibling())
       }
       if (language !== 'base') return false
-      if (selection.from <= node.to && selection.to >= node.from) return false
+      if (
+        !options.previewOnly &&
+        selection.from <= node.to &&
+        selection.to >= node.from
+      ) return false
 
       const openLine = state.doc.lineAt(node.from)
       const closeLine = state.doc.lineAt(closeMarkFrom)
@@ -127,10 +132,13 @@ export function createBaseCodeBlockExtension(
         effect.is(refreshEmbedPreviews),
       )
       const selectionChanged =
-        transaction.state.selection.main.from !==
-          transaction.startState.selection.main.from ||
-        transaction.state.selection.main.to !==
-          transaction.startState.selection.main.to
+        !options.previewOnly &&
+        (
+          transaction.state.selection.main.from !==
+            transaction.startState.selection.main.from ||
+          transaction.state.selection.main.to !==
+            transaction.startState.selection.main.to
+        )
       if (
         transaction.docChanged ||
         selectionChanged ||
