@@ -18,6 +18,23 @@ class CountingVault extends MemoryVault {
   }
 }
 
+class PausedScanVault extends MemoryVault {
+  private releaseScan: (() => void) | null = null
+  private readonly scanGate = new Promise<void>((resolve) => {
+    this.releaseScan = resolve
+  })
+
+  resumeScan(): void {
+    this.releaseScan?.()
+    this.releaseScan = null
+  }
+
+  override async list(path: string) {
+    await this.scanGate
+    return super.list(path)
+  }
+}
+
 test('VaultIndex deduplicates concurrent full scans and indexes folder children', async () => {
   const vault = new CountingVault({
     'root.md': 'root',
@@ -58,4 +75,110 @@ test('VaultIndex incrementally reflects create, rename, and delete events', asyn
   await vault.remove('notes/a.md')
   await index.refreshDirs(['notes'])
   assert.deepEqual(index.getChildren('notes'), [])
+})
+
+test('VaultIndex restores a valid cache before background verification finishes', async () => {
+  const vault = new PausedScanVault({
+    'new.md': 'new',
+    '.cnote/cache/vault-index.json': JSON.stringify({
+      entries: [{
+        name: 'cached.md',
+        path: 'cached.md',
+        kind: 'file',
+        mtime: 1,
+        size: 6,
+      }],
+    }),
+  })
+  const index = new VaultIndex()
+  index.setVault(vault)
+
+  await index.ensureReady()
+  assert.deepEqual(index.getChildren('').map((entry) => entry.path), [
+    'cached.md',
+  ])
+
+  vault.resumeScan()
+  await index.whenSettled()
+  assert.deepEqual(index.getChildren('').map((entry) => entry.path), [
+    'new.md',
+  ])
+})
+
+test('VaultIndex events update the index before notifying directory consumers', async () => {
+  const vault = new MemoryVault({ 'a.md': 'a' })
+  const index = new VaultIndex()
+  index.setVault(vault)
+  await index.whenSettled()
+
+  const updated = new Promise<void>((resolve) => {
+    const unsubscribe = index.on('change', (dirs) => {
+      if (!dirs.includes('') || !index.getStat('b.md')) return
+      unsubscribe()
+      resolve()
+    })
+  })
+  await vault.write('b.md', 'b')
+  await updated
+
+  assert.deepEqual(index.getChildren('').map((entry) => entry.path), [
+    'a.md',
+    'b.md',
+  ])
+})
+
+test('VaultIndex removes an invalid cache and regenerates it from the vault', async () => {
+  const vault = new MemoryVault({
+    'actual.md': 'actual',
+    '.cnote/cache/vault-index.json': JSON.stringify({
+      entries: [{
+        name: 'wrong.md',
+        path: '../wrong.md',
+        kind: 'file',
+        mtime: 1,
+        size: 1,
+      }],
+    }),
+  })
+  const index = new VaultIndex()
+  index.setVault(vault)
+  await index.whenSettled()
+  await index.flush()
+
+  const regenerated = JSON.parse(
+    await vault.read('.cnote/cache/vault-index.json'),
+  )
+  assert.deepEqual(
+    regenerated.entries.map((entry) => entry.path),
+    ['actual.md'],
+  )
+})
+
+test('VaultIndex persists contentHash and clears it when file identity changes', async () => {
+  const vault = new MemoryVault({ 'A.md': '# A' })
+  const first = new VaultIndex()
+  first.setVault(vault)
+  await first.whenSettled()
+  const stat = first.getStat('A.md')
+  assert.ok(stat)
+  const contentHash = 'a'.repeat(64)
+  assert.equal(first.setContentHash('A.md', contentHash, stat), true)
+  await first.flush()
+
+  const restored = new VaultIndex()
+  restored.setVault(vault)
+  await restored.ensureReady()
+  assert.equal(restored.getContentHash('A.md'), contentHash)
+
+  await new Promise((resolve) => setTimeout(resolve, 2))
+  const changed = new Promise<void>((resolve) => {
+    const unsubscribe = restored.on('change', (dirs) => {
+      if (!dirs.includes('')) return
+      unsubscribe()
+      resolve()
+    })
+  })
+  await vault.write('A.md', '# changed')
+  await changed
+  assert.equal(restored.getContentHash('A.md'), null)
 })

@@ -5,7 +5,7 @@ import {
   type MarkdownParser,
 } from '../lib/cm6/parseMarkdown.ts'
 import type { FileStat, Vault } from '../vault/vault.ts'
-import { basename } from '../vault/vault.ts'
+import { basename, dirname } from '../vault/vault.ts'
 import {
   VaultMetadataCacheStore,
   type MetadataCacheStore,
@@ -25,13 +25,17 @@ export interface CachedFile {
   contentHash?: string
 }
 
-export interface CachedMarkdown {
-  path: string
+export interface CachedContentMetadata {
+  contentHash: string
   frontmatter: Record<string, unknown>
   aliases: string[]
   links: WikiLinkInfo[]
   tags: string[]
   lists: ListItem[]
+}
+
+export interface CachedMarkdown extends CachedContentMetadata {
+  path: string
 }
 
 export interface LinkCandidate {
@@ -55,22 +59,15 @@ export interface BacklinkData {
   sources: ReadonlyMap<string, readonly WikiLinkInfo[]>
 }
 
-interface PersistedMetadataCache {
-  schemaVersion: number
-  parserVersion: number
-  files: CachedFile[]
-  markdown: CachedMarkdown[]
-}
-
-const CACHE_SCHEMA_VERSION = 3
-const MARKDOWN_PARSER_VERSION = 4
-const CACHE_SAVE_DELAY = 300
+const CACHE_SAVE_DELAY = 15_000
+const CACHE_SAVE_MIN_INTERVAL = 30_000
 
 export class MetadataCache extends Events<MetadataCacheEvents> {
   private readonly vaultIndex: VaultIndex
   private vault: Vault | null = null
   private unsubscribers: Array<() => void> = []
   private files = new Map<string, CachedFile>()
+  private contents = new Map<string, CachedContentMetadata>()
   private markdown = new Map<string, CachedMarkdown>()
   private byStem = new Map<string, Set<string>>()
   private byName = new Map<string, Set<string>>()
@@ -84,6 +81,9 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private cacheStore: MetadataCacheStore | null = null
   private cacheLoaded = false
   private cacheSaveTimer: ReturnType<typeof setTimeout> | null = null
+  private lastCacheSaveAt = 0
+  private updateQueue: Promise<void> = Promise.resolve()
+  private updateGeneration = 0
   private scanVersion = 0
 
   constructor(vaultIndex: VaultIndex) {
@@ -92,30 +92,38 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   }
 
   setVault(vault: Vault | null): void {
+    this.updateGeneration++
     this.unbindVault()
     this.vault = vault
     this.cacheStore = vault ? new VaultMetadataCacheStore(vault) : null
     this.cacheLoaded = false
+    this.lastCacheSaveAt = 0
     this.clear()
     if (!vault) return
     this.unsubscribers = [
-      vault.on('create', (path) => void this.refreshPath(path)),
-      vault.on('modify', (path) => void this.refreshPath(path)),
+      vault.on('create', (path) =>
+        this.enqueueUpdate(() => this.refreshPath(path))),
+      vault.on('modify', (path) =>
+        this.enqueueUpdate(() => this.refreshPath(path))),
       vault.on(
         'rename',
-        (oldPath, newPath) => void this.renamePath(oldPath, newPath),
+        (oldPath, newPath) =>
+          this.enqueueUpdate(() => this.renamePath(oldPath, newPath)),
       ),
-      vault.on('delete', (path) => this.deletePath(path)),
+      vault.on('delete', (path) =>
+        this.enqueueUpdate(() => this.deletePath(path))),
     ]
   }
 
   dispose(): void {
     this.scanVersion++
+    this.updateGeneration++
     if (this.cacheSaveTimer !== null) clearTimeout(this.cacheSaveTimer)
     this.cacheSaveTimer = null
     this.unbindVault()
     this.vault = null
     this.cacheStore = null
+    this.lastCacheSaveAt = 0
     this.clear()
   }
 
@@ -124,18 +132,26 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       clearTimeout(this.cacheSaveTimer)
       this.cacheSaveTimer = null
     }
+    await this.updateQueue
     await this.persistCache()
+  }
+
+  whenIdle(): Promise<void> {
+    return this.updateQueue
   }
 
   async rebuild(): Promise<void> {
     const vault = this.vault
     if (!vault) return
+    await this.vaultIndex.ensureReady()
     await this.loadCache()
     const parser = this.createParser()
 
     const version = ++this.scanVersion
     const nextPaths = new Set<string>()
-    await this.vaultIndex.ensureReady()
+    // FileTree can use a restored snapshot immediately; metadata waits for the
+    // background filesystem verification before parsing source files.
+    await this.vaultIndex.whenSettled()
     const entries = this.vaultIndex.getEntries()
 
     for (const entry of entries) {
@@ -151,12 +167,18 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       if (!nextPaths.has(path)) this.deletePath(path)
     }
     this.rebuildLinkIndexes()
-    await this.persistCache()
+    // Persist path -> contentHash before pruning content-addressed metadata.
+    await this.vaultIndex.flush()
+    await this.garbageCollect()
     this.trigger('resolved')
   }
 
   getFileCache(path: string): CachedMarkdown | null {
     return this.markdown.get(path) ?? null
+  }
+
+  getContentMetadata(contentHash: string): CachedContentMetadata | null {
+    return this.contents.get(contentHash) ?? null
   }
 
   getFile(path: string): CachedFile | null {
@@ -259,6 +281,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     const parser = this.createParser()
     if (!vault) return
     const stat = await vault.stat(path)
+    if (vault !== this.vault) return
     if (!stat) {
       this.deletePath(path)
       return
@@ -268,6 +291,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       return
     }
     await this.indexFile(vault, path, stat, parser)
+    if (vault !== this.vault) return
     this.rebuildLinkIndexes()
     this.scheduleCacheSave()
     this.trigger('changed', path)
@@ -287,48 +311,84 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     const file = this.buildCachedFile(path, stat)
     const previous = this.files.get(path)
     const markdownPath = isMarkdownPath(path)
+    const indexedHash = this.contentHashForStat(path, stat)
+    if (indexedHash) file.contentHash = indexedHash
     if (
       previous?.mtime === file.mtime &&
       previous.size === file.size &&
-      this.markdown.has(path) === markdownPath
+      this.markdown.has(path) === markdownPath &&
+      (
+        !markdownPath ||
+        (
+          typeof previous.contentHash === 'string' &&
+          this.contents.has(previous.contentHash)
+        )
+      )
     ) {
       return
     }
 
-    let content: string | null = null
-    if (markdownPath) {
-      content = await vault.read(path)
-      file.contentHash = await hashText(content)
-      if (
-        previous?.contentHash === file.contentHash &&
-        this.markdown.has(path)
-      ) {
-        this.files.set(path, file)
+    if (!markdownPath) {
+      this.attachFile(file)
+      return
+    }
+
+    if (file.contentHash) {
+      const cached = this.contents.get(file.contentHash)
+      if (cached) {
+        this.attachFile(file, cached)
         return
       }
     }
 
-    this.removeIndexes(path)
-    this.files.set(path, file)
-    this.addToMap(this.byName, normalizeKey(file.name), path)
-    this.addToMap(this.byStem, normalizeKey(file.stem), path)
+    const content = await vault.read(path)
+    if (vault !== this.vault) return
+    const contentHash = await hashText(content)
+    if (vault !== this.vault) return
+    if (!this.vaultIndex.setContentHash(path, contentHash, stat)) {
+      await this.vaultIndex.refreshDirs([dirname(path)])
+      if (!this.vaultIndex.setContentHash(path, contentHash, stat)) return
+    }
+    file.contentHash = contentHash
+    if (
+      previous?.contentHash === contentHash &&
+      this.markdown.has(path)
+    ) {
+      this.files.set(path, file)
+      return
+    }
 
-    if (content !== null) {
+    let metadata = this.contents.get(file.contentHash)
+    if (!metadata) {
       const { frontmatter } = parseFrontmatter(content)
       const parsed = parser.parse(content)
       const aliases = extractAliases(frontmatter.aliases)
-      const md: CachedMarkdown = {
-        path,
+      metadata = {
+        contentHash: file.contentHash,
         frontmatter,
         aliases,
         links: parsed.outLinks,
         tags: parsed.inlineTags,
         lists: parsed.lists,
       }
-      this.markdown.set(path, md)
-      for (const alias of aliases)
-        this.addToMap(this.byAlias, normalizeKey(alias), path)
+      this.contents.set(file.contentHash, metadata)
     }
+    this.attachFile(file, metadata)
+  }
+
+  private attachFile(
+    file: CachedFile,
+    metadata?: CachedContentMetadata,
+  ): void {
+    this.removeIndexes(file.path)
+    this.files.set(file.path, file)
+    this.addToMap(this.byName, normalizeKey(file.name), file.path)
+    this.addToMap(this.byStem, normalizeKey(file.stem), file.path)
+    if (!metadata) return
+    const markdown: CachedMarkdown = { path: file.path, ...metadata }
+    this.markdown.set(file.path, markdown)
+    for (const alias of markdown.aliases)
+      this.addToMap(this.byAlias, normalizeKey(alias), file.path)
   }
 
   private deletePath(path: string): void {
@@ -360,6 +420,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
   private clear(): void {
     this.files.clear()
+    this.contents.clear()
     this.markdown.clear()
     this.byStem.clear()
     this.byName.clear()
@@ -367,6 +428,18 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.resolvedLinks.clear()
     this.unresolvedLinks.clear()
     this.backlinks.clear()
+  }
+
+  private enqueueUpdate(task: () => void | Promise<void>): void {
+    const generation = this.updateGeneration
+    this.updateQueue = this.updateQueue
+      .then(async () => {
+        if (generation !== this.updateGeneration) return
+        await task()
+      })
+      .catch((error) => {
+        console.error('Metadata cache update failed:', error)
+      })
   }
 
   private unbindVault(): void {
@@ -388,6 +461,19 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       mtime: stat.mtime,
       size: stat.size,
     }
+  }
+
+  private contentHashForStat(path: string, stat: FileStat): string | null {
+    const indexedStat = this.vaultIndex.getStat(path)
+    if (
+      indexedStat?.kind !== 'file' ||
+      stat.kind !== 'file' ||
+      indexedStat.mtime !== stat.mtime ||
+      indexedStat.size !== stat.size
+    ) {
+      return null
+    }
+    return this.vaultIndex.getContentHash(path)
   }
 
   private canonicalMarkdownPath(target: string): string {
@@ -447,25 +533,21 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private async loadCache(): Promise<void> {
     if (this.cacheLoaded) return
     this.cacheLoaded = true
-    const raw = await this.cacheStore?.load()
-    if (!isPersistedMetadataCache(raw)) return
-    if (
-      raw.schemaVersion !== CACHE_SCHEMA_VERSION ||
-      raw.parserVersion !== MARKDOWN_PARSER_VERSION
-    ) return
+    const store = this.cacheStore
+    const contents = await store?.load(isCachedContentMetadata) ?? []
+    this.lastCacheSaveAt = Date.now()
 
     this.clear()
-    for (const file of raw.files) {
-      if (isHiddenPath(file.path)) continue
-      this.files.set(file.path, file)
-      this.addToMap(this.byName, normalizeKey(file.name), file.path)
-      this.addToMap(this.byStem, normalizeKey(file.stem), file.path)
-    }
-    for (const metadata of raw.markdown) {
-      if (!this.files.has(metadata.path) || isHiddenPath(metadata.path)) continue
-      this.markdown.set(metadata.path, metadata)
-      for (const alias of metadata.aliases)
-        this.addToMap(this.byAlias, normalizeKey(alias), metadata.path)
+    for (const metadata of contents)
+      this.contents.set(metadata.contentHash, metadata)
+    for (const entry of this.vaultIndex.getEntries()) {
+      if (entry.kind !== 'file' || entry.stat.kind !== 'file') continue
+      const file = this.buildCachedFile(entry.path, entry.stat)
+      if (entry.contentHash) file.contentHash = entry.contentHash
+      const metadata = entry.contentHash
+        ? this.contents.get(entry.contentHash)
+        : undefined
+      this.attachFile(file, metadata)
     }
     this.rebuildLinkIndexes()
     this.trigger('resolved')
@@ -473,33 +555,110 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
   private scheduleCacheSave(): void {
     if (!this.cacheStore || this.cacheSaveTimer !== null) return
+    const sinceLastSave = Date.now() - this.lastCacheSaveAt
+    const delay = Math.max(
+      CACHE_SAVE_DELAY,
+      CACHE_SAVE_MIN_INTERVAL - sinceLastSave,
+    )
     this.cacheSaveTimer = setTimeout(() => {
       this.cacheSaveTimer = null
       void this.persistCache()
-    }, CACHE_SAVE_DELAY)
+    }, delay)
+    const timer = this.cacheSaveTimer as unknown as { unref?: () => void }
+    timer.unref?.()
   }
 
   private async persistCache(): Promise<void> {
-    if (!this.cacheStore) return
-    const snapshot: PersistedMetadataCache = {
-      schemaVersion: CACHE_SCHEMA_VERSION,
-      parserVersion: MARKDOWN_PARSER_VERSION,
-      files: [...this.files.values()],
-      markdown: [...this.markdown.values()],
+    if (!this.cacheStore || !this.cacheLoaded) return
+    if (this.cacheSaveTimer !== null) {
+      clearTimeout(this.cacheSaveTimer)
+      this.cacheSaveTimer = null
     }
-    await this.cacheStore.save(snapshot)
+    await this.cacheStore.save(
+      [...this.contents.values()].sort((left, right) =>
+        left.contentHash.localeCompare(right.contentHash)),
+    )
+    this.lastCacheSaveAt = Date.now()
+  }
+
+  private async garbageCollect(): Promise<void> {
+    const referenced = this.vaultIndex.getContentHashes()
+    for (const contentHash of [...this.contents.keys()]) {
+      if (!referenced.has(contentHash)) this.contents.delete(contentHash)
+    }
+    await this.persistCache()
   }
 }
 
-function isPersistedMetadataCache(value: unknown): value is PersistedMetadataCache {
-  if (!value || typeof value !== 'object') return false
-  const cache = value as Partial<PersistedMetadataCache>
+function isCachedContentMetadata(
+  value: unknown,
+): value is CachedContentMetadata {
   return (
-    typeof cache.schemaVersion === 'number' &&
-    typeof cache.parserVersion === 'number' &&
-    Array.isArray(cache.files) &&
-    Array.isArray(cache.markdown)
+    isRecord(value) &&
+    isContentHash(value.contentHash) &&
+    isRecord(value.frontmatter) &&
+    isStringArray(value.aliases) &&
+    Array.isArray(value.links) &&
+    value.links.every(isWikiLinkInfo) &&
+    isStringArray(value.tags) &&
+    Array.isArray(value.lists) &&
+    value.lists.every(isListItem)
   )
+}
+
+function isWikiLinkInfo(value: unknown): value is WikiLinkInfo {
+  return (
+    isRecord(value) &&
+    typeof value.target === 'string' &&
+    (value.alias === undefined || typeof value.alias === 'string') &&
+    (value.anchor === undefined || typeof value.anchor === 'string') &&
+    isStringArray(value.headingPath) &&
+    isStringArray(value.lineTags) &&
+    Number.isInteger(value.from) &&
+    Number.isInteger(value.to)
+  )
+}
+
+function isListItem(value: unknown): value is ListItem {
+  return (
+    isRecord(value) &&
+    (value.kind === 'list' ||
+      value.kind === 'task' ||
+      value.kind === 'bujo') &&
+    typeof value.text === 'string' &&
+    typeof value.visual === 'string' &&
+    Number.isInteger(value.line) &&
+    Number.isInteger(value.lineCount) &&
+    (value.heading === null || typeof value.heading === 'string') &&
+    (value.parent === null || Number.isInteger(value.parent)) &&
+    Array.isArray(value.children) &&
+    value.children.every(isListItem) &&
+    typeof value.symbol === 'string' &&
+    (value.signifier === null || typeof value.signifier === 'string') &&
+    (value.status === null || typeof value.status === 'string') &&
+    typeof value.checked === 'boolean' &&
+    isStringRecord(value.fields) &&
+    isStringArray(value.tags)
+  )
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string')
+}
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return (
+    isRecord(value) &&
+    Object.values(value).every((item) => typeof item === 'string')
+  )
+}
+
+function isContentHash(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 }
 
 function isMarkdownPath(path: string): boolean {

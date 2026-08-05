@@ -1,4 +1,11 @@
-import type { VaultCapabilities, VaultEntry, FileStat } from './vault.ts';
+import type {
+  FileStat,
+  ScannedVaultEntry,
+  VaultCapabilities,
+  VaultDirectoryBatch,
+  VaultEntry,
+  VaultScanOptions,
+} from './vault.ts';
 import { Vault, joinPath, dirname, basename, splitPath, isValidName } from './vault.ts';
 
 // File System Access API 的 picker / 权限 / move 尚未进入 lib.dom，本地补型。
@@ -99,6 +106,76 @@ class FsAccessVault extends Vault {
     return [...folders, ...files];
   }
 
+  async scanAll(options: VaultScanOptions = {}): Promise<VaultDirectoryBatch[]> {
+    const concurrency = Math.max(1, Math.floor(options.concurrency ?? 8));
+    const batches: VaultDirectoryBatch[] = [];
+    let directories: Array<{
+      path: string;
+      handle: FileSystemDirectoryHandle;
+    }> = [{ path: '', handle: this.rootHandle }];
+
+    while (directories.length > 0) {
+      const listed = await mapLimit(
+        directories,
+        concurrency,
+        async ({ path, handle }) => {
+          const values: Array<{
+            entry: VaultEntry;
+            handle: FileSystemHandle;
+          }> = [];
+          for await (const [name, childHandle] of handle.entries()) {
+            const entry: VaultEntry = {
+              name,
+              path: joinPath(path, name),
+              kind: childHandle.kind === 'directory' ? 'folder' : 'file',
+            };
+            if (options.include?.(entry) === false) continue;
+            values.push({ entry, handle: childHandle });
+          }
+          return { dir: path, values };
+        },
+      );
+
+      const nextDirectories: typeof directories = [];
+      for (const result of listed) {
+        const scanned = await mapLimit(
+          result.values,
+          concurrency,
+          async ({ entry, handle }): Promise<ScannedVaultEntry> => {
+            if (handle.kind === 'directory') {
+              nextDirectories.push({
+                path: entry.path,
+                handle: handle as FileSystemDirectoryHandle,
+              });
+              return {
+                ...entry,
+                stat: { kind: 'folder', mtime: 0, size: 0 },
+              };
+            }
+            const file = await (handle as FileSystemFileHandle).getFile();
+            return {
+              ...entry,
+              stat: {
+                kind: 'file',
+                mtime: file.lastModified,
+                size: file.size,
+              },
+            };
+          },
+        );
+        scanned.sort((left, right) => {
+          if (left.kind !== right.kind) return left.kind === 'folder' ? -1 : 1;
+          return left.name.localeCompare(right.name);
+        });
+        const batch = { dir: result.dir, entries: scanned };
+        batches.push(batch);
+        options.onDirectory?.(batch);
+      }
+      directories = nextDirectories;
+    }
+    return batches;
+  }
+
   async read(path: string): Promise<string> {
     const fh = await this.fileHandle(path);
     const file = await fh.getFile();
@@ -186,6 +263,26 @@ class FsAccessVault extends Vault {
     await dir.removeEntry(basename(path), { recursive: true });
     this.trigger('delete', path);
   }
+}
+
+async function mapLimit<T, R>(
+  values: readonly T[],
+  limit: number,
+  mapper: (value: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(values.length);
+  let cursor = 0;
+  const workers = Array.from(
+    { length: Math.min(Math.max(1, limit), values.length) },
+    async () => {
+      while (cursor < values.length) {
+        const index = cursor++;
+        results[index] = await mapper(values[index], index);
+      }
+    },
+  );
+  await Promise.all(workers);
+  return results;
 }
 
 // ---- 对外入口 ----

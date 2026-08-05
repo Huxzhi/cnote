@@ -50,6 +50,7 @@ export class VaultConfigStore implements StorageLike, PluginDataStore {
   async ensureBaseDirs(): Promise<void> {
     await ensureDir(this.vault, this.dir);
     await ensureDir(this.vault, `${this.dir}/plugins`);
+    await ensureDir(this.vault, `${this.dir}/cache`);
   }
 
   async ensureDefaults(): Promise<void> {

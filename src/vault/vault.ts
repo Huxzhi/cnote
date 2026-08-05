@@ -17,6 +17,24 @@ export interface FileStat {
   size: number
 }
 
+export interface ScannedVaultEntry extends VaultEntry {
+  stat: FileStat
+}
+
+export interface VaultDirectoryBatch {
+  dir: string
+  entries: ScannedVaultEntry[]
+}
+
+export interface VaultScanOptions {
+  /** Limits concurrent directory and file metadata operations. */
+  concurrency?: number
+  /** Lets the index exclude private implementation directories such as .cnote. */
+  include?: (entry: VaultEntry) => boolean
+  /** Called as each directory becomes available so consumers can render progressively. */
+  onDirectory?: (batch: VaultDirectoryBatch) => void
+}
+
 export interface VaultCapabilities {
   watch: boolean
 }
@@ -42,6 +60,11 @@ export abstract class Vault extends Events<VaultEvents> {
   abstract write(path: string, content: string): Promise<void>
   /** 不存在返回 null */
   abstract stat(path: string): Promise<FileStat | null>
+  /**
+   * Optional optimized full traversal. Remote adapters can return their repository
+   * manifest here; local adapters can retain directory handles and avoid N+1 stat().
+   */
+  scanAll?(options?: VaultScanOptions): Promise<VaultDirectoryBatch[]>
   /** 父目录必须已存在；重名 reject */
   abstract mkdir(path: string): Promise<void>
   /** 文件与文件夹皆可；目标已存在时 reject */
