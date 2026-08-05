@@ -441,14 +441,21 @@ export function parseCalendarStatusResponse(value: unknown): {
 export function collectRemoteReminderItems(
   reminders: ReadonlyArray<RemoteReminder>,
 ): CalendarItem[] {
-  return reminders.map<CalendarItem>((reminder) => ({
-    date: reminder.due.slice(0, 10),
-    text: `${reminder.due.slice(11, 16)} ${reminder.title}`,
-    kind: 'external-reminder',
-    details: reminder.priority
-      ? `提醒事项 · 优先级：${reminder.priority}\n${reminder.due.slice(0, 10)} ${reminder.due.slice(11, 16)}`
-      : `提醒事项\n${reminder.due.slice(0, 10)} ${reminder.due.slice(11, 16)}`,
-  })).sort((a, b) => a.date.localeCompare(b.date) || a.text.localeCompare(b.text))
+  return reminders.map<CalendarItem>((reminder) => {
+    const date = reminder.due.slice(0, 10)
+    const time = reminder.due.slice(11, 16)
+    const allDay = isAllDayReminder(reminder)
+    const schedule = allDay ? `${date} 全天` : `${date} ${time}`
+    return {
+      date,
+      text: allDay ? reminder.title : `${time} ${reminder.title}`,
+      kind: 'external-reminder',
+      details: reminder.priority
+        ? `提醒事项 · 优先级：${reminder.priority}\n${schedule}`
+        : `提醒事项\n${schedule}`,
+    }
+  }).sort((a, b) =>
+    a.date.localeCompare(b.date) || a.text.localeCompare(b.text))
 }
 
 export function collectRemoteCalendarItems(
@@ -777,6 +784,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isIsoDateTime(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
     !Number.isNaN(Date.parse(value))
+}
+
+function isAllDayReminder(reminder: RemoteReminder): boolean {
+  return reminder.due.slice(11, 19) === '00:00:00'
 }
 
 function formatEventRange(event: RemoteCalendarEvent): string {

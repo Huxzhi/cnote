@@ -73,6 +73,32 @@ test('calendar status response rejects missing calList', () => {
   )
 })
 
+test('all-day calendar events and midnight reminders omit their time', () => {
+  assert.deepEqual(collectRemoteCalendarItems([{
+    title: 'Company holiday',
+    start: '2026-08-05T00:00:00+09:00',
+    end: '2026-08-06T00:00:00+09:00',
+    isAllDay: true,
+    calendar: 'Work',
+  }]), [{
+    date: '2026-08-05',
+    text: 'Company holiday',
+    kind: 'external-event',
+    details: 'Work\n2026-08-05 全天',
+  }])
+
+  assert.deepEqual(collectRemoteReminderItems([{
+    title: 'Read meeting notes',
+    due: '2026-08-05T00:00:00+09:00',
+    priority: '无',
+  }]), [{
+    date: '2026-08-05',
+    text: 'Read meeting notes',
+    kind: 'external-reminder',
+    details: '提醒事项 · 优先级：无\n2026-08-05 全天',
+  }])
+})
+
 test('collectCalendarItems includes list items on their due date', () => {
   assert.deepEqual(
     collectCalendarItems([{
