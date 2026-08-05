@@ -12,6 +12,7 @@ import {
   type PersistedVaultIndexSnapshot,
   VaultIndexCacheStore,
 } from './VaultIndexCacheStore.ts'
+import { PortableIndexStore } from '../sync/portableIndex.ts'
 
 const SCAN_CONCURRENCY = 8
 const CACHE_SAVE_DELAY = 15_000
@@ -167,7 +168,8 @@ export class VaultIndex extends Events<VaultIndexEvents> {
       current.kind !== 'file' ||
       current.stat.kind !== 'file' ||
       current.stat.mtime !== expected.mtime ||
-      current.stat.size !== expected.size
+      current.stat.size !== expected.size ||
+      current.stat.sourceRevision !== expected.sourceRevision
     ) {
       return false
     }
@@ -218,8 +220,14 @@ export class VaultIndex extends Events<VaultIndexEvents> {
   ): Promise<boolean> {
     const store = this.cacheStore
     if (!store) return false
-    const value = await store.load()
+    let value = await store.load()
     if (generation !== this.generation || vault !== this.vault) return false
+    if (value === null) {
+      const portable = await new PortableIndexStore(vault).load()
+      if (generation !== this.generation || vault !== this.vault) return false
+      if (portable)
+        value = { entries: portable.files } satisfies PersistedVaultIndexSnapshot
+    }
     if (value === null) return false
     const restored = parseSnapshot(value)
     if (!restored) {
@@ -353,16 +361,12 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     if (!vault || !current) return
     const stat = await vault.stat(path)
     if (!stat) return
-    const unchanged =
-      current.stat.kind === stat.kind &&
-      current.stat.mtime === stat.mtime &&
-      current.stat.size === stat.size
     const updated = {
       ...current,
       stat,
-      ...(unchanged && current.contentHash
-        ? { contentHash: current.contentHash }
-        : { contentHash: undefined }),
+      // A backend modify event is stronger evidence than a coarse timestamp.
+      // Clear the hash even when a same-size write happened within one mtime tick.
+      contentHash: undefined,
     }
     this.replaceEntry(updated)
     this.trigger('change', [dirname(path)])
@@ -561,6 +565,9 @@ function createSnapshot(
         kind: entry.kind,
         mtime: entry.stat.mtime,
         size: entry.stat.size,
+        ...(entry.stat.sourceRevision
+          ? { sourceRevision: entry.stat.sourceRevision }
+          : {}),
         ...(entry.contentHash ? { contentHash: entry.contentHash } : {}),
       })),
   }
@@ -588,7 +595,15 @@ function parseSnapshot(value: unknown): PersistedVaultIndexSnapshot | null {
   const entries: PersistedVaultIndexSnapshot['entries'] = []
   for (const candidate of value.entries) {
     if (!isRecord(candidate)) return null
-    const { name, path, kind, mtime, size, contentHash } = candidate
+    const {
+      name,
+      path,
+      kind,
+      mtime,
+      size,
+      sourceRevision,
+      contentHash,
+    } = candidate
     if (
       typeof name !== 'string' ||
       typeof path !== 'string' ||
@@ -599,6 +614,8 @@ function parseSnapshot(value: unknown): PersistedVaultIndexSnapshot | null {
       typeof size !== 'number' ||
       !Number.isFinite(size) ||
       size < 0 ||
+      (sourceRevision !== undefined &&
+        typeof sourceRevision !== 'string') ||
       path === '' ||
       basename(path) !== name ||
       !isVisiblePath(path) ||
@@ -615,6 +632,7 @@ function parseSnapshot(value: unknown): PersistedVaultIndexSnapshot | null {
       kind,
       mtime,
       size,
+      ...(typeof sourceRevision === 'string' ? { sourceRevision } : {}),
       ...(typeof contentHash === 'string' ? { contentHash } : {}),
     })
   }
@@ -641,6 +659,9 @@ function buildMaps(snapshot: PersistedVaultIndexSnapshot): {
         kind: persisted.kind,
         mtime: persisted.mtime,
         size: persisted.size,
+        ...(persisted.sourceRevision
+          ? { sourceRevision: persisted.sourceRevision }
+          : {}),
       },
       ...(persisted.contentHash
         ? { contentHash: persisted.contentHash }
@@ -685,6 +706,7 @@ function sameEntry(
     left.kind === right.kind &&
     left.stat.mtime === right.stat.mtime &&
     left.stat.size === right.stat.size &&
+    left.stat.sourceRevision === right.stat.sourceRevision &&
     left.contentHash === right.contentHash
 }
 
@@ -697,13 +719,23 @@ function retainContentHash(
     scanned.kind === 'file' &&
     previous.stat.kind === 'file' &&
     scanned.stat.kind === 'file' &&
-    previous.stat.mtime === scanned.stat.mtime &&
-    previous.stat.size === scanned.stat.size &&
+    sameFileIdentity(previous.stat, scanned.stat) &&
     previous.contentHash
   ) {
     return { ...scanned, contentHash: previous.contentHash }
   }
   return scanned
+}
+
+function sameFileIdentity(left: FileStat, right: FileStat): boolean {
+  if (
+    left.sourceRevision !== undefined ||
+    right.sourceRevision !== undefined
+  ) {
+    return left.sourceRevision === right.sourceRevision &&
+      left.size === right.size
+  }
+  return left.mtime === right.mtime && left.size === right.size
 }
 
 function sortEntries<T extends VaultEntry>(entries: readonly T[]): T[] {

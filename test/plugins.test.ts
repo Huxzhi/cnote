@@ -9,6 +9,10 @@ import {
   searchMarkdownFiles,
   SearchPlugin,
 } from '../src/plugins/core/search/search.ts'
+import {
+  SyncPlugin,
+  type SyncApi,
+} from '../src/plugins/core/sync/syncPlugin.ts'
 import { MemoryVault } from '../src/vault/MemoryVault.ts'
 import {
   resolvedWikiLinkPath,
@@ -146,6 +150,30 @@ test('core plugins load unconditionally, stay out of the settings list, ignore s
     m.list().map((e) => e.manifest.id),
     ['opt'],
   ) // 列表里没有核心插件
+})
+
+test('sync core plugin exposes its engine API and ribbon action', async () => {
+  const { app, ws } = makeApp()
+  const local = new MemoryVault({ 'A.md': '# A' })
+  const remote = new MemoryVault()
+  app.setVault(local)
+  const manager = new PluginManager(
+    app,
+    new MemoryStorage(),
+    [],
+    [SyncPlugin],
+  )
+
+  await manager.loadInitial()
+  const api = app.getPluginApi<SyncApi>('sync')
+  assert.ok(api)
+  api.setTarget({ id: 'memory://plugin-test', vault: remote })
+  assert.equal(api.getTarget()?.vault, remote)
+  assert.equal(ws.getRibbonActions().some((action) => action.id === 'sync'), true)
+
+  manager.disposeAll()
+  assert.equal(app.getPluginApi('sync'), null)
+  assert.equal(ws.getRibbonActions().some((action) => action.id === 'sync'), false)
 })
 
 test('optional plugins can default to disabled until explicitly enabled', async () => {

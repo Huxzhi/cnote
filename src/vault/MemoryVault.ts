@@ -13,7 +13,7 @@ import {
 export class MemoryVault extends Vault {
   readonly capabilities: VaultCapabilities = { watch: false }
   private folders = new Set<string>([''])
-  private files = new Map<string, { content: string; mtime: number }>()
+  private files = new Map<string, { content: Uint8Array; mtime: number }>()
 
   constructor(seed?: Record<string, string>) {
     super()
@@ -26,7 +26,10 @@ export class MemoryVault extends Vault {
         dir = dirname(dir)
       }
       for (const d of missing) this.folders.add(d)
-      this.files.set(path, { content, mtime: Date.now() })
+      this.files.set(path, {
+        content: new TextEncoder().encode(content),
+        mtime: Date.now(),
+      })
     }
   }
 
@@ -54,21 +57,31 @@ export class MemoryVault extends Vault {
   async read(path: string): Promise<string> {
     const file = this.files.get(path)
     if (!file) throw new Error(`文件不存在: "${path}"`)
-    return file.content
+    return new TextDecoder().decode(file.content)
   }
 
   async readBinary(path: string): Promise<Uint8Array> {
-    return new TextEncoder().encode(await this.read(path))
+    const file = this.files.get(path)
+    if (!file) throw new Error(`文件不存在: "${path}"`)
+    return file.content.slice()
   }
 
   async write(path: string, content: string): Promise<void> {
+    await this.writeBytes(path, new TextEncoder().encode(content))
+  }
+
+  async writeBinary(path: string, content: Uint8Array): Promise<void> {
+    await this.writeBytes(path, content)
+  }
+
+  private async writeBytes(path: string, content: Uint8Array): Promise<void> {
     if (!isValidName(basename(path)))
       throw new Error(`非法名称: "${basename(path)}"`)
     if (!this.folders.has(dirname(path)))
       throw new Error(`父目录不存在: "${dirname(path)}"`)
     if (this.folders.has(path)) throw new Error(`已存在同名文件夹: "${path}"`)
     const existed = this.files.has(path)
-    this.files.set(path, { content, mtime: Date.now() })
+    this.files.set(path, { content: content.slice(), mtime: Date.now() })
     this.trigger(existed ? 'modify' : 'create', path)
   }
 
@@ -76,7 +89,7 @@ export class MemoryVault extends Vault {
     if (this.folders.has(path)) return { kind: 'folder', mtime: 0, size: 0 }
     const file = this.files.get(path)
     if (!file) return null
-    return { kind: 'file', mtime: file.mtime, size: file.content.length }
+    return { kind: 'file', mtime: file.mtime, size: file.content.byteLength }
   }
 
   async mkdir(path: string): Promise<void> {

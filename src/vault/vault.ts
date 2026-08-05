@@ -15,6 +15,8 @@ export interface FileStat {
   kind: 'file' | 'folder'
   mtime: number
   size: number
+  /** WebDAV ETag, Git blob SHA, or another backend-native file revision. */
+  sourceRevision?: string
 }
 
 export interface ScannedVaultEntry extends VaultEntry {
@@ -37,6 +39,8 @@ export interface VaultScanOptions {
 
 export interface VaultCapabilities {
   watch: boolean
+  /** Backend can reject a write when an expected remote revision changed. */
+  conditionalWrite?: boolean
 }
 
 export type VaultEvents = {
@@ -58,6 +62,8 @@ export abstract class Vault extends Events<VaultEvents> {
   abstract readBinary(path: string): Promise<Uint8Array>
   /** 文件不存在则创建（父目录必须已存在） */
   abstract write(path: string, content: string): Promise<void>
+  /** Binary counterpart used by sync adapters for attachments. */
+  abstract writeBinary(path: string, content: Uint8Array): Promise<void>
   /** 不存在返回 null */
   abstract stat(path: string): Promise<FileStat | null>
   /**

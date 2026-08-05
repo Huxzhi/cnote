@@ -15,6 +15,7 @@ import { PdfViewerPlugin } from './plugins/core/pdf-viewer/pdfViewerPlugin.ts'
 import { SearchPlugin } from './plugins/core/search/search.ts'
 import { TagsPlugin } from './plugins/core/tags/tags.ts'
 import { TemplatesPlugin } from './plugins/core/templates/templates.ts'
+import { SyncPlugin } from './plugins/core/sync/syncPlugin.ts'
 import { ExcalidrawPlugin } from './plugins/excalidraw/excalidrawPlugin.ts'
 import { PluginManager } from './plugins/plugins.ts'
 import { RecentFilesPlugin } from './plugins/recent-files/recentFiles.ts'
@@ -162,6 +163,7 @@ export class App extends Events<AppEvents> {
         ExcalidrawPlugin,
         TemplatesPlugin,
         DailyNotesPlugin,
+        SyncPlugin,
       ],
     )
     this.pluginManager = manager

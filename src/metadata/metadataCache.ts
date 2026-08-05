@@ -12,6 +12,7 @@ import {
 } from './metadataCacheStore.ts'
 import type { FileMeta, ListItem, WikiLinkInfo } from './types.ts'
 import type { VaultIndex } from '../vault/VaultIndex.ts'
+import { PortableIndexStore } from '../sync/portableIndex.ts'
 
 export interface CachedFile {
   path: string
@@ -21,6 +22,7 @@ export interface CachedFile {
   kind: 'file'
   mtime: number
   size: number
+  sourceRevision?: string
   /** Markdown content hash; non-Markdown files are not read just to compute it. */
   contentHash?: string
 }
@@ -316,6 +318,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (
       previous?.mtime === file.mtime &&
       previous.size === file.size &&
+      previous.sourceRevision === file.sourceRevision &&
       this.markdown.has(path) === markdownPath &&
       (
         !markdownPath ||
@@ -460,6 +463,9 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       kind: 'file',
       mtime: stat.mtime,
       size: stat.size,
+      ...(stat.sourceRevision
+        ? { sourceRevision: stat.sourceRevision }
+        : {}),
     }
   }
 
@@ -469,7 +475,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       indexedStat?.kind !== 'file' ||
       stat.kind !== 'file' ||
       indexedStat.mtime !== stat.mtime ||
-      indexedStat.size !== stat.size
+      indexedStat.size !== stat.size ||
+      indexedStat.sourceRevision !== stat.sourceRevision
     ) {
       return null
     }
@@ -534,7 +541,11 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (this.cacheLoaded) return
     this.cacheLoaded = true
     const store = this.cacheStore
-    const contents = await store?.load(isCachedContentMetadata) ?? []
+    let contents = (await store?.load(isCachedContentMetadata)) ?? []
+    if (contents.length === 0 && this.vault) {
+      const portable = await new PortableIndexStore(this.vault).load()
+      if (portable) contents = portable.metadata
+    }
     this.lastCacheSaveAt = Date.now()
 
     this.clear()

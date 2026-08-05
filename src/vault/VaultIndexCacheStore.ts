@@ -7,6 +7,7 @@ export interface PersistedVaultIndexEntry {
   kind: 'file' | 'folder'
   mtime: number
   size: number
+  sourceRevision?: string
   contentHash?: string
 }
 

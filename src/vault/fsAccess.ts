@@ -189,10 +189,23 @@ class FsAccessVault extends Vault {
   }
 
   async write(path: string, content: string): Promise<void> {
+    await this.writeContent(path, content);
+  }
+
+  async writeBinary(path: string, content: Uint8Array): Promise<void> {
+    await this.writeContent(path, content);
+  }
+
+  private async writeContent(
+    path: string,
+    content: string | Uint8Array,
+  ): Promise<void> {
     const existed = (await this.stat(path)) !== null;
     const fh = await this.fileHandle(path, true);
     const writable = await fh.createWritable();
-    await writable.write(content);
+    await writable.write(
+      typeof content === 'string' ? content : Uint8Array.from(content).buffer,
+    );
     await writable.close();
     this.trigger(existed ? 'modify' : 'create', path);
   }
