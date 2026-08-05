@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { SettingsRegistry } from '../src/settings.ts'
+import { SettingsRegistry } from '../src/settings/index.ts'
 
 test('SettingsRegistry registers unique tabs and removes them cleanly', () => {
   const registry = new SettingsRegistry()

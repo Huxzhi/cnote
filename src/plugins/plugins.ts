@@ -1,8 +1,8 @@
 import type { App } from '../App.ts'
+import type { Command } from '../commands.ts'
 import { Component } from '../components/Component.ts'
 import { Events } from '../events.ts'
-import type { Command } from '../commands.ts'
-import type { SettingTab } from '../settings.ts'
+import type { SettingTab } from '../settings/index.ts'
 import type {
   RibbonAction,
   StorageLike,
@@ -59,10 +59,12 @@ export abstract class Plugin extends Component {
 
   /** 注册命令和默认快捷键；实际 id 自动加上插件前缀。 */
   protected addCommand(command: Command): void {
-    this.register(this.app.commands.addCommand({
-      ...command,
-      id: `${this.manifest.id}:${command.id}`,
-    }))
+    this.register(
+      this.app.commands.addCommand({
+        ...command,
+        id: `${this.manifest.id}:${command.id}`,
+      }),
+    )
   }
 
   /** 注册插件自己的设置分类；插件卸载时自动移除。 */
@@ -147,9 +149,8 @@ export class PluginManager extends Events<{ change: () => void }> {
   async loadInitial(): Promise<void> {
     for (const cls of this.corePlugins) await this.load(cls, false)
     for (const cls of this.plugins) {
-      if (
-        this.stored[cls.manifest.id] ?? cls.manifest.defaultEnabled ?? true
-      ) await this.load(cls, false)
+      if (this.stored[cls.manifest.id] ?? cls.manifest.defaultEnabled ?? true)
+        await this.load(cls, false)
     }
   }
 

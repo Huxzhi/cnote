@@ -1,7 +1,6 @@
 import { NotebookPen } from 'lucide'
 import { Notice } from '../../../components/Notice.ts'
-import { Setting } from '../../../components/Setting.ts'
-import { PluginSettingTab } from '../../../settings.ts'
+import { PluginSettingTab, Setting } from '../../../settings/index.ts'
 import {
   basename,
   dirname,
@@ -9,8 +8,8 @@ import {
   splitPath,
   type Vault,
 } from '../../../vault/vault.ts'
-import type { TemplatesApi } from '../templates/templates.ts'
 import { Plugin } from '../../plugins.ts'
+import type { TemplatesApi } from '../templates/templates.ts'
 
 const DEFAULT_DAILY_FOLDER = 'Daily Notes'
 const DEFAULT_DATE_FORMAT = 'YYYY/YYYY-MM-DD'
@@ -42,7 +41,8 @@ export class DailyNotesPlugin extends Plugin {
   async onload(): Promise<void> {
     const data = await this.loadData<Partial<DailyNotesData>>()
     if (data) {
-      if (typeof data.folder === 'string') this.folder = normalizeFolder(data.folder)
+      if (typeof data.folder === 'string')
+        this.folder = normalizeFolder(data.folder)
       if (typeof data.dateFormat === 'string')
         this.dateFormat = normalizeDateFormat(data.dateFormat)
       if (typeof data.template === 'string')
@@ -153,17 +153,23 @@ class DailyNotesSettingTab extends PluginSettingTab {
     new Setting(this.containerEl)
       .setName('日记文件夹位置')
       .setDesc('相对于 Vault 根目录。')
-      .addText((text) => text
-        .setPlaceholder(DEFAULT_DAILY_FOLDER)
-        .setValue(settings.folder)
-        .onChange((folder) => this.dailyNotes.updateSettings({ folder })))
+      .addText((text) =>
+        text
+          .setPlaceholder(DEFAULT_DAILY_FOLDER)
+          .setValue(settings.folder)
+          .onChange((folder) => this.dailyNotes.updateSettings({ folder })),
+      )
     new Setting(this.containerEl)
       .setName('日期格式')
       .setDesc('支持 YYYY、MM、DD 和子目录，例如 YYYY/YYYY-MM-DD。')
-      .addText((text) => text
-        .setPlaceholder(DEFAULT_DATE_FORMAT)
-        .setValue(settings.dateFormat)
-        .onChange((dateFormat) => this.dailyNotes.updateSettings({ dateFormat })))
+      .addText((text) =>
+        text
+          .setPlaceholder(DEFAULT_DATE_FORMAT)
+          .setValue(settings.dateFormat)
+          .onChange((dateFormat) =>
+            this.dailyNotes.updateSettings({ dateFormat }),
+          ),
+      )
     new Setting(this.containerEl)
       .setName('日记模板')
       .setDesc('从模板插件提供的模板文件中选择；不使用模板则创建空白日记。')
@@ -179,28 +185,35 @@ class DailyNotesSettingTab extends PluginSettingTab {
           dropdown.setDisabled(true)
           return
         }
-        void templates.listTemplates().then((files) => {
-          for (const file of files) dropdown.addOption(file.path, file.path)
-          if (
-            settings.template &&
-            !files.some((file) => file.path === settings.template)
-          ) {
-            dropdown.addOption(
-              settings.template,
-              `${settings.template}（文件不存在）`,
-            )
-          }
-          dropdown.setValue(settings.template)
-        }).catch(() => {
-          if (settings.template) {
-            dropdown
-              .addOption(settings.template, `${settings.template}（读取失败）`)
-              .setValue(settings.template)
-          }
-          dropdown.setDisabled(true)
-        })
+        void templates
+          .listTemplates()
+          .then((files) => {
+            for (const file of files) dropdown.addOption(file.path, file.path)
+            if (
+              settings.template &&
+              !files.some((file) => file.path === settings.template)
+            ) {
+              dropdown.addOption(
+                settings.template,
+                `${settings.template}（文件不存在）`,
+              )
+            }
+            dropdown.setValue(settings.template)
+          })
+          .catch(() => {
+            if (settings.template) {
+              dropdown
+                .addOption(
+                  settings.template,
+                  `${settings.template}（读取失败）`,
+                )
+                .setValue(settings.template)
+            }
+            dropdown.setDisabled(true)
+          })
         dropdown.onChange((template) =>
-          this.dailyNotes.updateSettings({ template }))
+          this.dailyNotes.updateSettings({ template }),
+        )
       })
   }
 }
@@ -223,12 +236,17 @@ function parseDate(value: string | Date): Date {
   }
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
   if (!match) throw new Error(`无效日期: "${value}"`)
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  const date = new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+  )
   if (
     date.getFullYear() !== Number(match[1]) ||
     date.getMonth() !== Number(match[2]) - 1 ||
     date.getDate() !== Number(match[3])
-  ) throw new Error(`无效日期: "${value}"`)
+  )
+    throw new Error(`无效日期: "${value}"`)
   return date
 }
 
@@ -263,7 +281,8 @@ function normalizeDateFormat(format: string): string {
 function normalizeTemplatePath(path: string): string {
   const normalized = path.trim().replace(/^\/+/, '')
   if (!normalized) return ''
-  if (normalized.split('/').some(isUnsafePart)) throw new Error('日记模板路径无效')
+  if (normalized.split('/').some(isUnsafePart))
+    throw new Error('日记模板路径无效')
   return normalized
 }
 

@@ -1,30 +1,30 @@
 import { Settings } from 'lucide'
-import { Events } from './events.ts'
 import { CommandManager } from './commands.ts'
-import { SettingsRegistry } from './settings.ts'
 import { EditableFileView } from './components/FileView.ts'
+import { Events } from './events.ts'
 import { FileManager } from './fileManager.ts'
 import { MetadataCache } from './metadata/metadataCache.ts'
 import { CalendarPlugin } from './plugins/calendar/calendar.ts'
-import { MarkdownEditorPlugin } from './plugins/core/editor/markdownEditor.ts'
 import { BacklinksPlugin } from './plugins/core/backlinks/backlinks.ts'
+import { BasesPlugin } from './plugins/core/bases/bases.ts'
+import { DailyNotesPlugin } from './plugins/core/daily-notes/dailyNotes.ts'
+import { MarkdownEditorPlugin } from './plugins/core/editor/markdownEditor.ts'
 import { FileExplorerPlugin } from './plugins/core/file-explorer/fileExplorer.ts'
 import { ImageViewerPlugin } from './plugins/core/image-viewer/imageViewerPlugin.ts'
 import { PdfViewerPlugin } from './plugins/core/pdf-viewer/pdfViewerPlugin.ts'
-import { TagsPlugin } from './plugins/core/tags/tags.ts'
 import { SearchPlugin } from './plugins/core/search/search.ts'
-import { ExcalidrawPlugin } from './plugins/excalidraw/excalidrawPlugin.ts'
+import { TagsPlugin } from './plugins/core/tags/tags.ts'
 import { TemplatesPlugin } from './plugins/core/templates/templates.ts'
-import { DailyNotesPlugin } from './plugins/core/daily-notes/dailyNotes.ts'
+import { ExcalidrawPlugin } from './plugins/excalidraw/excalidrawPlugin.ts'
 import { PluginManager } from './plugins/plugins.ts'
 import { RecentFilesPlugin } from './plugins/recent-files/recentFiles.ts'
+import { openSettingsModal, SettingsRegistry } from './settings/index.ts'
 import { applyTheme, readAppearance } from './theme.ts'
 import { VaultConfigStore, type PluginDataStore } from './vault/config.ts'
 import { reopenStoredVault } from './vault/fsAccess.ts'
 import { MemoryVault } from './vault/MemoryVault.ts'
-import { VaultIndex } from './vault/VaultIndex.ts'
 import type { Vault } from './vault/vault.ts'
-import { openSettingsModal } from './views/settings.ts'
+import { VaultIndex } from './vault/VaultIndex.ts'
 import { renderVaultGate } from './views/vaultGate.ts'
 import {
   createWorkspace,
@@ -152,6 +152,7 @@ export class App extends Events<AppEvents> {
       [RecentFilesPlugin, CalendarPlugin],
       [
         MarkdownEditorPlugin,
+        BasesPlugin,
         BacklinksPlugin,
         FileExplorerPlugin,
         ImageViewerPlugin,
@@ -164,17 +165,25 @@ export class App extends Events<AppEvents> {
       ],
     )
     this.pluginManager = manager
+    const openSettings = () =>
+      openSettingsModal(
+        this.container!,
+        manager,
+        config,
+        this.commands,
+        this.settings,
+      )
     workspace.addRibbonAction({
       id: 'settings',
       title: '设置',
       icon: Settings,
-      onClick: () => openSettingsModal(this.container!, manager, config, this.commands, this.settings),
+      onClick: openSettings,
     })
     this.commands.addCommand({
       id: 'app:open-settings',
       name: '打开设置',
       hotkeys: [{ modifiers: ['Mod'], key: ',' }],
-      callback: () => openSettingsModal(this.container!, manager, config, this.commands, this.settings),
+      callback: openSettings,
     })
     await manager.loadInitial()
     this.unmountWorkspace = mountWorkspace(workspace, this.container)
@@ -321,16 +330,21 @@ export class App extends Events<AppEvents> {
   }
 
   private hasUnsavedChanges(): boolean {
-    return this.workspaceInstance?.listViewInstances().some(
-      (view) => view instanceof EditableFileView && view.isDirty(),
-    ) ?? false
+    return (
+      this.workspaceInstance
+        ?.listViewInstances()
+        .some((view) => view instanceof EditableFileView && view.isDirty()) ??
+      false
+    )
   }
 
   private async saveOpenFiles(): Promise<void> {
     const views = this.workspaceInstance?.listViewInstances() ?? []
     await Promise.all(
       views
-        .filter((view): view is EditableFileView => view instanceof EditableFileView)
+        .filter(
+          (view): view is EditableFileView => view instanceof EditableFileView,
+        )
         .map((view) => view.save()),
     )
   }
@@ -338,6 +352,7 @@ export class App extends Events<AppEvents> {
   private async flushSession(): Promise<void> {
     await Promise.allSettled([
       this.config?.flush() ?? Promise.resolve(),
+      this.vaultIndexInstance?.flush() ?? Promise.resolve(),
       this.metadataCacheInstance?.flush() ?? Promise.resolve(),
     ])
   }

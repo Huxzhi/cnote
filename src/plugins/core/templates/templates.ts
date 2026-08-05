@@ -1,5 +1,4 @@
-import { Setting } from '../../../components/Setting.ts'
-import { PluginSettingTab } from '../../../settings.ts'
+import { PluginSettingTab, Setting } from '../../../settings/index.ts'
 import { basename, joinPath, type Vault } from '../../../vault/vault.ts'
 import { Plugin } from '../../plugins.ts'
 
@@ -51,7 +50,10 @@ export class TemplatesPlugin extends Plugin {
       listTemplates: () => this.listTemplates(),
       readTemplate: (path) => this.readTemplate(path),
       renderTemplate: async (path, context) =>
-        renderTemplate(await this.readTemplate(path), this.withDefaults(context)),
+        renderTemplate(
+          await this.readTemplate(path),
+          this.withDefaults(context),
+        ),
       render: (content, context) =>
         renderTemplate(content, this.withDefaults(context)),
     })
@@ -88,12 +90,12 @@ export class TemplatesPlugin extends Plugin {
 
   private withDefaults(context: TemplateContext = {}): TemplateContext {
     const state = this.app.workspace.activeLeaf?.getViewData()
-    const path = state && typeof state === 'object'
-      ? (state as { path?: unknown }).path
-      : null
-    const title = typeof path === 'string'
-      ? basename(path).replace(/\.md$/i, '')
-      : ''
+    const path =
+      state && typeof state === 'object'
+        ? (state as { path?: unknown }).path
+        : null
+    const title =
+      typeof path === 'string' ? basename(path).replace(/\.md$/i, '') : ''
     return { title, date: new Date(), ...context }
   }
 
@@ -117,10 +119,12 @@ class TemplatesSettingTab extends PluginSettingTab {
     new Setting(this.containerEl)
       .setName('模板文件夹位置')
       .setDesc('相对于 Vault 根目录，例如 Templates。')
-      .addText((text) => text
-        .setPlaceholder(DEFAULT_TEMPLATE_FOLDER)
-        .setValue(this.templates.getTemplateFolder())
-        .onChange((folder) => this.templates.setTemplateFolder(folder)))
+      .addText((text) =>
+        text
+          .setPlaceholder(DEFAULT_TEMPLATE_FOLDER)
+          .setValue(this.templates.getTemplateFolder())
+          .onChange((folder) => this.templates.setTemplateFolder(folder)),
+      )
   }
 }
 
@@ -131,12 +135,16 @@ export function renderTemplate(
   const date = context.date ?? new Date()
   const title = context.title ?? ''
   const variables = context.variables ?? {}
-  return content.replace(/{{\s*([\w-]+)(?::([^}]+))?\s*}}/g, (match, key, format) => {
-    if (key === 'title') return title
-    if (key === 'date') return formatDate(date, format?.trim() || 'YYYY-MM-DD')
-    if (key === 'time') return formatDate(date, format?.trim() || 'HH:mm')
-    return Object.hasOwn(variables, key) ? variables[key] : match
-  })
+  return content.replace(
+    /{{\s*([\w-]+)(?::([^}]+))?\s*}}/g,
+    (match, key, format) => {
+      if (key === 'title') return title
+      if (key === 'date')
+        return formatDate(date, format?.trim() || 'YYYY-MM-DD')
+      if (key === 'time') return formatDate(date, format?.trim() || 'HH:mm')
+      return Object.hasOwn(variables, key) ? variables[key] : match
+    },
+  )
 }
 
 function formatDate(date: Date, format: string): string {
@@ -151,11 +159,15 @@ function formatDate(date: Date, format: string): string {
   return format.replace(/YYYY|MM|DD|HH|mm|ss/g, (token) => values[token])
 }
 
-async function listMarkdownFiles(vault: Vault, folder: string): Promise<string[]> {
+async function listMarkdownFiles(
+  vault: Vault,
+  folder: string,
+): Promise<string[]> {
   const result: string[] = []
   for (const entry of await vault.list(folder)) {
     if (entry.name.startsWith('.')) continue
-    if (entry.kind === 'folder') result.push(...await listMarkdownFiles(vault, entry.path))
+    if (entry.kind === 'folder')
+      result.push(...(await listMarkdownFiles(vault, entry.path)))
     else if (/\.md$/i.test(entry.name)) result.push(entry.path)
   }
   return result.sort((left, right) => left.localeCompare(right))
@@ -170,7 +182,10 @@ function normalizeFolder(folder: string): string {
 
 function normalizeRelativePath(path: string): string {
   const normalized = path.trim().replace(/^\/+/, '')
-  if (!normalized || normalized.split('/').some((part) => !part || part === '.' || part === '..'))
+  if (
+    !normalized ||
+    normalized.split('/').some((part) => !part || part === '.' || part === '..')
+  )
     throw new Error(`无效的模板路径: "${path}"`)
   return normalized
 }
