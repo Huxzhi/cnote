@@ -215,6 +215,7 @@ test('SyncEngine reconciles a working Vault with a remote Vault incrementally', 
   assert.equal(await remote.read('local.md'), '# Local')
   assert.equal(await local.read('remote.md'), '# Remote')
   assert.ok(await remote.stat('.cnote/index/HEAD.json'))
+  assert.equal(await local.stat('.cnote/cache'), null)
 
   await local.remove('remote.md')
   const deletion = await engine.sync()

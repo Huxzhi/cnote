@@ -10,13 +10,20 @@ import {
   type VaultEntry,
 } from './vault.ts'
 
+let nextMemoryVaultId = 1
+
 export class MemoryVault extends Vault {
+  readonly cacheKey: string
   readonly capabilities: VaultCapabilities = { watch: false }
   private folders = new Set<string>([''])
   private files = new Map<string, { content: Uint8Array; mtime: number }>()
 
-  constructor(seed?: Record<string, string>) {
+  constructor(
+    seed?: Record<string, string>,
+    cacheKey = `memory:${nextMemoryVaultId++}`,
+  ) {
     super()
+    this.cacheKey = cacheKey
     if (!seed) return
     for (const [path, content] of Object.entries(seed)) {
       let dir = dirname(path)

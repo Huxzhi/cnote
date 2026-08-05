@@ -50,6 +50,7 @@ export class VaultIndex extends Events<VaultIndexEvents> {
   private dirRefreshes = new Map<string, Promise<void>>()
   private generation = 0
   private mutationGeneration = 0
+  private portableHeadHash: string | null = null
   private rescanRequested = false
   private ready = false
   private verified = false
@@ -65,11 +66,12 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     this.scanPromise = null
     this.cacheSavePromise = null
     this.dirRefreshes.clear()
-    this.cacheStore = vault ? new VaultIndexCacheStore(vault) : null
+    this.cacheStore = vault ? new VaultIndexCacheStore(vault.cacheKey) : null
     this.ready = false
     this.verified = false
     this.rescanRequested = false
     this.mutationGeneration = 0
+    this.portableHeadHash = null
     if (!vault) {
       this.bootstrapPromise = Promise.resolve(false)
       return
@@ -220,20 +222,19 @@ export class VaultIndex extends Events<VaultIndexEvents> {
   ): Promise<boolean> {
     const store = this.cacheStore
     if (!store) return false
-    let value = await store.load()
+    const cached = await store.load()
+    const portable = await new PortableIndexStore(vault).load()
     if (generation !== this.generation || vault !== this.vault) return false
-    if (value === null) {
-      const portable = await new PortableIndexStore(vault).load()
-      if (generation !== this.generation || vault !== this.vault) return false
-      if (portable)
-        value = { entries: portable.files } satisfies PersistedVaultIndexSnapshot
-    }
-    if (value === null) return false
-    const restored = parseSnapshot(value)
-    if (!restored) {
+    this.portableHeadHash = portable?.headHash ?? null
+    let restored = cached === null ? null : parseSnapshot(cached)
+    if (cached !== null && !restored)
       await store.remove().catch(() => {})
-      return false
-    }
+    if (!restored && portable)
+      restored = parseSnapshot({
+        entries: portable.files,
+        portableHeadHash: portable.headHash,
+      } satisfies PersistedVaultIndexSnapshot)
+    if (!restored) return false
     const { entries, children } = buildMaps(restored)
     this.entries = entries
     this.children = children
@@ -471,7 +472,7 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     const store = this.cacheStore
     if (!store || !this.ready) return
     if (this.cacheSavePromise) return this.cacheSavePromise
-    const snapshot = createSnapshot(this.entries)
+    const snapshot = createSnapshot(this.entries, this.portableHeadHash)
     const save = store.save(snapshot)
     this.cacheSavePromise = save
     try {
@@ -555,6 +556,7 @@ async function mapLimit<T, R>(
 
 function createSnapshot(
   entries: ReadonlyMap<string, IndexedVaultEntry>,
+  portableHeadHash?: string | null,
 ): PersistedVaultIndexSnapshot {
   return {
     entries: [...entries.values()]
@@ -570,6 +572,7 @@ function createSnapshot(
           : {}),
         ...(entry.contentHash ? { contentHash: entry.contentHash } : {}),
       })),
+    ...(portableHeadHash ? { portableHeadHash } : {}),
   }
 }
 
@@ -591,6 +594,12 @@ function snapshotFromBatches(
 
 function parseSnapshot(value: unknown): PersistedVaultIndexSnapshot | null {
   if (!isRecord(value) || !Array.isArray(value.entries)) return null
+  if (
+    value.portableHeadHash !== undefined &&
+    !isContentHash(value.portableHeadHash)
+  ) {
+    return null
+  }
   const seen = new Set<string>()
   const entries: PersistedVaultIndexSnapshot['entries'] = []
   for (const candidate of value.entries) {
@@ -641,7 +650,12 @@ function parseSnapshot(value: unknown): PersistedVaultIndexSnapshot | null {
   )
   if (entries.some((entry) => dirname(entry.path) !== '' &&
     !folders.has(dirname(entry.path)))) return null
-  return { entries }
+  return {
+    entries,
+    ...(typeof value.portableHeadHash === 'string'
+      ? { portableHeadHash: value.portableHeadHash }
+      : {}),
+  }
 }
 
 function buildMaps(snapshot: PersistedVaultIndexSnapshot): {

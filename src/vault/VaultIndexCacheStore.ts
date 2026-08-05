@@ -1,5 +1,8 @@
-import type { Vault } from './vault.ts'
-import { splitPath } from './vault.ts'
+import {
+  readDeviceVaultIndex,
+  removeDeviceVaultIndex,
+  writeDeviceVaultIndex,
+} from '../cache/deviceCache.ts'
 
 export interface PersistedVaultIndexEntry {
   name: string
@@ -13,54 +16,30 @@ export interface PersistedVaultIndexEntry {
 
 export interface PersistedVaultIndexSnapshot {
   entries: PersistedVaultIndexEntry[]
-}
-
-async function ensureDir(vault: Vault, dir: string): Promise<void> {
-  let current = ''
-  for (const segment of splitPath(dir)) {
-    current = current === '' ? segment : `${current}/${segment}`
-    if (!(await vault.stat(current))) await vault.mkdir(current)
-  }
+  /** Portable HEAD observed when this device snapshot was last verified. */
+  portableHeadHash?: string
 }
 
 /**
- * Persistence only. VaultIndex owns validation and deletes snapshots that do not
- * satisfy its current invariants, so no cache format version is required.
+ * Device-local persistence only. VaultIndex owns validation and removes invalid
+ * records, so the cached value does not carry an application data version.
  */
 export class VaultIndexCacheStore {
-  private readonly vault: Vault
-  private readonly path: string
+  private readonly vaultKey: string
 
-  constructor(
-    vault: Vault,
-    path = '.cnote/cache/vault-index.json',
-  ) {
-    this.vault = vault
-    this.path = path
+  constructor(vaultKey: string) {
+    this.vaultKey = vaultKey
   }
 
   async load(): Promise<unknown | null> {
-    let content: string
-    try {
-      content = await this.vault.read(this.path)
-    } catch {
-      return null
-    }
-    try {
-      return JSON.parse(content) as unknown
-    } catch {
-      await this.remove()
-      return null
-    }
+    return readDeviceVaultIndex(this.vaultKey)
   }
 
   async save(snapshot: PersistedVaultIndexSnapshot): Promise<void> {
-    const slash = this.path.lastIndexOf('/')
-    if (slash >= 0) await ensureDir(this.vault, this.path.slice(0, slash))
-    await this.vault.write(this.path, JSON.stringify(snapshot))
+    await writeDeviceVaultIndex(this.vaultKey, snapshot)
   }
 
   async remove(): Promise<void> {
-    if (await this.vault.stat(this.path)) await this.vault.remove(this.path)
+    await removeDeviceVaultIndex(this.vaultKey)
   }
 }

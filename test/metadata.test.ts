@@ -5,7 +5,12 @@ import { PluginManager } from '../src/plugins/plugins.ts';
 import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.ts';
 import { MemoryVault } from '../src/vault/MemoryVault.ts';
 import { Workspace } from '../src/workspace/workspace.ts';
-import { VaultMetadataCacheStore } from '../src/metadata/metadataCacheStore.ts';
+import { IndexedDbMetadataCacheStore } from '../src/metadata/metadataCacheStore.ts';
+import { VaultIndexCacheStore } from '../src/vault/VaultIndexCacheStore.ts';
+import {
+  readDeviceMetadata,
+  replaceDeviceMetadata,
+} from '../src/cache/deviceCache.ts';
 
 class MemoryStorage {
   store = new Map();
@@ -25,16 +30,10 @@ async function makeIndexedApp(seed) {
 
 class CountingMemoryVault extends MemoryVault {
   markdownReads = 0;
-  metadataWrites = 0;
 
   async read(path) {
     if (path.endsWith('.md')) this.markdownReads++;
     return super.read(path);
-  }
-
-  override async write(path, content) {
-    if (path.startsWith('.cnote/cache/metadata/')) this.metadataWrites++;
-    return super.write(path, content);
   }
 }
 
@@ -100,7 +99,7 @@ test('metadata cache updates after vault modify and delete events', async () => 
   assert.equal(app.metadataCache.getFile('A.md'), null);
 });
 
-test('metadata cache restores parsed markdown from the vault cache', async () => {
+test('metadata cache restores parsed markdown from the IndexedDB device cache', async () => {
   const vault = new CountingMemoryVault({
     'A.md': '#tag [[B]]',
     'B.md': '# B',
@@ -108,14 +107,13 @@ test('metadata cache restores parsed markdown from the vault cache', async () =>
 
   const first = await indexVault(vault);
   assert.equal(vault.markdownReads, 2);
-  const metadataWrites = vault.metadataWrites;
   first.manager.disposeAll();
   first.app.dispose();
 
   vault.markdownReads = 0;
   const second = await indexVault(vault);
   assert.equal(vault.markdownReads, 0);
-  assert.equal(vault.metadataWrites, metadataWrites);
+  assert.equal(await vault.stat('.cnote/cache'), null);
   assert.deepEqual(second.app.metadataCache.getFileCache('A.md')?.tags, ['tag']);
   assert.equal(
     second.app.metadataCache.getResolvedLinks('A.md').get('B.md'),
@@ -145,7 +143,7 @@ test('metadata cache reuses parsed markdown when only mtime changes', async () =
   assert.equal(app.metadataCache.getFile('A.md')?.contentHash, originalHash);
 });
 
-test('VaultIndex stores path bindings while metadata shards deduplicate equal content', async () => {
+test('IndexedDB stores path bindings while metadata records deduplicate equal content', async () => {
   const content = '# shared\n\n#tag [[Target]]';
   const vault = new CountingMemoryVault({
     'A.md': content,
@@ -170,21 +168,14 @@ test('VaultIndex stores path bindings while metadata shards deduplicate equal co
     first.links,
   );
 
-  const index = JSON.parse(
-    await vault.read('.cnote/cache/vault-index.json'),
-  );
+  const index = await new VaultIndexCacheStore(vault.cacheKey).load();
   const firstEntry = index.entries.find((entry) => entry.path === 'A.md');
   const secondEntry = index.entries.find((entry) => entry.path === 'B.md');
   assert.equal(firstEntry.contentHash, secondEntry.contentHash);
 
-  const shardEntries = await vault.list('.cnote/cache/metadata');
-  const persistedContents = [];
-  for (const entry of shardEntries) {
-    const shard = JSON.parse(await vault.read(entry.path));
-    persistedContents.push(...shard.contents);
-  }
+  const persistedContents = await readDeviceMetadata(vault.cacheKey);
   assert.equal(persistedContents.length, 2);
-  assert.equal(await vault.stat('.cnote/cache/metadata.json'), null);
+  assert.equal(await vault.stat('.cnote/cache'), null);
 });
 
 test('metadata cache reuses content metadata after a file rename', async () => {
@@ -208,83 +199,54 @@ test('metadata cache reuses content metadata after a file rename', async () => {
   assert.deepEqual(app.metadataCache.getFileCache('After.md')?.tags, ['tag']);
 });
 
-test('invalid metadata shard is deleted and regenerated from source files', async () => {
-  class TrackingVault extends CountingMemoryVault {
-    removed = [];
-
-    override async remove(path) {
-      this.removed.push(path);
-      return super.remove(path);
-    }
-  }
-
-  const vault = new TrackingVault({
-    'A.md': '# valid',
-    '.cnote/cache/metadata/aa.json': JSON.stringify({
-      contents: [{
-        contentHash: 'a'.repeat(64),
-        frontmatter: 'invalid',
-      }],
-    }),
-  });
+test('invalid IndexedDB metadata is discarded and regenerated from source files', async () => {
+  const vault = new CountingMemoryVault({ 'A.md': '# valid' });
+  await replaceDeviceMetadata(vault.cacheKey, [{
+    contentHash: 'a'.repeat(64),
+    frontmatter: 'invalid',
+  }]);
 
   const { app } = await indexVault(vault);
-  assert.ok(vault.removed.includes('.cnote/cache/metadata/aa.json'));
   assert.deepEqual(app.metadataCache.getFileCache('A.md')?.tags, []);
-
-  const index = JSON.parse(await vault.read('.cnote/cache/vault-index.json'));
-  const contentHash = index.entries.find((entry) => entry.path === 'A.md')
-    .contentHash;
+  const contentHash = app.metadataCache.getFile('A.md')?.contentHash;
   assert.match(contentHash, /^[a-f0-9]{64}$/);
-  const regenerated = JSON.parse(await vault.read(
-    `.cnote/cache/metadata/${contentHash.slice(0, 2)}.json`,
-  ));
-  assert.equal(regenerated.contents.length, 1);
-  assert.equal(regenerated.contents[0].contentHash, contentHash);
+  assert.deepEqual(
+    (await readDeviceMetadata(vault.cacheKey))
+      .map((value) => value.contentHash),
+    [contentHash],
+  );
 });
 
-test('content metadata uses deterministic two-character shards without a manifest', async () => {
+test('content metadata uses one IndexedDB record per contentHash', async () => {
   const vault = new MemoryVault();
-  const store = new VaultMetadataCacheStore(vault);
+  const store = new IndexedDbMetadataCacheStore(vault.cacheKey);
   const contents = [
     { contentHash: 'a'.repeat(64), value: 'first' },
     { contentHash: 'b'.repeat(64), value: 'second' },
   ];
 
   await store.save(contents);
-  assert.equal(await vault.stat('.cnote/cache/metadata.json'), null);
-  assert.ok(await vault.stat('.cnote/cache/metadata/aa.json'));
-  assert.ok(await vault.stat('.cnote/cache/metadata/bb.json'));
   assert.deepEqual(
     await store.load(isSimpleContent),
     contents,
   );
+  assert.equal((await readDeviceMetadata(vault.cacheKey)).length, 2);
+  assert.equal(await vault.stat('.cnote/cache'), null);
 
   await store.remove();
-  assert.equal(await vault.stat('.cnote/cache/metadata'), null);
+  assert.deepEqual(await readDeviceMetadata(vault.cacheKey), []);
 });
 
-test('metadata cache store removes malformed shards instead of retaining them', async () => {
-  const vault = new MemoryVault({
-    '.cnote/cache/metadata/aa.json': '{invalid-json',
-  });
-  const store = new VaultMetadataCacheStore(vault);
+test('metadata cache store removes malformed IndexedDB records', async () => {
+  const vault = new MemoryVault();
+  const store = new IndexedDbMetadataCacheStore(vault.cacheKey);
+  await replaceDeviceMetadata(vault.cacheKey, [{
+    contentHash: 'a'.repeat(64),
+    value: 42,
+  }]);
 
   assert.deepEqual(await store.load(isSimpleContent), []);
-  assert.equal(await vault.stat('.cnote/cache/metadata/aa.json'), null);
-});
-
-test('metadata cache store removes the obsolete metadata manifest', async () => {
-  const vault = new MemoryVault({
-    '.cnote/cache/metadata.json': JSON.stringify({
-      files: [],
-      contents: [],
-    }),
-  });
-  const store = new VaultMetadataCacheStore(vault);
-
-  assert.deepEqual(await store.load(isSimpleContent), []);
-  assert.equal(await vault.stat('.cnote/cache/metadata.json'), null);
+  assert.deepEqual(await readDeviceMetadata(vault.cacheKey), []);
 });
 
 test('metadata cache runs startup GC after collecting VaultIndex hashes', async () => {
@@ -295,25 +257,24 @@ test('metadata cache runs startup GC after collecting VaultIndex hashes', async 
 
   const orphanPrefix = referencedHash.startsWith('ff') ? 'ee' : 'ff';
   const orphanHash = orphanPrefix + orphanPrefix[0].repeat(62);
-  await vault.write(`.cnote/cache/metadata/${orphanPrefix}.json`, JSON.stringify({
-    contents: [{
+  const existing = await readDeviceMetadata(vault.cacheKey);
+  await replaceDeviceMetadata(vault.cacheKey, [
+    ...existing,
+    {
       contentHash: orphanHash,
       frontmatter: {},
       aliases: [],
       links: [],
       tags: [],
       lists: [],
-    }],
-  }));
+    },
+  ]);
 
   await indexVault(vault);
-  assert.equal(
-    await vault.stat(`.cnote/cache/metadata/${orphanPrefix}.json`),
-    null,
-  );
-  assert.ok(await vault.stat(
-    `.cnote/cache/metadata/${referencedHash.slice(0, 2)}.json`,
-  ));
+  const hashes = (await readDeviceMetadata(vault.cacheKey))
+    .map((value) => value.contentHash);
+  assert.equal(hashes.includes(orphanHash), false);
+  assert.equal(hashes.includes(referencedHash), true);
 });
 
 test('metadata cache builds and incrementally updates backlinks', async () => {

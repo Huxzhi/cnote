@@ -7,7 +7,7 @@ import {
 import type { FileStat, Vault } from '../vault/vault.ts'
 import { basename, dirname } from '../vault/vault.ts'
 import {
-  VaultMetadataCacheStore,
+  IndexedDbMetadataCacheStore,
   type MetadataCacheStore,
 } from './metadataCacheStore.ts'
 import type { FileMeta, ListItem, WikiLinkInfo } from './types.ts'
@@ -97,7 +97,9 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.updateGeneration++
     this.unbindVault()
     this.vault = vault
-    this.cacheStore = vault ? new VaultMetadataCacheStore(vault) : null
+    this.cacheStore = vault
+      ? new IndexedDbMetadataCacheStore(vault.cacheKey)
+      : null
     this.cacheLoaded = false
     this.lastCacheSaveAt = 0
     this.clear()
@@ -541,10 +543,15 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (this.cacheLoaded) return
     this.cacheLoaded = true
     const store = this.cacheStore
-    let contents = (await store?.load(isCachedContentMetadata)) ?? []
-    if (contents.length === 0 && this.vault) {
+    const contents = (await store?.load(isCachedContentMetadata)) ?? []
+    if (this.vault) {
       const portable = await new PortableIndexStore(this.vault).load()
-      if (portable) contents = portable.metadata
+      if (portable) {
+        const known = new Set(contents.map((value) => value.contentHash))
+        for (const metadata of portable.metadata) {
+          if (!known.has(metadata.contentHash)) contents.push(metadata)
+        }
+      }
     }
     this.lastCacheSaveAt = Date.now()
 

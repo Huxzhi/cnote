@@ -24,12 +24,13 @@ test('setItem updates snapshot synchronously but only flush writes the vault (pr
   assert.equal(await vault.read('.cnote/workspace.json'), '{\n  "x": 2\n}'); // 美化写入
 });
 
-test('ensureBaseDirs creates .cnote and .cnote/plugins; ensureDefaults seeds appearance once', async () => {
+test('ensureBaseDirs creates config dirs but no filesystem cache; ensureDefaults seeds appearance once', async () => {
   const vault = new MemoryVault();
   const store = new VaultConfigStore(vault);
   await store.ensureBaseDirs();
   assert.equal((await vault.stat('.cnote')).kind, 'folder');
   assert.equal((await vault.stat('.cnote/plugins')).kind, 'folder');
+  assert.equal(await vault.stat('.cnote/cache'), null);
   await store.ensureDefaults();
   assert.equal(JSON.parse(await vault.read('.cnote/appearance.json')).theme, 'dark');
   await vault.write('.cnote/appearance.json', '{"theme":"light"}');

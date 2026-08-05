@@ -1,25 +1,27 @@
+import {
+  readDeviceSyncBase,
+  removeDeviceSyncBase,
+  writeDeviceSyncBase,
+} from '../cache/deviceCache.ts'
 import type { Vault } from '../vault/vault.ts'
-import { splitPath } from '../vault/vault.ts'
 
 interface SyncStateDocument {
   files: Record<string, string>
 }
 
-const STATE_ROOT = '.cnote/cache/sync'
-
 export class SyncStateStore {
-  private readonly vault: Vault
+  private readonly vaultKey: string
   private readonly targetId: string
 
   constructor(vault: Vault, targetId: string) {
-    this.vault = vault
+    this.vaultKey = vault.cacheKey
     this.targetId = targetId
   }
 
   async load(): Promise<Map<string, string>> {
-    const path = await this.path()
+    const targetKey = await hashText(this.targetId)
+    const parsed = await readDeviceSyncBase(this.vaultKey, targetKey)
     try {
-      const parsed = JSON.parse(await this.vault.read(path)) as unknown
       if (!isRecord(parsed) || !isRecord(parsed.files)) throw new Error()
       const entries = Object.entries(parsed.files)
       if (
@@ -30,32 +32,22 @@ export class SyncStateStore {
       }
       return new Map(entries as Array<[string, string]>)
     } catch {
-      if (await this.vault.stat(path))
-        await this.vault.remove(path).catch(() => {})
+      if (parsed !== null)
+        await removeDeviceSyncBase(this.vaultKey, targetKey)
       return new Map()
     }
   }
 
   async save(files: ReadonlyMap<string, string>): Promise<void> {
-    await ensureDir(this.vault, STATE_ROOT)
     const document: SyncStateDocument = {
       files: Object.fromEntries([...files].sort(([left], [right]) =>
         left.localeCompare(right))),
     }
-    await this.vault.write(await this.path(), JSON.stringify(document))
-  }
-
-  private async path(): Promise<string> {
-    const key = await hashText(this.targetId)
-    return `${STATE_ROOT}/${key}.json`
-  }
-}
-
-async function ensureDir(vault: Vault, dir: string): Promise<void> {
-  let current = ''
-  for (const segment of splitPath(dir)) {
-    current = current ? `${current}/${segment}` : segment
-    if (!(await vault.stat(current))) await vault.mkdir(current)
+    await writeDeviceSyncBase(
+      this.vaultKey,
+      await hashText(this.targetId),
+      document,
+    )
   }
 }
 

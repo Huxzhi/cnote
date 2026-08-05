@@ -53,6 +53,8 @@ export type VaultEvents = {
 }
 
 export abstract class Vault extends Events<VaultEvents> {
+  /** Stable device-local identity used to isolate IndexedDB cache records. */
+  abstract readonly cacheKey: string
   abstract readonly capabilities: VaultCapabilities
   /** 只列一层；文件夹在前、文件在后，各自按名称排序 */
   abstract list(dirPath: string): Promise<VaultEntry[]>

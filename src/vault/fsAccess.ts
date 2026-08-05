@@ -28,6 +28,11 @@ const DB_NAME = 'cnote';
 const STORE = 'handles';
 const VAULT_KEY = 'vault-dir';
 
+interface StoredVaultRecord {
+  handle: FileSystemDirectoryHandle
+  id: string
+}
+
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, 1);
@@ -56,9 +61,16 @@ async function idbSet(key: string, value: unknown): Promise<void> {
   });
 }
 
-async function storedHandle(): Promise<FileSystemDirectoryHandle | null> {
+async function storedVault(): Promise<StoredVaultRecord | null> {
   try {
-    return ((await idbGet(VAULT_KEY)) as FileSystemDirectoryHandle | undefined) ?? null;
+    const stored = await idbGet(VAULT_KEY)
+    if (isStoredVaultRecord(stored)) return stored
+    if (isDirectoryHandle(stored)) {
+      const migrated = { handle: stored, id: crypto.randomUUID() }
+      await idbSet(VAULT_KEY, migrated).catch(() => {})
+      return migrated
+    }
+    return null
   } catch {
     return null;
   }
@@ -67,12 +79,14 @@ async function storedHandle(): Promise<FileSystemDirectoryHandle | null> {
 // ---- 后端实现：每次调用从根句柄按路径段下钻（不缓存句柄，正确性优先） ----
 
 class FsAccessVault extends Vault {
+  readonly cacheKey: string
   readonly capabilities: VaultCapabilities = { watch: false };
   private rootHandle: FileSystemDirectoryHandle;
 
-  constructor(root: FileSystemDirectoryHandle) {
+  constructor(root: FileSystemDirectoryHandle, cacheKey: string) {
     super();
     this.rootHandle = root;
+    this.cacheKey = cacheKey
   }
 
   private async dirHandle(dirPath: string, create = false): Promise<FileSystemDirectoryHandle> {
@@ -302,24 +316,49 @@ async function mapLimit<T, R>(
 
 export async function openVaultViaPicker(): Promise<Vault> {
   const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
-  await idbSet(VAULT_KEY, handle).catch(() => {});
-  return new FsAccessVault(handle);
+  const previous = await storedVault()
+  const id = previous && await handle.isSameEntry(previous.handle)
+    ? previous.id
+    : crypto.randomUUID()
+  const stored = { handle, id }
+  await idbSet(VAULT_KEY, stored).catch(() => {});
+  return new FsAccessVault(handle, stored.id);
 }
 
 export async function getStoredVaultInfo(): Promise<{ name: string; permission: PermissionState } | null> {
-  const handle = await storedHandle();
-  if (!handle) return null;
-  const permission = await handle.queryPermission({ mode: 'readwrite' });
-  return { name: handle.name, permission };
+  const stored = await storedVault();
+  if (!stored) return null;
+  const permission = await stored.handle.queryPermission({ mode: 'readwrite' });
+  return { name: stored.handle.name, permission };
 }
 
 /** 已授权时静默重开；options.request=true 时（需用户手势）弹出权限请求 */
 export async function reopenStoredVault(options?: { request?: boolean }): Promise<Vault | null> {
-  const handle = await storedHandle();
-  if (!handle) return null;
-  let permission = await handle.queryPermission({ mode: 'readwrite' });
+  const stored = await storedVault();
+  if (!stored) return null;
+  let permission = await stored.handle.queryPermission({ mode: 'readwrite' });
   if (permission !== 'granted' && options?.request) {
-    permission = await handle.requestPermission({ mode: 'readwrite' });
+    permission = await stored.handle.requestPermission({ mode: 'readwrite' });
   }
-  return permission === 'granted' ? new FsAccessVault(handle) : null;
+  return permission === 'granted'
+    ? new FsAccessVault(stored.handle, stored.id)
+    : null;
+}
+
+function isStoredVaultRecord(value: unknown): value is StoredVaultRecord {
+  return typeof value === 'object' &&
+    value !== null &&
+    'handle' in value &&
+    isDirectoryHandle(value.handle) &&
+    'id' in value &&
+    typeof value.id === 'string'
+}
+
+function isDirectoryHandle(
+  value: unknown,
+): value is FileSystemDirectoryHandle {
+  return typeof value === 'object' &&
+    value !== null &&
+    'kind' in value &&
+    value.kind === 'directory'
 }
