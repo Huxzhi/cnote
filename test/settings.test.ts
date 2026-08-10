@@ -1,6 +1,24 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { SettingsRegistry } from '../src/settings/index.ts'
+import {
+  DEVICE_SETTINGS_STORAGE_KEY,
+  readDeviceSettings,
+  writeDeviceSettings,
+} from '../src/settings/deviceSettings.ts'
+import type { StorageLike } from '../src/workspace/workspace.ts'
+
+class MemoryStorage implements StorageLike {
+  private readonly values = new Map<string, string>()
+
+  getItem(key: string): string | null {
+    return this.values.get(key) ?? null
+  }
+
+  setItem(key: string, value: string): void {
+    this.values.set(key, value)
+  }
+}
 
 test('SettingsRegistry registers unique tabs and removes them cleanly', () => {
   const registry = new SettingsRegistry()
@@ -16,4 +34,19 @@ test('SettingsRegistry registers unique tabs and removes them cleanly', () => {
   remove()
   assert.deepEqual(registry.listSettingTabs(), [])
   assert.deepEqual(changes, [1, 0])
+})
+
+test('background file scanning is a browser-device setting', () => {
+  const storage = new MemoryStorage()
+  assert.equal(readDeviceSettings(storage).backgroundFileScanning, true)
+
+  writeDeviceSettings({ backgroundFileScanning: false }, storage)
+  assert.equal(readDeviceSettings(storage).backgroundFileScanning, false)
+  assert.deepEqual(
+    JSON.parse(storage.getItem(DEVICE_SETTINGS_STORAGE_KEY)!),
+    { backgroundFileScanning: false },
+  )
+
+  storage.setItem(DEVICE_SETTINGS_STORAGE_KEY, '{invalid')
+  assert.equal(readDeviceSettings(storage).backgroundFileScanning, true)
 })

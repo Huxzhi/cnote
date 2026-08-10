@@ -20,10 +20,16 @@ import { ExcalidrawPlugin } from './plugins/excalidraw/excalidrawPlugin.ts'
 import { PluginManager } from './plugins/plugins.ts'
 import { RecentFilesPlugin } from './plugins/recent-files/recentFiles.ts'
 import { openSettingsModal, SettingsRegistry } from './settings/index.ts'
+import {
+  readDeviceSettings,
+  type DeviceSettings,
+  writeDeviceSettings,
+} from './settings/deviceSettings.ts'
 import { applyTheme, readAppearance } from './theme.ts'
 import { VaultConfigStore, type PluginDataStore } from './vault/config.ts'
-import { reopenStoredVault } from './vault/fsAccess.ts'
+import { getLastVaultKind, reopenStoredVault } from './vault/fsAccess.ts'
 import { MemoryVault } from './vault/MemoryVault.ts'
+import { reopenManagedVault } from './vault/opfs.ts'
 import type { Vault } from './vault/vault.ts'
 import { VaultIndex } from './vault/VaultIndex.ts'
 import { renderVaultGate } from './views/vaultGate.ts'
@@ -36,6 +42,8 @@ import {
 export type AppEvents = {
   'vault-changed': (vault: Vault | null) => void
 }
+
+const FILE_MAINTENANCE_INTERVAL = 60_000
 
 // 应用根：管理 Vault session；每次打开/切换 Vault 都重建其下的工作区与插件。
 export class App extends Events<AppEvents> {
@@ -52,13 +60,17 @@ export class App extends Events<AppEvents> {
   private commandManager: CommandManager | null = null
   private settingsRegistry: SettingsRegistry | null = null
   private unmountWorkspace: (() => void) | null = null
+  private deviceSettings: DeviceSettings = readDeviceSettings()
+  private fileMaintenanceTimer: ReturnType<typeof setInterval> | null = null
+  private fileMaintenancePromise: Promise<void> | null = null
+  private sessionDisposers: Array<() => void> = []
   private readonly handleBeforeUnload = (event: BeforeUnloadEvent) => {
     if (!this.hasUnsavedChanges()) return
     event.preventDefault()
     event.returnValue = ''
   }
   private readonly handlePageHide = () => {
-    void this.flushSession()
+    void this.flushSessionState()
   }
 
   constructor(container: HTMLElement)
@@ -70,7 +82,7 @@ export class App extends Events<AppEvents> {
     super()
     if (target instanceof Workspace) {
       this.container = null
-      this.initializeSession(target, pluginData)
+      this.createSessionRuntime(target, pluginData)
     } else {
       this.container = target
       window.addEventListener('beforeunload', this.handleBeforeUnload)
@@ -116,7 +128,11 @@ export class App extends Events<AppEvents> {
     }
 
     try {
-      const vault = await reopenStoredVault()
+      const lastKind = await getLastVaultKind()
+      const vault =
+        lastKind === 'opfs'
+          ? await reopenManagedVault()
+          : await reopenStoredVault()
       if (vault) {
         await this.openVault(vault)
         return
@@ -133,20 +149,23 @@ export class App extends Events<AppEvents> {
       return
     }
 
-    await this.closeVaultSession()
+    // 1. 完整关闭旧 Vault，确保编辑内容和设备缓存先落盘。
+    await this.closeActiveVault()
+
+    // 2. 在创建 UI 前加载 .cnote，使主题、工作区和插件状态同步可用。
     const config = new VaultConfigStore(vault)
-    await config.ensureBaseDirs()
-    await config.ensureDefaults()
-    await config.load()
+    await config.initialize()
     applyTheme(readAppearance(config).theme)
 
+    // 3. 创建并绑定本次 Vault 独占的运行时服务。
     this.container.innerHTML = ''
     const workspace = createWorkspace(config)
     workspace.setStatusBar('left', 'cnote workspace')
-    this.initializeSession(workspace, config)
+    this.createSessionRuntime(workspace, config)
     this.config = config
     this.setVault(vault)
 
+    // 4. 插件加载完成后再挂载工作区，避免用户看到半初始化界面。
     const manager = new PluginManager(
       this,
       config,
@@ -174,6 +193,7 @@ export class App extends Events<AppEvents> {
         config,
         this.commands,
         this.settings,
+        this,
       )
     workspace.addRibbonAction({
       id: 'settings',
@@ -190,7 +210,9 @@ export class App extends Events<AppEvents> {
     await manager.loadInitial()
     this.unmountWorkspace = mountWorkspace(workspace, this.container)
     workspace.markLayoutReady()
-    void this.metadataCache.rebuild()
+
+    // 5. UI 可交互后启动设备侧的持续索引维护。
+    this.restartFileMaintenance()
   }
 
   readPluginData(id: string): Promise<unknown | null> {
@@ -234,20 +256,38 @@ export class App extends Events<AppEvents> {
     this.trigger('vault-changed', vault)
   }
 
+  isBackgroundFileScanningEnabled(): boolean {
+    return this.deviceSettings.backgroundFileScanning
+  }
+
+  setBackgroundFileScanning(enabled: boolean): void {
+    if (this.deviceSettings.backgroundFileScanning === enabled) return
+    this.deviceSettings = {
+      ...this.deviceSettings,
+      backgroundFileScanning: enabled,
+    }
+    writeDeviceSettings(this.deviceSettings)
+    this.vaultIndexInstance?.setBackgroundScanning(enabled)
+    if (!enabled) this.metadataCacheInstance?.cancelRebuild()
+    this.restartFileMaintenance()
+  }
+
   dispose(): void {
     if (this.container) {
       window.removeEventListener('beforeunload', this.handleBeforeUnload)
       window.removeEventListener('pagehide', this.handlePageHide)
     }
-    void this.flushSession()
+    void this.flushSessionState()
     this.pluginManager?.disposeAll()
     this.pluginManager = null
-    this.disposeSession()
+    this.stopFileMaintenance()
+    this.disposeSessionRuntime()
   }
 
   /** 已打开则激活，否则优先复用当前未固定的文件 leaf。 */
   openFile(path: string): void {
     this.fileManager.openFile(path)
+    void this.refreshOpenedFile(path)
   }
 
   /** 单例视图 tab 的去重打开（设置页等） */
@@ -262,7 +302,7 @@ export class App extends Events<AppEvents> {
     this.workspace.createLeaf({ type, title, state: null })
   }
 
-  private initializeSession(
+  private createSessionRuntime(
     workspace: Workspace,
     pluginData: PluginDataStore | null,
   ): void {
@@ -270,6 +310,9 @@ export class App extends Events<AppEvents> {
     this.workspaceInstance = workspace
     this.pluginData = pluginData
     this.vaultIndexInstance = new VaultIndex()
+    this.vaultIndexInstance.setBackgroundScanning(
+      this.deviceSettings.backgroundFileScanning,
+    )
     this.metadataCacheInstance = new MetadataCache(this.vaultIndexInstance)
     this.fileManagerInstance = new FileManager(workspace)
     this.commandManager = new CommandManager()
@@ -299,19 +342,35 @@ export class App extends Events<AppEvents> {
     })
     workspace.setLinkOpener((path, leaf) => {
       this.fileManager.openFile(path, leaf)
+      void this.refreshOpenedFile(path)
     })
+    this.sessionDisposers.push(
+      workspace.on('active-leaf-change', (leaf) => {
+        const path = filePathFromState(leaf?.getViewState()?.state)
+        if (path) void this.refreshOpenedFile(path)
+      }),
+    )
   }
 
-  private async closeVaultSession(): Promise<void> {
-    await this.saveOpenFiles()
-    await this.flushSession()
+  private async closeActiveVault(): Promise<void> {
+    this.stopFileMaintenance()
+    const views = this.workspaceInstance?.listViewInstances() ?? []
+    await Promise.all(
+      views
+        .filter(
+          (view): view is EditableFileView => view instanceof EditableFileView,
+        )
+        .map((view) => view.save()),
+    )
+    await this.flushSessionState()
     this.pluginManager?.disposeAll()
     this.pluginManager = null
     this.config = null
-    this.disposeSession()
+    this.disposeSessionRuntime()
   }
 
-  private disposeSession(): void {
+  private disposeSessionRuntime(): void {
+    this.sessionDisposers.splice(0).forEach((dispose) => dispose())
     this.unmountWorkspace?.()
     this.unmountWorkspace = null
     this.workspaceInstance?.setLinkOpener(null)
@@ -331,6 +390,66 @@ export class App extends Events<AppEvents> {
     this.vault = null
   }
 
+  private restartFileMaintenance(): void {
+    this.stopFileMaintenance()
+    if (!this.vaultIndexInstance || !this.metadataCacheInstance) return
+    void this.runFileMaintenancePass()
+    this.fileMaintenanceTimer = setInterval(
+      () => void this.runFileMaintenancePass(),
+      FILE_MAINTENANCE_INTERVAL,
+    )
+    const timer = this.fileMaintenanceTimer as unknown as {
+      unref?: () => void
+    }
+    timer.unref?.()
+  }
+
+  private stopFileMaintenance(): void {
+    if (this.fileMaintenanceTimer !== null)
+      clearInterval(this.fileMaintenanceTimer)
+    this.fileMaintenanceTimer = null
+    this.fileMaintenancePromise = null
+  }
+
+  private runFileMaintenancePass(): Promise<void> {
+    if (this.fileMaintenancePromise) return this.fileMaintenancePromise
+    const index = this.vaultIndexInstance
+    const metadata = this.metadataCacheInstance
+    const vault = this.vault
+    if (!index || !metadata || !vault) return Promise.resolve()
+    const scan = (async () => {
+      if (this.deviceSettings.backgroundFileScanning) {
+        await index.rebuild()
+        if (
+          vault !== this.vault ||
+          !this.deviceSettings.backgroundFileScanning
+        ) return
+        await metadata.rebuild()
+        return
+      }
+      const path = filePathFromState(
+        this.workspaceInstance?.activeLeaf?.getViewState()?.state,
+      )
+      if (path) await metadata.refreshFile(path)
+    })().catch((error) => {
+      console.error('File maintenance failed:', error)
+    })
+    this.fileMaintenancePromise = scan
+    void scan.finally(() => {
+      if (this.fileMaintenancePromise === scan)
+        this.fileMaintenancePromise = null
+    })
+    return scan
+  }
+
+  private async refreshOpenedFile(path: string): Promise<void> {
+    const metadata = this.metadataCacheInstance
+    if (!metadata || !this.vault) return
+    await metadata.refreshFile(path).catch((error) => {
+      console.error(`Current file refresh failed: ${path}`, error)
+    })
+  }
+
   private hasUnsavedChanges(): boolean {
     return (
       this.workspaceInstance
@@ -340,18 +459,7 @@ export class App extends Events<AppEvents> {
     )
   }
 
-  private async saveOpenFiles(): Promise<void> {
-    const views = this.workspaceInstance?.listViewInstances() ?? []
-    await Promise.all(
-      views
-        .filter(
-          (view): view is EditableFileView => view instanceof EditableFileView,
-        )
-        .map((view) => view.save()),
-    )
-  }
-
-  private async flushSession(): Promise<void> {
+  private async flushSessionState(): Promise<void> {
     await Promise.allSettled([
       this.config?.flush() ?? Promise.resolve(),
       this.vaultIndexInstance?.flush() ?? Promise.resolve(),
@@ -363,4 +471,10 @@ export class App extends Events<AppEvents> {
     if (!value) throw new Error(`App 尚未打开 Vault，无法访问 ${name}`)
     return value
   }
+}
+
+function filePathFromState(state: unknown): string | null {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) return null
+  const path = (state as { path?: unknown }).path
+  return typeof path === 'string' && path !== '' ? path : null
 }

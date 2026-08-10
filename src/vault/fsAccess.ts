@@ -27,6 +27,9 @@ declare global {
 const DB_NAME = 'cnote';
 const STORE = 'handles';
 const VAULT_KEY = 'vault-dir';
+const LAST_VAULT_KIND_KEY = 'last-vault-kind';
+
+export type LastVaultKind = 'local' | 'opfs';
 
 interface StoredVaultRecord {
   handle: FileSystemDirectoryHandle
@@ -64,16 +67,23 @@ async function idbSet(key: string, value: unknown): Promise<void> {
 async function storedVault(): Promise<StoredVaultRecord | null> {
   try {
     const stored = await idbGet(VAULT_KEY)
-    if (isStoredVaultRecord(stored)) return stored
-    if (isDirectoryHandle(stored)) {
-      const migrated = { handle: stored, id: crypto.randomUUID() }
-      await idbSet(VAULT_KEY, migrated).catch(() => {})
-      return migrated
-    }
-    return null
+    return isStoredVaultRecord(stored) ? stored : null
   } catch {
     return null;
   }
+}
+
+export async function getLastVaultKind(): Promise<LastVaultKind | null> {
+  try {
+    const value = await idbGet(LAST_VAULT_KIND_KEY)
+    return value === 'local' || value === 'opfs' ? value : null
+  } catch {
+    return null
+  }
+}
+
+export async function setLastVaultKind(kind: LastVaultKind): Promise<void> {
+  await idbSet(LAST_VAULT_KIND_KEY, kind).catch(() => {})
 }
 
 // ---- 后端实现：每次调用从根句柄按路径段下钻（不缓存句柄，正确性优先） ----
@@ -322,6 +332,7 @@ export async function openVaultViaPicker(): Promise<Vault> {
     : crypto.randomUUID()
   const stored = { handle, id }
   await idbSet(VAULT_KEY, stored).catch(() => {});
+  await setLastVaultKind('local')
   return new FsAccessVault(handle, stored.id);
 }
 
@@ -340,9 +351,9 @@ export async function reopenStoredVault(options?: { request?: boolean }): Promis
   if (permission !== 'granted' && options?.request) {
     permission = await stored.handle.requestPermission({ mode: 'readwrite' });
   }
-  return permission === 'granted'
-    ? new FsAccessVault(stored.handle, stored.id)
-    : null;
+  if (permission !== 'granted') return null
+  if (options?.request) await setLastVaultKind('local')
+  return new FsAccessVault(stored.handle, stored.id)
 }
 
 function isStoredVaultRecord(value: unknown): value is StoredVaultRecord {

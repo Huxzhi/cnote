@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MemoryVault } from '../src/vault/MemoryVault.ts'
 import { VaultIndex } from '../src/vault/VaultIndex.ts'
-import { VaultIndexCacheStore } from '../src/vault/VaultIndexCacheStore.ts'
+import { getVaultRecordStore } from '../src/vault/VaultRecordStore.ts'
 import { PortableIndexStore } from '../src/sync/portableIndex.ts'
 
 class CountingVault extends MemoryVault {
@@ -79,17 +79,32 @@ test('VaultIndex incrementally reflects create, rename, and delete events', asyn
   assert.deepEqual(index.getChildren('notes'), [])
 })
 
+test('VaultIndex skips automatic verification when background scanning is disabled', async () => {
+  const vault = new CountingVault({ 'a.md': 'a' })
+  const index = new VaultIndex()
+  index.setBackgroundScanning(false)
+  index.setVault(vault)
+
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(index.isBackgroundScanningEnabled(), false)
+  assert.equal(vault.listCalls, 0)
+
+  // Without any restored index, ensureReady still performs the one scan needed
+  // to make the file tree usable.
+  await index.ensureReady()
+  assert.equal(vault.listCalls, 1)
+  assert.equal(index.getStat('a.md')?.kind, 'file')
+})
+
 test('VaultIndex restores a valid cache before background verification finishes', async () => {
   const vault = new PausedScanVault({ 'new.md': 'new' })
-  await new VaultIndexCacheStore(vault.cacheKey).save({
-    entries: [{
+  await getVaultRecordStore(vault.cacheKey).saveIndex([{
       name: 'cached.md',
       path: 'cached.md',
       kind: 'file',
       mtime: 1,
       size: 6,
-    }],
-  })
+  }])
   const index = new VaultIndex()
   index.setVault(vault)
 
@@ -107,7 +122,7 @@ test('VaultIndex restores a valid cache before background verification finishes'
 
 test('VaultIndex falls back to the portable index when device cache is empty', async () => {
   const vault = new PausedScanVault({ 'new.md': 'new' })
-  await new PortableIndexStore(vault).publish([{
+  await new PortableIndexStore(vault).publishSnapshot([{
     name: 'portable.md',
     path: 'portable.md',
     kind: 'file',
@@ -154,16 +169,14 @@ test('VaultIndex events update the index before notifying directory consumers', 
 
 test('VaultIndex removes an invalid cache and regenerates it from the vault', async () => {
   const vault = new MemoryVault({ 'actual.md': 'actual' })
-  const store = new VaultIndexCacheStore(vault.cacheKey)
-  await store.save({
-    entries: [{
+  const store = getVaultRecordStore(vault.cacheKey)
+  await store.saveIndex([{
       name: 'wrong.md',
       path: '../wrong.md',
       kind: 'file',
       mtime: 1,
       size: 1,
-    }],
-  })
+  }])
   const index = new VaultIndex()
   index.setVault(vault)
   await index.whenSettled()
@@ -171,7 +184,7 @@ test('VaultIndex removes an invalid cache and regenerates it from the vault', as
 
   const regenerated = await store.load()
   assert.deepEqual(
-    regenerated.entries.map((entry) => entry.path),
+    regenerated.records.map((entry) => entry.path),
     ['actual.md'],
   )
 })

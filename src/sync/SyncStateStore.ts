@@ -3,7 +3,7 @@ import {
   removeDeviceSyncBase,
   writeDeviceSyncBase,
 } from '../cache/deviceCache.ts'
-import type { Vault } from '../vault/vault.ts'
+import { isPortableVaultPath, type Vault } from '../vault/vault.ts'
 
 interface SyncStateDocument {
   files: Record<string, string>
@@ -26,7 +26,7 @@ export class SyncStateStore {
       const entries = Object.entries(parsed.files)
       if (
         entries.some(([key, value]) =>
-          !isVisiblePath(key) || !isHash(value))
+          !isPortableVaultPath(key) || !isHash(value))
       ) {
         throw new Error()
       }
@@ -49,13 +49,6 @@ export class SyncStateStore {
       document,
     )
   }
-}
-
-function isVisiblePath(path: string): boolean {
-  return path !== '' &&
-    path !== '.cnote' &&
-    !path.startsWith('.cnote/') &&
-    !path.split('/').includes('..')
 }
 
 function isHash(value: unknown): value is string {

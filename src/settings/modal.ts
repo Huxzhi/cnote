@@ -3,11 +3,16 @@ import { Modal } from '../components/Modal.ts'
 import type { PluginManager } from '../plugins/plugins.ts'
 import { readAppearance, setTheme, THEMES, type ThemeId } from '../theme.ts'
 import type { StorageLike } from '../workspace/workspace.ts'
-import { Setting } from './controls.ts'
+import { Setting, SettingNotice } from './controls.ts'
 import type { SettingsRegistry, SettingTab } from './registry.ts'
 
-type CoreSection = 'appearance' | 'hotkeys' | 'plugins'
+type CoreSection = 'appearance' | 'files' | 'hotkeys' | 'plugins'
 type SectionId = CoreSection | `plugin:${string}`
+
+export interface FileSettingsController {
+  isBackgroundFileScanningEnabled(): boolean
+  setBackgroundFileScanning(enabled: boolean): void
+}
 
 const openSettingsModals = new WeakMap<HTMLElement, SettingsModal>()
 
@@ -17,6 +22,7 @@ export class SettingsModal extends Modal {
   private readonly appearance: StorageLike
   private readonly commands: CommandManager
   private readonly registry: SettingsRegistry
+  private readonly fileSettings: FileSettingsController
   private readonly onClosed: () => void
   private readonly sidebarEl: HTMLElement
   private readonly contentEl_: HTMLElement
@@ -29,6 +35,7 @@ export class SettingsModal extends Modal {
     appearance: StorageLike,
     commands: CommandManager,
     registry: SettingsRegistry,
+    fileSettings: FileSettingsController,
     onClosed: () => void,
   ) {
     super(root)
@@ -36,6 +43,7 @@ export class SettingsModal extends Modal {
     this.appearance = appearance
     this.commands = commands
     this.registry = registry
+    this.fileSettings = fileSettings
     this.onClosed = onClosed
     this.contentEl.classList.add('settings-modal')
     this.sidebarEl = document.createElement('nav')
@@ -73,6 +81,7 @@ export class SettingsModal extends Modal {
     this.sidebarEl.replaceChildren()
     this.addSidebarTitle('设置')
     this.addSidebarItem('appearance', '外观')
+    this.addSidebarItem('files', '文件')
     this.addSidebarItem('hotkeys', '快捷键')
     this.addSidebarItem('plugins', '插件')
 
@@ -111,6 +120,7 @@ export class SettingsModal extends Modal {
   private renderActiveSection(): void {
     this.contentEl_.replaceChildren()
     if (this.activeSection === 'appearance') this.renderAppearance()
+    else if (this.activeSection === 'files') this.renderFiles()
     else if (this.activeSection === 'hotkeys') this.renderHotkeys()
     else if (this.activeSection === 'plugins') this.renderPlugins()
     else this.renderPluginTab(this.activeSection.slice('plugin:'.length))
@@ -173,8 +183,34 @@ export class SettingsModal extends Modal {
     this.contentEl_.appendChild(commandList)
   }
 
+  private renderFiles(): void {
+    this.addHeading('文件', '控制当前浏览器设备如何维护文件索引和元数据。')
+    new Setting(this.contentEl_)
+      .setName('后台文件扫描')
+      .setDesc(
+        '开启后会在启动时和后台定期校验文件路径、外部修改及缺失的 metadata；关闭后只刷新当前打开的文件。',
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.fileSettings.isBackgroundFileScanningEnabled())
+          .onChange((enabled) =>
+            this.fileSettings.setBackgroundFileScanning(enabled),
+          ),
+      )
+    new SettingNotice(this.contentEl_)
+      .setTitle('设备设置')
+      .setMessage(
+        '该开关只保存在当前浏览器，不会写入 Vault 或同步到其他设备。首次没有可用索引，以及手动刷新或同步时，仍可能执行完整扫描。',
+      )
+  }
+
   private renderPlugins(): void {
     this.addHeading('插件', '启用或禁用可选插件。')
+    new SettingNotice(this.contentEl_)
+      .setTitle('配置位置')
+      .setMessage(
+        '插件状态和插件配置保存在当前 Vault 的 .cnote 目录，更改会立即生效。',
+      )
     for (const { manifest, enabled } of this.manager.list()) {
       new Setting(this.contentEl_)
         .setName(manifest.name)
@@ -210,6 +246,7 @@ export function openSettingsModal(
   appearance: StorageLike,
   commands: CommandManager,
   registry: SettingsRegistry,
+  fileSettings: FileSettingsController,
 ): void {
   const existing = openSettingsModals.get(root)
   if (existing) {
@@ -223,6 +260,7 @@ export function openSettingsModal(
     appearance,
     commands,
     registry,
+    fileSettings,
     () => {
       if (openSettingsModals.get(root) === modal)
         openSettingsModals.delete(root)

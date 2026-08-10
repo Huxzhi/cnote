@@ -2,7 +2,16 @@ import { Events } from '../events.ts'
 import type { MetadataCache } from '../metadata/metadataCache.ts'
 import type { VaultIndex } from '../vault/VaultIndex.ts'
 import type { Vault } from '../vault/vault.ts'
-import { dirname, splitPath } from '../vault/vault.ts'
+import {
+  dirname,
+  isVaultInternalPath,
+  splitPath,
+} from '../vault/vault.ts'
+import {
+  getVaultRecordStore,
+  type VaultRecord,
+  type VaultRecordStore,
+} from '../vault/VaultRecordStore.ts'
 import {
   fileHashMap,
   planFileSync,
@@ -11,6 +20,7 @@ import {
 import {
   PortableIndexStore,
   type PortableFileEntry,
+  type PortableChange,
   type PortableIndexSnapshot,
   type PortableMetadataEntry,
 } from './portableIndex.ts'
@@ -66,6 +76,9 @@ export class SyncEngine extends Events<SyncEngineEvents> {
   private readonly metadataCache: MetadataCache
   private unsubscribers: Array<() => void> = []
   private dirtyPaths = new Set<string>()
+  private recordStore: VaultRecordStore | null = null
+  private outboxReady: Promise<void> = Promise.resolve()
+  private vaultGeneration = 0
   private running: Promise<SyncResult> | null = null
   private currentState: SyncEngineState = 'idle'
 
@@ -77,12 +90,26 @@ export class SyncEngine extends Events<SyncEngineEvents> {
 
   setVault(vault: Vault | null): void {
     this.unbindVault()
+    const generation = ++this.vaultGeneration
     this.vault = vault
     this.dirtyPaths.clear()
+    this.recordStore = null
+    this.outboxReady = Promise.resolve()
     if (!vault) {
       this.setState('idle')
       return
     }
+    const recordStore = getVaultRecordStore(vault.cacheKey)
+    this.recordStore = recordStore
+    this.outboxReady = recordStore.pending().then((records) => {
+      if (
+        this.vaultGeneration !== generation ||
+        this.recordStore !== recordStore
+      )
+        return
+      for (const record of records) this.dirtyPaths.add(record.path)
+      this.trigger('dirty', this.getDirtyPaths())
+    })
     this.unsubscribers = [
       vault.on('create', (path) => this.markDirty(path)),
       vault.on('modify', (path) => this.markDirty(path)),
@@ -119,9 +146,10 @@ export class SyncEngine extends Events<SyncEngineEvents> {
     if (this.running) return this.running
     const run = this.runSync()
     this.running = run
-    void run.finally(() => {
+    const clearRunning = () => {
       if (this.running === run) this.running = null
-    })
+    }
+    void run.then(clearRunning, clearRunning)
     return run
   }
 
@@ -129,6 +157,8 @@ export class SyncEngine extends Events<SyncEngineEvents> {
     this.unbindVault()
     this.vault = null
     this.target = null
+    this.recordStore = null
+    this.outboxReady = Promise.resolve()
     this.dirtyPaths.clear()
     this.setState('idle')
   }
@@ -138,6 +168,8 @@ export class SyncEngine extends Events<SyncEngineEvents> {
     if (!vault) throw new Error('SyncEngine has no active Vault')
     try {
       this.setState('preparing')
+      await this.outboxReady
+      await this.refreshDirtyFromOutbox()
       const capturedDirty = this.getDirtyPaths()
       if (capturedDirty.length > 0) {
         await this.vaultIndex.refreshDirs(
@@ -212,16 +244,49 @@ export class SyncEngine extends Events<SyncEngineEvents> {
       }
 
       this.setState('publishing')
-      const snapshot = await new PortableIndexStore(vault).publish(
-        files,
-        metadata,
+      await this.metadataCache.flush()
+      await this.vaultIndex.flush()
+      const recordStore = this.recordStore ?? getVaultRecordStore(vault.cacheKey)
+      const recordSnapshot = await recordStore.load()
+      const publishedOutbox = await recordStore.pending()
+      const portableRecords = joinMetadataForExport(
+        recordSnapshot.records,
+        this.buildMetadata(),
+      )
+      const recordsByPath = new Map(
+        portableRecords.map((record) => [record.path, record]),
+      )
+      const publishedRecords = publishedOutbox.filter((operation) =>
+        operation.operation === 'remove' || recordsByPath.has(operation.path))
+      const changes: PortableChange[] = publishedRecords.map((operation) => {
+        if (operation.operation === 'remove')
+          return { type: 'remove', path: operation.path }
+        return {
+          type: 'set',
+          path: operation.path,
+          value: recordsByPath.get(operation.path)!,
+        }
+      })
+      const localIndex = new PortableIndexStore(vault)
+      const snapshot = await localIndex.publishDelta(
+        changes,
+        portableRecords,
+      )
+      // If HEAD advanced after startup, retain its non-local paths in IndexedDB
+      // before conditionally acknowledging the revisions we just exported.
+      await this.metadataCache.mergePortableMetadata(snapshot.metadata)
+      await recordStore.mergePortable(snapshot.records, snapshot.headHash)
+      await recordStore.acknowledgePublished(
+        publishedRecords,
+        snapshot.headHash,
       )
       let remotePublished: PortableIndexSnapshot | null = null
       if (target && target.vault !== vault) {
-        remotePublished = await new PortableIndexStore(target.vault).publish(
+        remotePublished = await new PortableIndexStore(target.vault)
+          .publishSnapshot(
           remoteFiles,
           remoteMetadata,
-        )
+          )
         if (stateStore) {
           const nextBase = convergedBase(
             files,
@@ -233,12 +298,12 @@ export class SyncEngine extends Events<SyncEngineEvents> {
         }
       }
       const acknowledged = [
-        ...capturedDirty,
+        ...publishedRecords.map((record) => record.path),
         ...operations
           .filter((operation) => operation.type !== 'conflict')
           .map((operation) => operation.path),
       ]
-      this.ackDirty(acknowledged)
+      await this.refreshDirtyFromOutbox()
       const result = resultOf(
         snapshot,
         remotePublished,
@@ -364,13 +429,17 @@ export class SyncEngine extends Events<SyncEngineEvents> {
   }
 
   private markDirty(path: string): void {
-    if (isPrivatePath(path)) return
+    if (isVaultInternalPath(path)) return
     this.dirtyPaths.add(path)
     this.trigger('dirty', this.getDirtyPaths())
   }
 
-  private ackDirty(paths: readonly string[]): void {
-    for (const path of paths) this.dirtyPaths.delete(path)
+  private async refreshDirtyFromOutbox(): Promise<void> {
+    const store = this.recordStore
+    if (!store) return
+    const records = await store.pending()
+    if (this.recordStore !== store) return
+    this.dirtyPaths = new Set(records.map((record) => record.path))
     this.trigger('dirty', this.getDirtyPaths())
   }
 
@@ -396,8 +465,8 @@ function resultOf(
   return {
     generation: snapshot.head.generation,
     ...(remote ? { remoteGeneration: remote.head.generation } : {}),
-    fileHead: snapshot.head.files.head,
-    metadataHead: snapshot.head.metadata.head,
+    fileHead: snapshot.head.head,
+    metadataHead: snapshot.head.head,
     changedPaths: uniqueChangedPaths,
     uploaded: countOperations(operations, 'upload'),
     downloaded: countOperations(operations, 'download'),
@@ -409,10 +478,6 @@ function resultOf(
         operation.type === 'conflict',
     ),
   }
-}
-
-function isPrivatePath(path: string): boolean {
-  return path === '.cnote' || path.startsWith('.cnote/')
 }
 
 async function hashBytes(content: Uint8Array): Promise<string> {
@@ -459,6 +524,28 @@ function metadataForRemote(
     if (candidate?.contentHash === contentHash) result.push(candidate)
   }
   return result.sort((left, right) => left.path.localeCompare(right.path))
+}
+
+/** Joins the two IndexedDB stores only at the portable export boundary. */
+function joinMetadataForExport(
+  records: readonly VaultRecord[],
+  metadata: readonly PortableMetadataEntry[],
+) {
+  const metadataByPath = new Map(metadata.map((value) => [value.path, value]))
+  return records.map(({ localRevision: _localRevision, ...record }) => {
+    const cached = metadataByPath.get(record.path)
+    if (!cached || cached.contentHash !== record.contentHash) return record
+    return {
+      ...record,
+      metadata: {
+        frontmatter: cached.frontmatter,
+        aliases: cached.aliases,
+        links: cached.links,
+        tags: cached.tags,
+        lists: cached.lists,
+      },
+    }
+  })
 }
 
 function convergedBase(

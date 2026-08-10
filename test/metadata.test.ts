@@ -6,7 +6,7 @@ import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.
 import { MemoryVault } from '../src/vault/MemoryVault.ts';
 import { Workspace } from '../src/workspace/workspace.ts';
 import { IndexedDbMetadataCacheStore } from '../src/metadata/metadataCacheStore.ts';
-import { VaultIndexCacheStore } from '../src/vault/VaultIndexCacheStore.ts';
+import { getVaultRecordStore } from '../src/vault/VaultRecordStore.ts';
 import {
   readDeviceMetadata,
   replaceDeviceMetadata,
@@ -168,9 +168,9 @@ test('IndexedDB stores path bindings while metadata records deduplicate equal co
     first.links,
   );
 
-  const index = await new VaultIndexCacheStore(vault.cacheKey).load();
-  const firstEntry = index.entries.find((entry) => entry.path === 'A.md');
-  const secondEntry = index.entries.find((entry) => entry.path === 'B.md');
+  const index = await getVaultRecordStore(vault.cacheKey).load();
+  const firstEntry = index.records.find((entry) => entry.path === 'A.md');
+  const secondEntry = index.records.find((entry) => entry.path === 'B.md');
   assert.equal(firstEntry.contentHash, secondEntry.contentHash);
 
   const persistedContents = await readDeviceMetadata(vault.cacheKey);

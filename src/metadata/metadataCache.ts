@@ -12,7 +12,10 @@ import {
 } from './metadataCacheStore.ts'
 import type { FileMeta, ListItem, WikiLinkInfo } from './types.ts'
 import type { VaultIndex } from '../vault/VaultIndex.ts'
-import { PortableIndexStore } from '../sync/portableIndex.ts'
+import {
+  PortableIndexStore,
+  type PortableMetadataEntry,
+} from '../sync/portableIndex.ts'
 
 export interface CachedFile {
   path: string
@@ -142,6 +145,43 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
   whenIdle(): Promise<void> {
     return this.updateQueue
+  }
+
+  /** Stops publishing the remainder of an in-progress full metadata pass. */
+  cancelRebuild(): void {
+    this.scanVersion++
+  }
+
+  /** Revalidates and indexes one file without scanning the rest of the Vault. */
+  async refreshFile(path: string): Promise<void> {
+    await this.vaultIndex.ensureReady()
+    await this.vaultIndex.refreshPath(path)
+    await this.loadCache()
+    await this.enqueueUpdate(() => this.refreshPath(path))
+  }
+
+  /** Imports portable metadata into its independent content-addressed store. */
+  async mergePortableMetadata(
+    values: readonly PortableMetadataEntry[],
+  ): Promise<void> {
+    await this.loadCache()
+    let changed = false
+    for (const value of values) {
+      if (!isCachedContentMetadata(value)) continue
+      const current = this.contents.get(value.contentHash)
+      const next: CachedContentMetadata = {
+        contentHash: value.contentHash,
+        frontmatter: value.frontmatter,
+        aliases: value.aliases,
+        links: value.links,
+        tags: value.tags,
+        lists: value.lists,
+      }
+      if (JSON.stringify(current) === JSON.stringify(next)) continue
+      this.contents.set(value.contentHash, next)
+      changed = true
+    }
+    if (changed) await this.persistCache()
   }
 
   async rebuild(): Promise<void> {
@@ -435,7 +475,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.backlinks.clear()
   }
 
-  private enqueueUpdate(task: () => void | Promise<void>): void {
+  private enqueueUpdate(task: () => void | Promise<void>): Promise<void> {
     const generation = this.updateGeneration
     this.updateQueue = this.updateQueue
       .then(async () => {
@@ -445,6 +485,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       .catch((error) => {
         console.error('Metadata cache update failed:', error)
       })
+    return this.updateQueue
   }
 
   private unbindVault(): void {

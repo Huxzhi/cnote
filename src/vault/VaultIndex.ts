@@ -9,9 +9,10 @@ import {
   type VaultEntry,
 } from './vault.ts'
 import {
-  type PersistedVaultIndexSnapshot,
-  VaultIndexCacheStore,
-} from './VaultIndexCacheStore.ts'
+  getVaultRecordStore,
+  type VaultRecordSnapshot,
+  type VaultRecordStore,
+} from './VaultRecordStore.ts'
 import { PortableIndexStore } from '../sync/portableIndex.ts'
 
 const SCAN_CONCURRENCY = 8
@@ -21,6 +22,21 @@ export interface IndexedVaultEntry extends VaultEntry {
   stat: FileStat
   /** SHA-256 of file content when it has been computed by a content consumer. */
   contentHash?: string
+}
+
+interface PersistedVaultIndexEntry {
+  name: string
+  path: string
+  kind: 'file' | 'folder'
+  mtime: number
+  size: number
+  sourceRevision?: string
+  contentHash?: string
+}
+
+interface PersistedVaultIndexSnapshot {
+  entries: PersistedVaultIndexEntry[]
+  portableHeadHash?: string
 }
 
 type VaultIndexEvents = {
@@ -44,7 +60,7 @@ export class VaultIndex extends Events<VaultIndexEvents> {
   private unsubscribers: Array<() => void> = []
   private bootstrapPromise: Promise<boolean> = Promise.resolve(false)
   private scanPromise: Promise<void> | null = null
-  private cacheStore: VaultIndexCacheStore | null = null
+  private recordStore: VaultRecordStore | null = null
   private cacheSaveTimer: ReturnType<typeof setTimeout> | null = null
   private cacheSavePromise: Promise<void> | null = null
   private dirRefreshes = new Map<string, Promise<void>>()
@@ -52,8 +68,20 @@ export class VaultIndex extends Events<VaultIndexEvents> {
   private mutationGeneration = 0
   private portableHeadHash: string | null = null
   private rescanRequested = false
+  private backgroundScanning = true
   private ready = false
   private verified = false
+
+  setBackgroundScanning(enabled: boolean): void {
+    if (this.backgroundScanning === enabled) return
+    this.backgroundScanning = enabled
+    if (enabled && this.vault && !this.verified)
+      void this.rebuild().catch(() => {})
+  }
+
+  isBackgroundScanningEnabled(): boolean {
+    return this.backgroundScanning
+  }
 
   setVault(vault: Vault | null): void {
     this.generation++
@@ -66,7 +94,7 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     this.scanPromise = null
     this.cacheSavePromise = null
     this.dirRefreshes.clear()
-    this.cacheStore = vault ? new VaultIndexCacheStore(vault.cacheKey) : null
+    this.recordStore = vault ? getVaultRecordStore(vault.cacheKey) : null
     this.ready = false
     this.verified = false
     this.rescanRequested = false
@@ -88,7 +116,7 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     ]
     // Cache restoration and the first verification start with the Vault session,
     // rather than waiting for FileTree or MetadataCache to request the index.
-    void this.rebuild().catch(() => {})
+    if (this.backgroundScanning) void this.rebuild().catch(() => {})
   }
 
   dispose(): void {
@@ -159,6 +187,58 @@ export class VaultIndex extends Events<VaultIndexEvents> {
   }
 
   /**
+   * Revalidates one path without walking its parent or descendants. Used when
+   * background scanning is disabled and a file becomes active.
+   */
+  async refreshPath(path: string): Promise<boolean> {
+    const vault = this.vault
+    if (!vault || !isIndexedVaultPath(path) || path === '') return false
+    const generation = this.generation
+    const stat = await vault.stat(path)
+    if (generation !== this.generation || vault !== this.vault) return false
+
+    const previous = this.entries.get(path)
+    const parent = dirname(path)
+    if (!stat) {
+      if (!previous) return false
+      this.markMutation()
+      this.removeSubtree(path)
+      this.children.set(
+        parent,
+        (this.children.get(parent) ?? []).filter(
+          (entry) => entry.path !== path,
+        ),
+      )
+      this.ready = true
+      this.trigger('change', [parent])
+      this.scheduleSave()
+      return true
+    }
+
+    const scanned: ScannedVaultEntry = {
+      name: basename(path),
+      path,
+      kind: stat.kind,
+      stat,
+    }
+    const next = retainContentHash(scanned, previous)
+    if (previous && sameEntry(previous, next)) return false
+    this.markMutation()
+    this.entries.set(path, next)
+    if (next.kind === 'folder' && !this.children.has(path))
+      this.children.set(path, [])
+    const siblings = [...(this.children.get(parent) ?? [])]
+    const index = siblings.findIndex((entry) => entry.path === path)
+    if (index >= 0) siblings[index] = next
+    else siblings.push(next)
+    this.children.set(parent, sortEntries(siblings))
+    this.ready = true
+    this.trigger('change', [parent])
+    this.scheduleSave()
+    return true
+  }
+
+  /**
    * Attaches a computed hash only if the file identity still matches the read
    * operation that produced it. Returns false when the file changed meanwhile.
    */
@@ -188,7 +268,7 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     await this.bootstrapPromise
     const changed: string[] = []
     for (const dir of new Set(dirs)) {
-      if (!isVisiblePath(dir)) continue
+      if (!isIndexedVaultPath(dir)) continue
       await this.refreshDirOnce(vault, dir)
       changed.push(dir)
     }
@@ -220,20 +300,23 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     vault: Vault,
     generation: number,
   ): Promise<boolean> {
-    const store = this.cacheStore
+    const store = this.recordStore
     if (!store) return false
-    const cached = await store.load()
+    let stored = await store.load()
     const portable = await new PortableIndexStore(vault).load()
     if (generation !== this.generation || vault !== this.vault) return false
+    if (portable && stored.state.portableHeadHash !== portable.headHash) {
+      await store.mergePortable(portable.records, portable.headHash)
+      stored = await store.load()
+      if (generation !== this.generation || vault !== this.vault) return false
+    }
     this.portableHeadHash = portable?.headHash ?? null
-    let restored = cached === null ? null : parseSnapshot(cached)
-    if (cached !== null && !restored)
-      await store.remove().catch(() => {})
-    if (!restored && portable)
-      restored = parseSnapshot({
-        entries: portable.files,
-        portableHeadHash: portable.headHash,
-      } satisfies PersistedVaultIndexSnapshot)
+    const hasStoredSnapshot = stored.records.length > 0 ||
+      Boolean(stored.state.portableHeadHash)
+    const restored = hasStoredSnapshot
+      ? parseSnapshot(snapshotFromRecords(stored))
+      : null
+    if (hasStoredSnapshot && !restored) await store.clear().catch(() => {})
     if (!restored) return false
     const { entries, children } = buildMaps(restored)
     this.entries = entries
@@ -375,7 +458,7 @@ export class VaultIndex extends Events<VaultIndexEvents> {
   }
 
   private handlePathChange(path: string): void {
-    if (!isVisiblePath(path)) return
+    if (!isIndexedVaultPath(path)) return
     this.markMutation()
     void this.refreshDirs([dirname(path)]).catch(() => {
       this.rescanRequested = true
@@ -383,9 +466,9 @@ export class VaultIndex extends Events<VaultIndexEvents> {
   }
 
   private handleRename(oldPath: string, newPath: string): void {
-    if (!isVisiblePath(oldPath) && !isVisiblePath(newPath)) return
+    if (!isIndexedVaultPath(oldPath) && !isIndexedVaultPath(newPath)) return
     this.markMutation()
-    if (isVisiblePath(oldPath) && isVisiblePath(newPath))
+    if (isIndexedVaultPath(oldPath) && isIndexedVaultPath(newPath))
       this.renameSubtree(oldPath, newPath)
     void this.refreshDirs([
       dirname(oldPath),
@@ -396,7 +479,7 @@ export class VaultIndex extends Events<VaultIndexEvents> {
   }
 
   private handleModify(path: string): void {
-    if (!isVisiblePath(path)) return
+    if (!isIndexedVaultPath(path)) return
     this.markMutation()
     void this.refreshStat(path).catch(() => {
       this.rescanRequested = true
@@ -459,7 +542,7 @@ export class VaultIndex extends Events<VaultIndexEvents> {
   }
 
   private scheduleSave(): void {
-    if (!this.cacheStore || this.cacheSaveTimer !== null) return
+    if (!this.recordStore || this.cacheSaveTimer !== null) return
     this.cacheSaveTimer = setTimeout(() => {
       this.cacheSaveTimer = null
       void this.saveSnapshot()
@@ -469,11 +552,11 @@ export class VaultIndex extends Events<VaultIndexEvents> {
   }
 
   private async saveSnapshot(): Promise<void> {
-    const store = this.cacheStore
+    const store = this.recordStore
     if (!store || !this.ready) return
     if (this.cacheSavePromise) return this.cacheSavePromise
     const snapshot = createSnapshot(this.entries, this.portableHeadHash)
-    const save = store.save(snapshot)
+    const save = store.saveIndex(snapshot.entries)
     this.cacheSavePromise = save
     try {
       await save
@@ -576,6 +659,21 @@ function createSnapshot(
   }
 }
 
+function snapshotFromRecords(
+  snapshot: VaultRecordSnapshot,
+): PersistedVaultIndexSnapshot {
+  return {
+    entries: snapshot.records.map(({
+      recordHash: _recordHash,
+      localRevision: _localRevision,
+      ...entry
+    }) => entry),
+    ...(snapshot.state.portableHeadHash
+      ? { portableHeadHash: snapshot.state.portableHeadHash }
+      : {}),
+  }
+}
+
 function snapshotFromBatches(
   batches: readonly VaultDirectoryBatch[],
   current: ReadonlyMap<string, IndexedVaultEntry>,
@@ -627,7 +725,7 @@ function parseSnapshot(value: unknown): PersistedVaultIndexSnapshot | null {
         typeof sourceRevision !== 'string') ||
       path === '' ||
       basename(path) !== name ||
-      !isVisiblePath(path) ||
+      !isIndexedVaultPath(path) ||
       seen.has(path) ||
       (contentHash !== undefined &&
         (kind !== 'file' || !isContentHash(contentHash)))
@@ -760,10 +858,10 @@ function sortEntries<T extends VaultEntry>(entries: readonly T[]): T[] {
 }
 
 function isVisibleEntry(entry: VaultEntry): boolean {
-  return !entry.name.startsWith('.') && isVisiblePath(entry.path)
+  return !entry.name.startsWith('.') && isIndexedVaultPath(entry.path)
 }
 
-function isVisiblePath(path: string): boolean {
+function isIndexedVaultPath(path: string): boolean {
   return path === '' || path.split('/').every((segment) => !segment.startsWith('.'))
 }
 

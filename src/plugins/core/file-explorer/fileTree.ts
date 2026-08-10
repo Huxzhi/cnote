@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   createElement as createLucideElement,
+  Database,
   FilePlus,
   FolderOpen,
   FolderPlus,
@@ -11,6 +12,7 @@ import {
   Trash2,
 } from 'lucide'
 import { ItemView } from '../../../components/ItemView.ts'
+import { Menu } from '../../../components/Menu.ts'
 import type { VaultEntry } from '../../../vault/vault.ts'
 import { dirname, isValidName, joinPath } from '../../../vault/vault.ts'
 import {
@@ -18,6 +20,7 @@ import {
   openVaultViaPicker,
   reopenStoredVault,
 } from '../../../vault/fsAccess.ts'
+import { openManagedVault } from '../../../vault/opfs.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
 import { getDropRouter } from '../../../drag/drag.ts'
 import {
@@ -121,6 +124,16 @@ export class FileTreeView extends ItemView {
       return selected.kind === 'folder' ? selected.path : dirname(selected.path)
     }
 
+    function beginCreate(
+      mode: 'create-file' | 'create-folder',
+      dir: string,
+    ): void {
+      editing = { mode, dir }
+      errorText = ''
+      expanded.add(dir)
+      void ensureListed(dir).then(render)
+    }
+
     function render(): void {
       el.innerHTML = ''
       const vault = getVault()
@@ -174,20 +187,12 @@ export class FileTreeView extends ItemView {
         {
           node: FilePlus,
           title: '新建文件',
-          onClick: () => {
-            editing = { mode: 'create-file', dir: targetDir() }
-            expanded.add(targetDir())
-            void ensureListed(targetDir()).then(render)
-          },
+          onClick: () => beginCreate('create-file', targetDir()),
         },
         {
           node: FolderPlus,
           title: '新建文件夹',
-          onClick: () => {
-            editing = { mode: 'create-folder', dir: targetDir() }
-            expanded.add(targetDir())
-            void ensureListed(targetDir()).then(render)
-          },
+          onClick: () => beginCreate('create-folder', targetDir()),
         },
         { node: RefreshCw, title: '刷新', onClick: () => void refreshAll(true) },
         {
@@ -204,6 +209,15 @@ export class FileTreeView extends ItemView {
                 void refreshAll()
               }
             })
+          },
+        },
+        {
+          node: Database,
+          title: '打开浏览器托管库',
+          onClick: () => {
+            void openManagedVault()
+              .then((vault) => app.openVault(vault))
+              .catch(() => {})
           },
         },
       ]
@@ -359,6 +373,46 @@ export class FileTreeView extends ItemView {
           render()
           app.openFile(entry.path)
         }
+      })
+      row.addEventListener('contextmenu', (event) => {
+        event.stopPropagation()
+        selected = entry
+        const dir = entry.kind === 'folder'
+          ? entry.path
+          : dirname(entry.path)
+        const menu = new Menu()
+        menu
+          .addItem((item) =>
+            item
+              .setTitle('新建文件')
+              .setIcon(FilePlus)
+              .onClick(() => beginCreate('create-file', dir)),
+          )
+          .addItem((item) =>
+            item
+              .setTitle('新建文件夹')
+              .setIcon(FolderPlus)
+              .onClick(() => beginCreate('create-folder', dir)),
+          )
+          .addSeparator()
+          .addItem((item) =>
+            item
+              .setTitle('重命名')
+              .setIcon(Pencil)
+              .onClick(() => {
+                editing = { mode: 'rename', entry }
+                errorText = ''
+                render()
+              }),
+          )
+          .addItem((item) =>
+            item
+              .setTitle('删除')
+              .setIcon(Trash2)
+              .setWarning(true)
+              .onClick(() => handleDelete(entry)),
+          )
+        menu.showAtMouseEvent(event)
       })
       row.addEventListener('dragstart', (event) => {
         if (!event.dataTransfer) return

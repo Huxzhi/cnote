@@ -1,0 +1,599 @@
+import {
+  readDeviceOperationIntents,
+  removeDeviceOperationIntent,
+  upsertDeviceSyncOutbox,
+  writeDeviceOperationIntent,
+} from '../cache/deviceCache.ts'
+import { setLastVaultKind } from './fsAccess.ts'
+import {
+  basename,
+  dirname,
+  isVaultInternalPath,
+  isValidName,
+  joinPath,
+  splitPath,
+  Vault,
+  type FileStat,
+  type ScannedVaultEntry,
+  type VaultCapabilities,
+  type VaultDirectoryBatch,
+  type VaultEntry,
+  type VaultScanOptions,
+} from './vault.ts'
+
+const MANAGED_ROOT = 'cnote-vault'
+const STAGING_ROOT = '.cnote/opfs-staging'
+export const OPFS_VAULT_CACHE_KEY = 'opfs:browser-managed'
+
+type OpfsOperationIntent =
+  | {
+      operationId: string
+      type: 'write'
+      path: string
+      stagePath: string
+    }
+  | {
+      operationId: string
+      type: 'mkdir'
+      path: string
+    }
+  | {
+      operationId: string
+      type: 'remove'
+      path: string
+      paths: string[]
+    }
+  | {
+      operationId: string
+      type: 'rename'
+      oldPath: string
+      newPath: string
+      paths: string[]
+    }
+
+export interface ManagedStorageStatus {
+  available: boolean
+  initialized: boolean
+  persisted: boolean
+  usage?: number
+  quota?: number
+}
+
+/**
+ * Browser-managed working copy backed by the Origin Private File System.
+ * File bodies live in OPFS; IndexedDB only stores indexes, metadata, sync
+ * publication state, and recovery intents.
+ */
+export class OpfsVault extends Vault {
+  readonly cacheKey: string
+  readonly capabilities: VaultCapabilities = { watch: false }
+  private readonly rootHandle: FileSystemDirectoryHandle
+
+  constructor(
+    rootHandle: FileSystemDirectoryHandle,
+    cacheKey = OPFS_VAULT_CACHE_KEY,
+  ) {
+    super()
+    this.rootHandle = rootHandle
+    this.cacheKey = cacheKey
+  }
+
+  async recoverPendingOperations(): Promise<void> {
+    const values = await readDeviceOperationIntents(this.cacheKey)
+    for (const value of values) {
+      const intent = parseOperationIntent(value)
+      if (!intent) continue
+      try {
+        await this.recoverIntent(intent)
+        await removeDeviceOperationIntent(this.cacheKey, intent.operationId)
+      } catch {
+        // Leave the intent in place. The next open retries the idempotent action.
+      }
+    }
+  }
+
+  async list(dirPath: string): Promise<VaultEntry[]> {
+    const dir = await this.dirHandle(dirPath)
+    const folders: VaultEntry[] = []
+    const files: VaultEntry[] = []
+    for await (const [name, handle] of dir.entries()) {
+      const entry: VaultEntry = {
+        name,
+        path: joinPath(dirPath, name),
+        kind: handle.kind === 'directory' ? 'folder' : 'file',
+      }
+      ;(entry.kind === 'folder' ? folders : files).push(entry)
+    }
+    const byName = (left: VaultEntry, right: VaultEntry) =>
+      left.name.localeCompare(right.name)
+    folders.sort(byName)
+    files.sort(byName)
+    return [...folders, ...files]
+  }
+
+  async scanAll(options: VaultScanOptions = {}): Promise<VaultDirectoryBatch[]> {
+    const concurrency = Math.max(1, Math.floor(options.concurrency ?? 8))
+    const batches: VaultDirectoryBatch[] = []
+    let directories: Array<{
+      path: string
+      handle: FileSystemDirectoryHandle
+    }> = [{ path: '', handle: this.rootHandle }]
+
+    while (directories.length > 0) {
+      const listed = await mapLimit(
+        directories,
+        concurrency,
+        async ({ path, handle }) => {
+          const values: Array<{
+            entry: VaultEntry
+            handle: FileSystemHandle
+          }> = []
+          for await (const [name, childHandle] of handle.entries()) {
+            const entry: VaultEntry = {
+              name,
+              path: joinPath(path, name),
+              kind: childHandle.kind === 'directory' ? 'folder' : 'file',
+            }
+            if (options.include?.(entry) === false) continue
+            values.push({ entry, handle: childHandle })
+          }
+          return { dir: path, values }
+        },
+      )
+
+      const nextDirectories: typeof directories = []
+      for (const result of listed) {
+        const scanned = await mapLimit(
+          result.values,
+          concurrency,
+          async ({ entry, handle }): Promise<ScannedVaultEntry> => {
+            if (handle.kind === 'directory') {
+              nextDirectories.push({
+                path: entry.path,
+                handle: handle as FileSystemDirectoryHandle,
+              })
+              return {
+                ...entry,
+                stat: { kind: 'folder', mtime: 0, size: 0 },
+              }
+            }
+            const file = await (handle as FileSystemFileHandle).getFile()
+            return {
+              ...entry,
+              stat: {
+                kind: 'file',
+                mtime: file.lastModified,
+                size: file.size,
+              },
+            }
+          },
+        )
+        scanned.sort((left, right) => {
+          if (left.kind !== right.kind)
+            return left.kind === 'folder' ? -1 : 1
+          return left.name.localeCompare(right.name)
+        })
+        const batch = { dir: result.dir, entries: scanned }
+        batches.push(batch)
+        options.onDirectory?.(batch)
+      }
+      directories = nextDirectories
+    }
+    return batches
+  }
+
+  async read(path: string): Promise<string> {
+    return (await (await this.fileHandle(path)).getFile()).text()
+  }
+
+  async readBinary(path: string): Promise<Uint8Array> {
+    const file = await (await this.fileHandle(path)).getFile()
+    return new Uint8Array(await file.arrayBuffer())
+  }
+
+  async write(path: string, content: string): Promise<void> {
+    await this.writeContent(path, content)
+  }
+
+  async writeBinary(path: string, content: Uint8Array): Promise<void> {
+    await this.writeContent(path, content)
+  }
+
+  async stat(path: string): Promise<FileStat | null> {
+    if (path === '') return { kind: 'folder', mtime: 0, size: 0 }
+    let parent: FileSystemDirectoryHandle
+    try {
+      parent = await this.dirHandle(dirname(path))
+    } catch {
+      return null
+    }
+    const name = basename(path)
+    try {
+      const file = await (await parent.getFileHandle(name)).getFile()
+      return { kind: 'file', mtime: file.lastModified, size: file.size }
+    } catch {
+      // Try the directory form below.
+    }
+    try {
+      await parent.getDirectoryHandle(name)
+      return { kind: 'folder', mtime: 0, size: 0 }
+    } catch {
+      return null
+    }
+  }
+
+  async mkdir(path: string): Promise<void> {
+    this.assertPath(path)
+    if (await this.stat(path)) throw new Error(`目标已存在: "${path}"`)
+    await this.requireParentDirectory(path)
+    const operationId = createOperationId()
+    const intent: OpfsOperationIntent = {
+      operationId,
+      type: 'mkdir',
+      path,
+    }
+    await writeDeviceOperationIntent(this.cacheKey, operationId, intent)
+    await this.createDirectory(path)
+    await this.markForSync(path, 'set')
+    await removeDeviceOperationIntent(this.cacheKey, operationId)
+    this.trigger('create', path)
+  }
+
+  async rename(oldPath: string, newPath: string): Promise<void> {
+    this.assertPath(oldPath)
+    this.assertPath(newPath)
+    if (await this.stat(newPath)) throw new Error(`目标已存在: "${newPath}"`)
+    if (!(await this.stat(oldPath))) throw new Error(`源不存在: "${oldPath}"`)
+    await this.requireParentDirectory(newPath)
+    const paths = await this.collectPaths(oldPath)
+    const operationId = createOperationId()
+    const intent: OpfsOperationIntent = {
+      operationId,
+      type: 'rename',
+      oldPath,
+      newPath,
+      paths,
+    }
+    await writeDeviceOperationIntent(this.cacheKey, operationId, intent)
+    await this.applyRename(oldPath, newPath)
+    await this.markRenameForSync(intent)
+    await removeDeviceOperationIntent(this.cacheKey, operationId)
+    this.trigger('rename', oldPath, newPath)
+  }
+
+  async remove(path: string): Promise<void> {
+    this.assertPath(path)
+    if (!(await this.stat(path))) throw new Error(`路径不存在: "${path}"`)
+    const paths = await this.collectPaths(path)
+    const operationId = createOperationId()
+    const intent: OpfsOperationIntent = {
+      operationId,
+      type: 'remove',
+      path,
+      paths,
+    }
+    await writeDeviceOperationIntent(this.cacheKey, operationId, intent)
+    await this.removeIfPresent(path)
+    for (const removedPath of paths)
+      await this.markForSync(removedPath, 'remove')
+    await removeDeviceOperationIntent(this.cacheKey, operationId)
+    this.trigger('delete', path)
+  }
+
+  private async writeContent(
+    path: string,
+    content: string | Uint8Array,
+  ): Promise<void> {
+    this.assertPath(path)
+    await this.requireParentDirectory(path)
+    const existed = (await this.stat(path)) !== null
+    const operationId = createOperationId()
+    const stagePath = `${STAGING_ROOT}/${operationId}`
+    const intent: OpfsOperationIntent = {
+      operationId,
+      type: 'write',
+      path,
+      stagePath,
+    }
+    await writeDeviceOperationIntent(this.cacheKey, operationId, intent)
+    await this.dirHandle(STAGING_ROOT, true)
+    await this.writeRaw(stagePath, content, true)
+    await this.copyFile(stagePath, path, true)
+    await this.markForSync(path, 'set')
+    await this.removeIfPresent(stagePath)
+    await removeDeviceOperationIntent(this.cacheKey, operationId)
+    this.trigger(existed ? 'modify' : 'create', path)
+  }
+
+  private async recoverIntent(intent: OpfsOperationIntent): Promise<void> {
+    switch (intent.type) {
+      case 'write':
+        if (await this.stat(intent.stagePath)) {
+          await this.copyFile(intent.stagePath, intent.path, true)
+          await this.markForSync(intent.path, 'set')
+          await this.removeIfPresent(intent.stagePath)
+        }
+        return
+      case 'mkdir':
+        await this.createDirectory(intent.path)
+        await this.markForSync(intent.path, 'set')
+        return
+      case 'remove':
+        await this.removeIfPresent(intent.path)
+        for (const removedPath of intent.paths)
+          await this.markForSync(removedPath, 'remove')
+        return
+      case 'rename':
+        if (await this.stat(intent.oldPath)) {
+          await this.applyRename(intent.oldPath, intent.newPath)
+        }
+        await this.markRenameForSync(intent)
+    }
+  }
+
+  private async applyRename(oldPath: string, newPath: string): Promise<void> {
+    const source = await this.stat(oldPath)
+    if (!source) return
+    if (source.kind === 'file') {
+      await this.copyFile(oldPath, newPath, true)
+    } else {
+      await this.copyDirectory(oldPath, newPath)
+    }
+    await this.removeIfPresent(oldPath)
+  }
+
+  private async copyDirectory(source: string, target: string): Promise<void> {
+    await this.dirHandle(target, true)
+    for (const entry of await this.list(source)) {
+      const targetPath = joinPath(target, entry.name)
+      if (entry.kind === 'folder')
+        await this.copyDirectory(entry.path, targetPath)
+      else await this.copyFile(entry.path, targetPath, true)
+    }
+  }
+
+  private async collectPaths(path: string): Promise<string[]> {
+    const stat = await this.stat(path)
+    if (!stat) return [path]
+    const paths = [path]
+    if (stat.kind === 'folder') {
+      for (const entry of await this.list(path))
+        paths.push(...(await this.collectPaths(entry.path)))
+    }
+    return paths
+  }
+
+  private async markRenameForSync(
+    intent: Extract<OpfsOperationIntent, { type: 'rename' }>,
+  ): Promise<void> {
+    for (const oldPath of intent.paths) {
+      await this.markForSync(oldPath, 'remove')
+      const suffix = oldPath.slice(intent.oldPath.length)
+      await this.markForSync(`${intent.newPath}${suffix}`, 'set')
+    }
+  }
+
+  private async copyFile(
+    source: string,
+    target: string,
+    createParents: boolean,
+  ): Promise<void> {
+    const content = await this.readBinary(source)
+    await this.writeRaw(target, content, createParents)
+  }
+
+  private async writeRaw(
+    path: string,
+    content: string | Uint8Array,
+    createParents: boolean,
+  ): Promise<void> {
+    if (createParents) await this.dirHandle(dirname(path), true)
+    const file = await this.fileHandle(path, true)
+    const writable = await file.createWritable()
+    await writable.write(
+      typeof content === 'string' ? content : Uint8Array.from(content).buffer,
+    )
+    await writable.close()
+  }
+
+  private async createDirectory(path: string): Promise<void> {
+    await this.dirHandle(path, true)
+  }
+
+  private async removeIfPresent(path: string): Promise<void> {
+    const parentPath = dirname(path)
+    let parent: FileSystemDirectoryHandle
+    try {
+      parent = await this.dirHandle(parentPath)
+    } catch {
+      return
+    }
+    await parent
+      .removeEntry(basename(path), { recursive: true })
+      .catch(() => {})
+  }
+
+  private async markForSync(
+    path: string,
+    operation: 'set' | 'remove',
+  ): Promise<void> {
+    if (isVaultInternalPath(path)) return
+    await upsertDeviceSyncOutbox(this.cacheKey, path, operation)
+  }
+
+  private async requireParentDirectory(path: string): Promise<void> {
+    const parent = await this.stat(dirname(path))
+    if (!parent) throw new Error(`父目录不存在: "${dirname(path)}"`)
+    if (parent.kind !== 'folder')
+      throw new Error(`父路径不是目录: "${dirname(path)}"`)
+  }
+
+  private async dirHandle(
+    path: string,
+    create = false,
+  ): Promise<FileSystemDirectoryHandle> {
+    let handle = this.rootHandle
+    for (const segment of splitPath(path)) {
+      handle = await handle.getDirectoryHandle(segment, { create })
+    }
+    return handle
+  }
+
+  private async fileHandle(
+    path: string,
+    create = false,
+  ): Promise<FileSystemFileHandle> {
+    const parent = await this.dirHandle(dirname(path))
+    return parent.getFileHandle(basename(path), { create })
+  }
+
+  private assertPath(path: string): void {
+    if (path === '' || splitPath(path).some((part) => !isValidName(part)))
+      throw new Error(`非法路径: "${path}"`)
+  }
+}
+
+export async function openManagedVault(): Promise<OpfsVault> {
+  const root = await getOpfsRoot()
+  const handle = await root.getDirectoryHandle(MANAGED_ROOT, { create: true })
+  const vault = new OpfsVault(handle)
+  await vault.recoverPendingOperations()
+  await setLastVaultKind('opfs')
+  await navigator.storage.persist?.().catch(() => false)
+  return vault
+}
+
+export async function reopenManagedVault(): Promise<OpfsVault | null> {
+  try {
+    const root = await getOpfsRoot()
+    const handle = await root.getDirectoryHandle(MANAGED_ROOT)
+    const vault = new OpfsVault(handle)
+    await vault.recoverPendingOperations()
+    return vault
+  } catch {
+    return null
+  }
+}
+
+export async function getManagedStorageStatus(): Promise<ManagedStorageStatus> {
+  if (!supportsOpfs()) {
+    return { available: false, initialized: false, persisted: false }
+  }
+  const estimate: StorageEstimate = await navigator.storage
+    .estimate()
+    .catch(() => ({}))
+  const persisted = await navigator.storage.persisted?.().catch(() => false)
+  let initialized = false
+  try {
+    const root = await getOpfsRoot()
+    await root.getDirectoryHandle(MANAGED_ROOT)
+    initialized = true
+  } catch {
+    // No managed working copy has been created yet.
+  }
+  return {
+    available: true,
+    initialized,
+    persisted: persisted ?? false,
+    usage: estimate.usage,
+    quota: estimate.quota,
+  }
+}
+
+function supportsOpfs(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.storage?.getDirectory === 'function'
+  )
+}
+
+async function getOpfsRoot(): Promise<FileSystemDirectoryHandle> {
+  if (!supportsOpfs())
+    throw new Error('当前浏览器不支持 Origin Private File System')
+  return navigator.storage.getDirectory()
+}
+
+function createOperationId(): string {
+  return (
+    globalThis.crypto?.randomUUID?.() ??
+    `operation-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  )
+}
+
+function parseOperationIntent(value: unknown): OpfsOperationIntent | null {
+  if (!isRecord(value) || typeof value.operationId !== 'string') return null
+  if (
+    value.type === 'write' &&
+    typeof value.path === 'string' &&
+    typeof value.stagePath === 'string'
+  ) {
+    return {
+      operationId: value.operationId,
+      type: 'write',
+      path: value.path,
+      stagePath: value.stagePath,
+    }
+  }
+  if (
+    value.type === 'mkdir' &&
+    typeof value.path === 'string'
+  ) {
+    return {
+      operationId: value.operationId,
+      type: value.type,
+      path: value.path,
+    }
+  }
+  if (value.type === 'remove' && typeof value.path === 'string') {
+    return {
+      operationId: value.operationId,
+      type: 'remove',
+      path: value.path,
+      paths: stringArray(value.paths) ?? [value.path],
+    }
+  }
+  if (
+    value.type === 'rename' &&
+    typeof value.oldPath === 'string' &&
+    typeof value.newPath === 'string'
+  ) {
+    return {
+      operationId: value.operationId,
+      type: 'rename',
+      oldPath: value.oldPath,
+      newPath: value.newPath,
+      paths: stringArray(value.paths) ?? [value.oldPath],
+    }
+  }
+  return null
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function stringArray(value: unknown): string[] | null {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string')
+    ? value
+    : null
+}
+
+async function mapLimit<T, R>(
+  values: readonly T[],
+  limit: number,
+  mapper: (value: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(values.length)
+  let cursor = 0
+  const workers = Array.from(
+    { length: Math.min(Math.max(1, limit), values.length) },
+    async () => {
+      while (cursor < values.length) {
+        const index = cursor++
+        results[index] = await mapper(values[index], index)
+      }
+    },
+  )
+  await Promise.all(workers)
+  return results
+}

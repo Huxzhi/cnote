@@ -17,8 +17,8 @@ export interface MetadataCacheStore {
 }
 
 /**
- * Device-local content-addressed metadata. IndexedDB stores one record per
- * contentHash so updates and GC do not rewrite filesystem shards.
+ * Metadata is asynchronous and physically separate from path records. Values
+ * are addressed by contentHash and are joined to paths only during export.
  */
 export class IndexedDbMetadataCacheStore implements MetadataCacheStore {
   private readonly vaultKey: string

@@ -119,8 +119,10 @@ class TemplatesSettingTab extends PluginSettingTab {
     new Setting(this.containerEl)
       .setName('模板文件夹位置')
       .setDesc('相对于 Vault 根目录，例如 Templates。')
-      .addText((text) =>
-        text
+      .addPathInput((pathInput) =>
+        pathInput
+          .setVaultIndex(this.app.vaultIndex)
+          .setPathKind('folder')
           .setPlaceholder(DEFAULT_TEMPLATE_FOLDER)
           .setValue(this.templates.getTemplateFolder())
           .onChange((folder) => this.templates.setTemplateFolder(folder)),

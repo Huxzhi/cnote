@@ -153,8 +153,10 @@ class DailyNotesSettingTab extends PluginSettingTab {
     new Setting(this.containerEl)
       .setName('日记文件夹位置')
       .setDesc('相对于 Vault 根目录。')
-      .addText((text) =>
-        text
+      .addPathInput((pathInput) =>
+        pathInput
+          .setVaultIndex(this.app.vaultIndex)
+          .setPathKind('folder')
           .setPlaceholder(DEFAULT_DAILY_FOLDER)
           .setValue(settings.folder)
           .onChange((folder) => this.dailyNotes.updateSettings({ folder })),

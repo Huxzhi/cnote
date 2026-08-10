@@ -104,3 +104,14 @@ export function basename(path: string): string {
 export function splitPath(path: string): string[] {
   return path === '' ? [] : path.split('/')
 }
+
+/** .cnote belongs to the application runtime and is never part of file sync. */
+export function isVaultInternalPath(path: string): boolean {
+  return path === '.cnote' || path.startsWith('.cnote/')
+}
+
+/** A non-root user path representable by VaultRecord and the portable index. */
+export function isPortableVaultPath(value: unknown): value is string {
+  return typeof value === 'string' && value !== '' &&
+    !isVaultInternalPath(value) && !value.split('/').includes('..')
+}
