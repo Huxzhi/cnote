@@ -19,6 +19,7 @@ import { SyncPlugin } from './plugins/core/sync/syncPlugin.ts'
 import { ExcalidrawPlugin } from './plugins/excalidraw/excalidrawPlugin.ts'
 import { PluginManager } from './plugins/plugins.ts'
 import { RecentFilesPlugin } from './plugins/recent-files/recentFiles.ts'
+import { GlobalGraphPlugin } from './plugins/global-graph/globalGraphPlugin.ts'
 import { openSettingsModal, SettingsRegistry } from './settings/index.ts'
 import {
   readDeviceSettings,
@@ -169,7 +170,7 @@ export class App extends Events<AppEvents> {
     const manager = new PluginManager(
       this,
       config,
-      [RecentFilesPlugin, CalendarPlugin],
+      [RecentFilesPlugin, CalendarPlugin, GlobalGraphPlugin],
       [
         MarkdownEditorPlugin,
         BasesPlugin,

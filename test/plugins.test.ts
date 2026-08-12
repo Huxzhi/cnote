@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { App } from '../src/App.ts'
 import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.ts'
+import type { MarkdownEditorApi } from '../src/plugins/core/editor/cm6/extensionRegistry.ts'
 import { parseMarkdown } from '../src/lib/cm6/parseMarkdown.ts'
 import { BacklinksPlugin } from '../src/plugins/core/backlinks/backlinks.ts'
+import { GlobalGraphPlugin } from '../src/plugins/global-graph/globalGraphPlugin.ts'
 import { buildTagTree, TagsPlugin } from '../src/plugins/core/tags/tags.ts'
 import {
   searchMarkdownFiles,
@@ -367,7 +369,12 @@ test('tags plugin builds nested tag counts and registers a right sidebar view', 
   ])
 
   const { app, ws } = makeApp()
-  const manager = new PluginManager(app, new MemoryStorage(), [], [TagsPlugin])
+  const manager = new PluginManager(
+    app,
+    new MemoryStorage(),
+    [],
+    [MarkdownEditorPlugin, TagsPlugin],
+  )
   await manager.loadInitial()
   assert.equal(
     ws.listLeaves().filter((leaf) => leaf.view.type === 'tags').length,
@@ -377,6 +384,36 @@ test('tags plugin builds nested tag counts and registers a right sidebar view', 
     ws.listLeaves().find((leaf) => leaf.view.type === 'tags')?.region,
     'right',
   )
+  const editor = app.getPluginApi<MarkdownEditorApi>('markdown-editor')!
+  assert.throws(
+    () => editor.registerExtension('tags:inline-tags', () => []),
+    /already registered/,
+  )
+  manager.disposeAll()
+})
+
+test('global graph is optional and opens its page from the ribbon', async () => {
+  const { app, ws } = makeApp()
+  const manager = new PluginManager(
+    app,
+    new MemoryStorage(),
+    [GlobalGraphPlugin],
+  )
+  await manager.loadInitial()
+
+  assert.deepEqual(manager.list().map((entry) => entry.manifest.id), [
+    'global-graph',
+  ])
+  assert.equal(
+    ws.listLeaves().some((leaf) => leaf.view.type === 'global-graph'),
+    false,
+  )
+  ws.getRibbonActions().find((action) => action.id === 'global-graph')?.onClick()
+  assert.equal(
+    ws.listLeaves().some((leaf) => leaf.view.type === 'global-graph'),
+    true,
+  )
+  manager.disposeAll()
 })
 
 test('search plugin searches paths and content without retaining file bodies', async () => {

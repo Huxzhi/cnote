@@ -14,8 +14,6 @@ import {
 import { frontmatterField } from './cm6/frontmatterField.ts'
 import { frontmatterStateField } from '../../../lib/cm6/frontmatterState.ts'
 import { headingsField } from '../../../lib/cm6/headingsField.ts'
-import { inlineTagsField } from '../../../lib/cm6/inlineTagsField.ts'
-import { createInlineTagExtension } from './cm6/inlineTagDecorations.ts'
 import { createLivePreviewExtension } from './cm6/livePreviewExtension.ts'
 import { outLinksField } from '../../../lib/cm6/outLinksField.ts'
 import { editorMarkdownSyntaxExtension } from '../../../lib/cm6/parseMarkdown.ts'
@@ -25,7 +23,6 @@ import {
   applyManagedFrontmatter,
   frontmatterSaveSync,
 } from './cm6/frontmatterSave.ts'
-import { openTagFilesModal } from './tagFilesModal.ts'
 import {
   readMarkdownRelatedOptions,
   renderRelatedPages as renderMarkdownRelatedPages,
@@ -126,15 +123,6 @@ export class MarkdownView extends TextFileView {
       const openLink = async (path: string) => {
         await this.app.workspace.openLinkText(path)
       }
-      const openTag = (tag: string) => {
-        const root = this.contentEl.ownerDocument.body
-        openTagFilesModal(
-          root,
-          tag,
-          this.app.metadataCache.getMarkdownFiles(),
-          openLink,
-        )
-      }
       const getRevision = (path: string) => {
         const file = this.app.metadataCache.getFile(path)
         const revision =
@@ -161,8 +149,6 @@ export class MarkdownView extends TextFileView {
           editorMarkdownSyntaxExtension,
           syntaxHighlighting(darkHighlightStyle),
           darkTheme,
-          inlineTagsField,
-          createInlineTagExtension(openTag),
           createLivePreviewExtension(resolveLink, openLink, {
             previewOnly: true,
           }),
@@ -204,8 +190,6 @@ export class MarkdownView extends TextFileView {
             darkTheme,
             frontmatterStateField,
             frontmatterField,
-            inlineTagsField,
-            createInlineTagExtension(openTag),
             headingsField,
             outLinksField,
             createLivePreviewExtension(

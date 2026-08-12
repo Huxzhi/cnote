@@ -1,8 +1,8 @@
 import { basename } from '../../../vault/vault.ts'
 import {
-  collectFileTags,
+  collectExplicitFileTags,
   type TaggableFile,
-} from './tagFilesModal.ts'
+} from '../tags/tagFiles.ts'
 
 export interface MarkdownRelatedOptions {
   showBacklinksAtBottom: boolean
@@ -80,7 +80,9 @@ export function collectSameTagColumns(
 ): SameTagColumn[] {
   const current = files.find((file) => file.path === currentPath)
   if (!current) return []
-  const currentTags = collectFileTags(current)
+  // The footer follows Dataview's file.etags semantics: nested tags are kept
+  // intact and parent tags introduced by flattening are never rendered.
+  const currentTags = collectExplicitFileTags(current)
   return currentTags
     .map((tag) => ({
       tag,
@@ -88,7 +90,7 @@ export function collectSameTagColumns(
         .filter(
           (file) =>
             file.path !== currentPath &&
-            collectFileTags(file).some(
+            collectExplicitFileTags(file).some(
               (candidate) => normalizeTagKey(candidate) === normalizeTagKey(tag),
             ),
         )

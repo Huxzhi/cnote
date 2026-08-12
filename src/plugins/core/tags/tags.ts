@@ -3,6 +3,7 @@ import type { CachedMarkdown } from '../../../metadata/metadataCache.ts'
 import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
 import type { SearchPluginApi } from '../search/search.ts'
 import { Plugin } from '../../plugins.ts'
+import { createInlineTagExtension } from './cm6/inlineTagExtension.ts'
 
 export interface TagTreeNode {
   name: string
@@ -66,6 +67,11 @@ export class TagsPlugin extends Plugin {
   }
 
   onload(): void {
+    this.registerEditorExtension(
+      'inline-tags',
+      createInlineTagExtension,
+      { order: 100, scope: 'both' },
+    )
     this.registerView('tags', (leaf) => new TagsView(leaf))
 
     const workspace = this.app.workspace

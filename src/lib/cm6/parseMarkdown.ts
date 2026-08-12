@@ -2,7 +2,7 @@ import { markdown } from '@codemirror/lang-markdown'
 import { EditorState } from '@codemirror/state'
 import { GFM } from '@lezer/markdown'
 import type { ListItem, WikiLinkInfo } from '../../metadata/types.ts'
-import { inlineTagsField } from './inlineTagsField.ts'
+import { inlineTagsField } from '../../plugins/core/tags/cm6/inlineTagsField.ts'
 import { listsField } from './listsField.ts'
 import { outLinksField } from './outLinksField.ts'
 import {

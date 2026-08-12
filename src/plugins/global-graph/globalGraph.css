@@ -1,0 +1,162 @@
+.global-graph-view {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.global-graph-view__header {
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex: none;
+  padding: 10px 18px;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--color-surface-raised) 74%, transparent);
+}
+
+.global-graph-view__title-group {
+  min-width: 0;
+  flex: 1;
+}
+
+.global-graph-view__title {
+  margin: 0;
+  font-size: 18px;
+}
+
+.global-graph-view__stats,
+.global-graph-view__hint {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.global-graph-view__stats {
+  display: block;
+  margin-top: 3px;
+}
+
+.global-graph-view__hint {
+  white-space: nowrap;
+}
+
+.global-graph-view__reset {
+  flex: none;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 5px;
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.global-graph-view__reset:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.global-graph-view__stage {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at center, color-mix(in srgb, var(--color-accent) 4%, transparent), transparent 58%),
+    var(--color-surface);
+}
+
+.global-graph-view__graph {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.global-graph-view__graph--dragging {
+  cursor: grabbing;
+}
+
+.global-graph-view__edge {
+  stroke: color-mix(in srgb, var(--color-text-muted) 38%, transparent);
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.global-graph-view__edge--bidirectional {
+  stroke: color-mix(in srgb, var(--color-accent) 68%, transparent);
+}
+
+.global-graph-view__node {
+  color: var(--color-text);
+  cursor: pointer;
+  outline: none;
+}
+
+.global-graph-view__node circle {
+  fill: var(--color-accent);
+  stroke: color-mix(in srgb, var(--color-surface) 70%, transparent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  transition: fill 100ms ease, stroke 100ms ease;
+}
+
+.global-graph-view__node text {
+  fill: currentColor;
+  font: 12px system-ui, sans-serif;
+  paint-order: stroke;
+  stroke: var(--color-surface);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  text-anchor: middle;
+  pointer-events: none;
+}
+
+.global-graph-view__node--isolated {
+  color: var(--color-text-muted);
+}
+
+.global-graph-view__node--isolated circle {
+  fill: var(--color-text-muted);
+  opacity: 0.58;
+}
+
+.global-graph-view__node:hover circle,
+.global-graph-view__node:focus-visible circle {
+  fill: var(--color-text);
+  stroke: var(--color-accent);
+  stroke-width: 3;
+}
+
+.global-graph-view__node:hover text,
+.global-graph-view__node:focus-visible text {
+  fill: var(--color-accent);
+  font-weight: 600;
+}
+
+.global-graph-view__empty {
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  color: var(--color-text-muted);
+}
+
+@media (max-width: 720px) {
+  .global-graph-view__header {
+    min-height: 58px;
+    gap: 10px;
+    padding-inline: 12px;
+  }
+
+  .global-graph-view__hint {
+    display: none;
+  }
+}

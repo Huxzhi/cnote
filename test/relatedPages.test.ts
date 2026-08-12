@@ -81,7 +81,7 @@ test('forward links are sorted and retain the reference count', () => {
   )
 })
 
-test('same-tag pages match exact tags from inline and frontmatter metadata', () => {
+test('same-tag rows use explicit etags without flattened parent tags', () => {
   const files = [
     {
       path: 'current.md',

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { nestedTagParts } from '../src/plugins/core/editor/cm6/inlineTagDecorations.ts'
-import { collectTaggedFiles } from '../src/plugins/core/editor/tagFilesModal.ts'
+import { nestedTagParts } from '../src/plugins/core/tags/cm6/inlineTagExtension.ts'
+import { collectTaggedFiles } from '../src/plugins/core/tags/tagFiles.ts'
 
 test('nested tag parts map each visible segment to its prefix tag', () => {
   assert.deepEqual(
