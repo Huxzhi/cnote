@@ -519,6 +519,8 @@ export interface RibbonAction {
   id: string
   title: string
   icon: IconNode
+  /** 默认添加到顶部；底部区域中，越早添加的 action 越靠下。 */
+  position?: 'top' | 'bottom'
   onClick: () => void
 }
 

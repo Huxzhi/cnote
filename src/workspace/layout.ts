@@ -24,6 +24,7 @@ import type {
   PaneNode,
   LeafNode,
   RegionKind,
+  RibbonAction,
   SidebarKind,
   SplitNode,
   TabsNode,
@@ -102,6 +103,7 @@ function renderRibbon(
   switcher: SwitcherHandle,
 ): void {
   root.innerHTML = ''
+  const bottomActions = div('workspace-ribbon__bottom')
   const hidden = ws.getRibbonHiddenItems()
   const leftCollapsed = ws.getRegionState('left').collapsed
   const builtins = [
@@ -118,7 +120,12 @@ function renderRibbon(
       onClick: () => switcher.toggle(),
     },
   ]
-  for (const item of [...builtins, ...ws.getRibbonActions()]) {
+  const actions = ws.getRibbonActions()
+  const topActions = actions.filter((action) => action.position !== 'bottom')
+  const bottomRibbonActions = actions
+    .filter((action) => action.position === 'bottom')
+    .toReversed()
+  const appendAction = (item: RibbonAction, target: HTMLElement) => {
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.className = 'workspace-ribbon__icon'
@@ -132,8 +139,11 @@ function renderRibbon(
     })
     if (item.id === 'workspaces')
       btn.setAttribute('data-workspace-switcher-toggle', '')
-    root.appendChild(btn)
+    target.appendChild(btn)
   }
+  for (const item of [...builtins, ...topActions]) appendAction(item, root)
+  for (const item of bottomRibbonActions) appendAction(item, bottomActions)
+  root.appendChild(bottomActions)
 }
 
 // =====================================================================

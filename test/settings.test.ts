@@ -38,15 +38,44 @@ test('SettingsRegistry registers unique tabs and removes them cleanly', () => {
 
 test('background file scanning is a browser-device setting', () => {
   const storage = new MemoryStorage()
-  assert.equal(readDeviceSettings(storage).backgroundFileScanning, true)
+  assert.deepEqual(readDeviceSettings(storage), {
+    backgroundFileScanning: true,
+    showBacklinksAtBottom: true,
+    showSameTagFilesAtBottom: true,
+  })
 
-  writeDeviceSettings({ backgroundFileScanning: false }, storage)
+  writeDeviceSettings(
+    {
+      backgroundFileScanning: false,
+      showBacklinksAtBottom: false,
+      showSameTagFilesAtBottom: true,
+    },
+    storage,
+  )
   assert.equal(readDeviceSettings(storage).backgroundFileScanning, false)
   assert.deepEqual(
     JSON.parse(storage.getItem(DEVICE_SETTINGS_STORAGE_KEY)!),
-    { backgroundFileScanning: false },
+    {
+      backgroundFileScanning: false,
+      showBacklinksAtBottom: false,
+      showSameTagFilesAtBottom: true,
+    },
   )
 
   storage.setItem(DEVICE_SETTINGS_STORAGE_KEY, '{invalid')
   assert.equal(readDeviceSettings(storage).backgroundFileScanning, true)
+})
+
+test('missing related-page defaults migrate to enabled', () => {
+  const storage = new MemoryStorage()
+  storage.setItem(
+    DEVICE_SETTINGS_STORAGE_KEY,
+    JSON.stringify({ backgroundFileScanning: false }),
+  )
+
+  assert.deepEqual(readDeviceSettings(storage), {
+    backgroundFileScanning: false,
+    showBacklinksAtBottom: true,
+    showSameTagFilesAtBottom: true,
+  })
 })

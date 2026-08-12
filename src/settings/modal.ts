@@ -1,12 +1,19 @@
 import { formatHotkey, type CommandManager } from '../commands.ts'
 import { Modal } from '../components/Modal.ts'
 import type { PluginManager } from '../plugins/plugins.ts'
-import { readAppearance, setTheme, THEMES, type ThemeId } from '../theme.ts'
+import {
+  readAppearance,
+  setBackgroundImage,
+  setBackgroundOpacity,
+  setTheme,
+  THEMES,
+  type ThemeId,
+} from '../theme.ts'
 import type { StorageLike } from '../workspace/workspace.ts'
 import { Setting, SettingNotice } from './controls.ts'
 import type { SettingsRegistry, SettingTab } from './registry.ts'
 
-type CoreSection = 'appearance' | 'files' | 'hotkeys' | 'plugins'
+type CoreSection = 'appearance' | 'editor' | 'files' | 'hotkeys' | 'plugins'
 type SectionId = CoreSection | `plugin:${string}`
 
 export interface FileSettingsController {
@@ -14,7 +21,15 @@ export interface FileSettingsController {
   setBackgroundFileScanning(enabled: boolean): void
 }
 
+export interface EditorSettingsController {
+  isDefaultBacklinksAtBottomEnabled(): boolean
+  setDefaultBacklinksAtBottom(enabled: boolean): void
+  isDefaultSameTagFilesAtBottomEnabled(): boolean
+  setDefaultSameTagFilesAtBottom(enabled: boolean): void
+}
+
 const openSettingsModals = new WeakMap<HTMLElement, SettingsModal>()
+const MAX_BACKGROUND_IMAGE_SIZE = 12 * 1024 * 1024
 
 /** Obsidian 风格设置窗口：左侧分类，右侧由 SettingTab 渲染。 */
 export class SettingsModal extends Modal {
@@ -23,6 +38,7 @@ export class SettingsModal extends Modal {
   private readonly commands: CommandManager
   private readonly registry: SettingsRegistry
   private readonly fileSettings: FileSettingsController
+  private readonly editorSettings: EditorSettingsController
   private readonly onClosed: () => void
   private readonly sidebarEl: HTMLElement
   private readonly contentEl_: HTMLElement
@@ -36,6 +52,7 @@ export class SettingsModal extends Modal {
     commands: CommandManager,
     registry: SettingsRegistry,
     fileSettings: FileSettingsController,
+    editorSettings: EditorSettingsController,
     onClosed: () => void,
   ) {
     super(root)
@@ -44,6 +61,7 @@ export class SettingsModal extends Modal {
     this.commands = commands
     this.registry = registry
     this.fileSettings = fileSettings
+    this.editorSettings = editorSettings
     this.onClosed = onClosed
     this.contentEl.classList.add('settings-modal')
     this.sidebarEl = document.createElement('nav')
@@ -81,6 +99,7 @@ export class SettingsModal extends Modal {
     this.sidebarEl.replaceChildren()
     this.addSidebarTitle('设置')
     this.addSidebarItem('appearance', '外观')
+    this.addSidebarItem('editor', '编辑')
     this.addSidebarItem('files', '文件')
     this.addSidebarItem('hotkeys', '快捷键')
     this.addSidebarItem('plugins', '插件')
@@ -120,6 +139,7 @@ export class SettingsModal extends Modal {
   private renderActiveSection(): void {
     this.contentEl_.replaceChildren()
     if (this.activeSection === 'appearance') this.renderAppearance()
+    else if (this.activeSection === 'editor') this.renderEditor()
     else if (this.activeSection === 'files') this.renderFiles()
     else if (this.activeSection === 'hotkeys') this.renderHotkeys()
     else if (this.activeSection === 'plugins') this.renderPlugins()
@@ -140,15 +160,100 @@ export class SettingsModal extends Modal {
 
   private renderAppearance(): void {
     this.addHeading('外观', '自定义 cnote 的显示方式。')
+    const appearance = readAppearance(this.appearance)
     new Setting(this.contentEl_)
       .setName('主题')
       .setDesc('选择界面的默认配色')
       .addDropdown((dropdown) => {
         for (const theme of THEMES) dropdown.addOption(theme.id, theme.name)
         dropdown
-          .setValue(readAppearance(this.appearance).theme)
+          .setValue(appearance.theme)
           .onChange((value) => setTheme(this.appearance, value as ThemeId))
       })
+
+    const imageSetting = new Setting(this.contentEl_)
+      .setName('自定义背景图片')
+      .setDesc(
+        appearance.backgroundImageName
+          ? `当前图片：${appearance.backgroundImageName}`
+          : '选择 PNG、JPEG、WebP、GIF、SVG 等图片，最大 12 MB。',
+      )
+      .setClass('setting-item--background-image')
+    const previewEl = document.createElement('div')
+    previewEl.className = 'settings-background-preview'
+    previewEl.setAttribute('aria-label', '背景图片预览')
+    if (appearance.backgroundImage) {
+      previewEl.style.backgroundImage = `url("${appearance.backgroundImage}")`
+    } else {
+      previewEl.classList.add('settings-background-preview--empty')
+      previewEl.textContent = '无背景'
+    }
+    imageSetting.controlEl.appendChild(previewEl)
+
+    const fileInput = document.createElement('input')
+    fileInput.type = 'file'
+    fileInput.accept = 'image/*'
+    fileInput.className = 'settings-background-file-input'
+    fileInput.setAttribute('aria-label', '选择自定义背景图片')
+    imageSetting.controlEl.appendChild(fileInput)
+    imageSetting.addButton((button) =>
+      button
+        .setButtonText(appearance.backgroundImage ? '更换' : '选择图片')
+        .onClick(() => fileInput.click()),
+    )
+    imageSetting.addButton((button) =>
+      button
+        .setButtonText('移除')
+        .setDisabled(!appearance.backgroundImage)
+        .setWarning()
+        .onClick(() => {
+          setBackgroundImage(this.appearance, null)
+          this.renderActiveSection()
+        }),
+    )
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files?.[0]
+      if (!file) return
+      if (!file.type.startsWith('image/')) {
+        imageSetting.setDesc('请选择有效的图片文件。')
+        imageSetting.descEl.classList.add('settings-view__desc--error')
+        fileInput.value = ''
+        return
+      }
+      if (file.size > MAX_BACKGROUND_IMAGE_SIZE) {
+        imageSetting.setDesc('图片超过 12 MB，请选择体积更小的文件。')
+        imageSetting.descEl.classList.add('settings-view__desc--error')
+        fileInput.value = ''
+        return
+      }
+      void readFileAsDataUrl(file)
+        .then((dataUrl) => {
+          setBackgroundImage(this.appearance, dataUrl, file.name)
+          this.renderActiveSection()
+        })
+        .catch(() => {
+          imageSetting.setDesc('读取图片失败，请重新选择。')
+          imageSetting.descEl.classList.add('settings-view__desc--error')
+        })
+        .finally(() => {
+          fileInput.value = ''
+        })
+    })
+
+    new Setting(this.contentEl_)
+      .setName('背景图片不透明度')
+      .setDesc('0% 为完全透明，100% 为完全显示。')
+      .setDisabled(!appearance.backgroundImage)
+      .addSlider((slider) =>
+        slider
+          .setLimits(0, 100, 1)
+          .setValue(appearance.backgroundOpacity)
+          .setDynamicTooltip()
+          .setDisabled(!appearance.backgroundImage)
+          .onChange((value) =>
+            setBackgroundOpacity(this.appearance, value),
+          ),
+      )
   }
 
   private renderHotkeys(): void {
@@ -204,6 +309,35 @@ export class SettingsModal extends Modal {
       )
   }
 
+  private renderEditor(): void {
+    this.addHeading('编辑', '设置新 Markdown 视图的默认显示方式。')
+    new Setting(this.contentEl_)
+      .setName('在文档底部显示正向和反向链接')
+      .setDesc('新打开的 Markdown leaf 默认在正文后显示当前文章链接到的页面，以及链接到当前文章的页面。')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.editorSettings.isDefaultBacklinksAtBottomEnabled())
+          .onChange((enabled) =>
+            this.editorSettings.setDefaultBacklinksAtBottom(enabled),
+          ),
+      )
+    new Setting(this.contentEl_)
+      .setName('在文档底部显示相同标签文章')
+      .setDesc('新打开的 Markdown leaf 默认在正文后显示具有相同标签的文章。')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.editorSettings.isDefaultSameTagFilesAtBottomEnabled())
+          .onChange((enabled) =>
+            this.editorSettings.setDefaultSameTagFilesAtBottom(enabled),
+          ),
+      )
+    new SettingNotice(this.contentEl_)
+      .setTitle('每个标签页可以单独覆盖')
+      .setMessage(
+        '这里的选项仅作为新 Markdown leaf 的默认值。可在标签页上右键，为当前 leaf 单独开启或关闭。',
+      )
+  }
+
   private renderPlugins(): void {
     this.addHeading('插件', '启用或禁用可选插件。')
     new SettingNotice(this.contentEl_)
@@ -240,6 +374,18 @@ export class SettingsModal extends Modal {
   }
 }
 
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.addEventListener('load', () => {
+      if (typeof reader.result === 'string') resolve(reader.result)
+      else reject(new Error('The selected image could not be read'))
+    })
+    reader.addEventListener('error', () => reject(reader.error))
+    reader.readAsDataURL(file)
+  })
+}
+
 export function openSettingsModal(
   root: HTMLElement,
   manager: PluginManager,
@@ -247,6 +393,7 @@ export function openSettingsModal(
   commands: CommandManager,
   registry: SettingsRegistry,
   fileSettings: FileSettingsController,
+  editorSettings: EditorSettingsController,
 ): void {
   const existing = openSettingsModals.get(root)
   if (existing) {
@@ -261,6 +408,7 @@ export function openSettingsModal(
     commands,
     registry,
     fileSettings,
+    editorSettings,
     () => {
       if (openSettingsModals.get(root) === modal)
         openSettingsModals.delete(root)

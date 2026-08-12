@@ -24,6 +24,12 @@
   --color-drop-overlay: rgba(127, 109, 242, 0.25);
   --shadow-modal: 0 8px 32px rgba(0, 0, 0, 0.5);
   --shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.4);
+  --workspace-bg: var(--color-bg);
+  --workspace-main-bg: var(--color-main-bg);
+  --workspace-main-content: var(--color-main-content);
+  --workspace-sidebar-bg: var(--color-sidebar-bg);
+  --workspace-sidebar-content: var(--color-sidebar-content);
+  --workspace-surface: var(--color-surface);
 }
 
 html,
@@ -95,7 +101,7 @@ body {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--color-bg);
+  background: var(--workspace-bg);
 }
 
 .pane-tabs__bar {
@@ -339,22 +345,22 @@ body {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--color-sidebar-bg);
+  background: var(--workspace-sidebar-bg);
   position: relative;
   overflow: hidden;
 }
 
 .workspace-region--left .pane-tabs,
 .workspace-region--right .pane-tabs {
-  background: var(--color-sidebar-content);
+  background: var(--workspace-sidebar-content);
 }
 
 .workspace-region--main {
-  background: var(--color-main-bg);
+  background: var(--workspace-main-bg);
 }
 
 .workspace-region--main .pane-tabs {
-  background: var(--color-main-content);
+  background: var(--workspace-main-content);
 }
 
 .workspace-region--left,
@@ -429,7 +435,7 @@ body {
   align-items: center;
   gap: 4px;
   padding: 8px 0;
-  background: var(--color-surface);
+  background: var(--workspace-surface);
   border-right: 1px solid var(--color-border);
   width: var(--ribbon-width);
   flex-shrink: 0;
@@ -452,13 +458,21 @@ body {
   background: var(--color-surface-hover);
 }
 
+.workspace-ribbon__bottom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-top: auto;
+}
+
 .workspace-statusbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 0 10px;
-  background: var(--color-surface);
+  background: var(--workspace-surface);
   border-top: 1px solid var(--color-border);
   border-left: 1px solid var(--color-border);
   font-size: 12px;
@@ -479,12 +493,27 @@ body {
   font-size: 13px;
   color: var(--color-text);
   background: var(--color-bg);
+  overflow: hidden;
+}
+
+:root[data-custom-background='true'] .workspace::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  background-image: var(--custom-background-image);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+  pointer-events: none;
 }
 
 /* flex 的控制范围：ribbon / left / main / right 四个并排 */
 .workspace-body {
   display: flex;
   height: 100%;
+  position: relative;
+  z-index: 1;
 }
 
 .workspace-switcher {

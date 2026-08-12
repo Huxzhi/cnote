@@ -913,10 +913,12 @@ test('addRibbonAction: list, duplicate throws, remover works, scoped ribbon chan
     id: 'a1',
     title: 'T',
     icon: null,
+    position: 'bottom',
     onClick: () => {},
   })
   assert.deepEqual(changes.at(-1), ['ribbon'])
   assert.equal(ws.getRibbonActions().length, 1)
+  assert.equal(ws.getRibbonActions()[0].position, 'bottom')
   assert.throws(() =>
     ws.addRibbonAction({
       id: 'a1',

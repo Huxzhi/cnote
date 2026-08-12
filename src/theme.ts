@@ -10,9 +10,14 @@ export interface ThemeDefinition {
   values: Record<string, string>;
 }
 
-interface AppearanceConfig {
+export interface AppearanceConfig {
   theme: ThemeId;
+  backgroundImage: string | null;
+  backgroundImageName: string | null;
+  backgroundOpacity: number;
 }
+
+export const DEFAULT_BACKGROUND_OPACITY = 35;
 
 export const THEMES: ThemeDefinition[] = [
   {
@@ -133,14 +138,50 @@ export function normalizeThemeId(value: unknown): ThemeId {
   return THEMES.some((theme) => theme.id === value) ? (value as ThemeId) : 'dark';
 }
 
+export function normalizeBackgroundOpacity(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value))
+    return DEFAULT_BACKGROUND_OPACITY;
+  return Math.round(Math.min(100, Math.max(0, value)));
+}
+
+function normalizeBackgroundImage(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  return /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+$/i.test(value)
+    ? value
+    : null;
+}
+
+function normalizeBackgroundImageName(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const name = value.trim();
+  return name ? name.slice(0, 255) : null;
+}
+
+function defaultAppearance(): AppearanceConfig {
+  return {
+    theme: 'dark',
+    backgroundImage: null,
+    backgroundImageName: null,
+    backgroundOpacity: DEFAULT_BACKGROUND_OPACITY,
+  };
+}
+
 export function readAppearance(storage: StorageLike): AppearanceConfig {
   try {
     const raw = storage.getItem(APPEARANCE_STORAGE_KEY);
-    if (!raw) return { theme: 'dark' };
+    if (!raw) return defaultAppearance();
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    return { theme: normalizeThemeId(parsed.theme) };
+    const backgroundImage = normalizeBackgroundImage(parsed.backgroundImage);
+    return {
+      theme: normalizeThemeId(parsed.theme),
+      backgroundImage,
+      backgroundImageName: backgroundImage
+        ? normalizeBackgroundImageName(parsed.backgroundImageName)
+        : null,
+      backgroundOpacity: normalizeBackgroundOpacity(parsed.backgroundOpacity),
+    };
   } catch {
-    return { theme: 'dark' };
+    return defaultAppearance();
   }
 }
 
@@ -158,8 +199,93 @@ export function applyTheme(themeId: ThemeId, target?: HTMLElement): void {
   }
 }
 
+export function applyAppearance(
+  appearance: AppearanceConfig,
+  target?: HTMLElement,
+): void {
+  const element = target ?? globalThis.document?.documentElement;
+  if (!element) return;
+  applyTheme(appearance.theme, element);
+
+  if (!appearance.backgroundImage) {
+    delete element.dataset.customBackground;
+    element.style.removeProperty('--custom-background-image');
+    element.style.removeProperty('--workspace-bg');
+    element.style.removeProperty('--workspace-main-bg');
+    element.style.removeProperty('--workspace-main-content');
+    element.style.removeProperty('--workspace-sidebar-bg');
+    element.style.removeProperty('--workspace-sidebar-content');
+    element.style.removeProperty('--workspace-surface');
+    return;
+  }
+
+  const surfaceOpacity = 100 - normalizeBackgroundOpacity(
+    appearance.backgroundOpacity,
+  );
+  element.dataset.customBackground = 'true';
+  element.style.setProperty(
+    '--custom-background-image',
+    `url("${appearance.backgroundImage}")`,
+  );
+  element.style.setProperty(
+    '--workspace-bg',
+    `color-mix(in srgb, var(--color-bg) ${surfaceOpacity}%, transparent)`,
+  );
+  element.style.setProperty(
+    '--workspace-main-bg',
+    `color-mix(in srgb, var(--color-main-bg) ${surfaceOpacity}%, transparent)`,
+  );
+  element.style.setProperty(
+    '--workspace-main-content',
+    `color-mix(in srgb, var(--color-main-content) ${surfaceOpacity}%, transparent)`,
+  );
+  element.style.setProperty(
+    '--workspace-sidebar-bg',
+    `color-mix(in srgb, var(--color-sidebar-bg) ${surfaceOpacity}%, transparent)`,
+  );
+  element.style.setProperty(
+    '--workspace-sidebar-content',
+    `color-mix(in srgb, var(--color-sidebar-content) ${surfaceOpacity}%, transparent)`,
+  );
+  element.style.setProperty(
+    '--workspace-surface',
+    `color-mix(in srgb, var(--color-surface) ${surfaceOpacity}%, transparent)`,
+  );
+}
+
 export function setTheme(storage: StorageLike, themeId: ThemeId): void {
-  const theme = normalizeThemeId(themeId);
-  writeAppearance(storage, { theme });
-  applyTheme(theme);
+  const appearance = {
+    ...readAppearance(storage),
+    theme: normalizeThemeId(themeId),
+  };
+  writeAppearance(storage, appearance);
+  applyAppearance(appearance);
+}
+
+export function setBackgroundImage(
+  storage: StorageLike,
+  backgroundImage: string | null,
+  backgroundImageName: string | null = null,
+): void {
+  const appearance = {
+    ...readAppearance(storage),
+    backgroundImage: normalizeBackgroundImage(backgroundImage),
+    backgroundImageName: backgroundImage
+      ? normalizeBackgroundImageName(backgroundImageName)
+      : null,
+  };
+  writeAppearance(storage, appearance);
+  applyAppearance(appearance);
+}
+
+export function setBackgroundOpacity(
+  storage: StorageLike,
+  backgroundOpacity: number,
+): void {
+  const appearance = {
+    ...readAppearance(storage),
+    backgroundOpacity: normalizeBackgroundOpacity(backgroundOpacity),
+  };
+  writeAppearance(storage, appearance);
+  applyAppearance(appearance);
 }

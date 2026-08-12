@@ -11,7 +11,7 @@ import {
   WidgetType,
 } from '@codemirror/view'
 import type { MetadataCache } from '../../../metadata/metadataCache.ts'
-import { refreshEmbedPreviews } from '../editor/cm6/embedExtension.ts'
+import { refreshMarkdownEditorExtensions } from '../editor/cm6/extensionRegistry.ts'
 import { renderBase } from './baseRenderer.ts'
 
 export interface BaseCodeBlockOptions {
@@ -129,7 +129,7 @@ export function createBaseCodeBlockExtension(
     },
     update(value, transaction) {
       const metadataChanged = transaction.effects.some((effect) =>
-        effect.is(refreshEmbedPreviews),
+        effect.is(refreshMarkdownEditorExtensions),
       )
       const selectionChanged =
         !options.previewOnly &&

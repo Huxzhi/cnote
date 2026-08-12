@@ -169,7 +169,10 @@ test('sync core plugin exposes its engine API and ribbon action', async () => {
   assert.ok(api)
   api.setTarget({ id: 'memory://plugin-test', vault: remote })
   assert.equal(api.getTarget()?.vault, remote)
-  assert.equal(ws.getRibbonActions().some((action) => action.id === 'sync'), true)
+  assert.equal(
+    ws.getRibbonActions().find((action) => action.id === 'sync')?.position,
+    'bottom',
+  )
 
   manager.disposeAll()
   assert.equal(app.getPluginApi('sync'), null)

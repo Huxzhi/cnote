@@ -4,10 +4,14 @@ export const DEVICE_SETTINGS_STORAGE_KEY = 'cnote:device-settings'
 
 export interface DeviceSettings {
   backgroundFileScanning: boolean
+  showBacklinksAtBottom: boolean
+  showSameTagFilesAtBottom: boolean
 }
 
 export const DEFAULT_DEVICE_SETTINGS: Readonly<DeviceSettings> = {
   backgroundFileScanning: true,
+  showBacklinksAtBottom: true,
+  showSameTagFilesAtBottom: true,
 }
 
 export function readDeviceSettings(
@@ -24,6 +28,14 @@ export function readDeviceSettings(
         typeof value.backgroundFileScanning === 'boolean'
           ? value.backgroundFileScanning
           : DEFAULT_DEVICE_SETTINGS.backgroundFileScanning,
+      showBacklinksAtBottom:
+        typeof value.showBacklinksAtBottom === 'boolean'
+          ? value.showBacklinksAtBottom
+          : DEFAULT_DEVICE_SETTINGS.showBacklinksAtBottom,
+      showSameTagFilesAtBottom:
+        typeof value.showSameTagFilesAtBottom === 'boolean'
+          ? value.showSameTagFilesAtBottom
+          : DEFAULT_DEVICE_SETTINGS.showSameTagFilesAtBottom,
     }
   } catch {
     return { ...DEFAULT_DEVICE_SETTINGS }

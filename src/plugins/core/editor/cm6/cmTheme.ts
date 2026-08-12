@@ -5,9 +5,16 @@ import { tags } from '@lezer/highlight'
 export const darkTheme = EditorView.theme(
   {
     '&': {
-      backgroundColor: 'var(--color-main-content)',
+      backgroundColor: 'var(--workspace-main-content)',
       color: 'var(--color-text)',
-      height: '100%',
+      minHeight: '100%',
+      height: 'auto',
+    },
+    '.cm-scroller': {
+      minHeight: '100%',
+      height: 'auto',
+      overflowX: 'auto',
+      overflowY: 'visible',
     },
     '.cm-content': {
       fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
@@ -15,8 +22,10 @@ export const darkTheme = EditorView.theme(
       lineHeight: '1.8',
       padding: '20px 32px',
       caretColor: 'var(--color-accent)',
-      maxWidth: '800px',
+      width: '100%',
+      maxWidth: 'var(--markdown-content-width, 864px)',
       margin: '0 auto',
+      boxSizing: 'border-box',
     },
     '.cm-cursor': { borderLeftColor: 'var(--color-accent)', borderLeftWidth: '2px' },
     '.cm-gutters': { display: 'none' },
@@ -204,6 +213,10 @@ export const darkTheme = EditorView.theme(
     },
     '.cm-hashtag': {
       cursor: 'pointer',
+    },
+    '.cm-hashtag-part:hover': {
+      textDecoration: 'underline',
+      textUnderlineOffset: '3px',
     },
     '.cm-list-bullet': {
       display: 'inline-flex',

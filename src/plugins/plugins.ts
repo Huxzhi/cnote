@@ -4,6 +4,11 @@ import { Component } from '../components/Component.ts'
 import { Events } from '../events.ts'
 import type { SettingTab } from '../settings/index.ts'
 import type {
+  MarkdownEditorApi,
+  MarkdownEditorExtensionFactory,
+  MarkdownEditorExtensionOptions,
+} from './core/editor/cm6/extensionRegistry.ts'
+import type {
   RibbonAction,
   StorageLike,
   ViewFactory,
@@ -70,6 +75,24 @@ export abstract class Plugin extends Component {
   /** 注册插件自己的设置分类；插件卸载时自动移除。 */
   protected addSettingTab(tab: SettingTab): void {
     this.register(this.app.settings.addSettingTab(tab))
+  }
+
+  /** 注册可随插件生命周期动态装卸的 CM6 扩展。 */
+  protected registerEditorExtension(
+    id: string,
+    factory: MarkdownEditorExtensionFactory,
+    options?: MarkdownEditorExtensionOptions,
+  ): void {
+    const editor = this.app.getPluginApi<MarkdownEditorApi>('markdown-editor')
+    if (!editor)
+      throw new Error('Markdown editor extension registry is unavailable')
+    this.register(
+      editor.registerExtension(
+        `${this.manifest.id}:${id}`,
+        factory,
+        options,
+      ),
+    )
   }
 }
 

@@ -25,7 +25,7 @@ import {
   type DeviceSettings,
   writeDeviceSettings,
 } from './settings/deviceSettings.ts'
-import { applyTheme, readAppearance } from './theme.ts'
+import { applyAppearance, readAppearance } from './theme.ts'
 import { VaultConfigStore, type PluginDataStore } from './vault/config.ts'
 import { getLastVaultKind, reopenStoredVault } from './vault/fsAccess.ts'
 import { MemoryVault } from './vault/MemoryVault.ts'
@@ -155,7 +155,7 @@ export class App extends Events<AppEvents> {
     // 2. 在创建 UI 前加载 .cnote，使主题、工作区和插件状态同步可用。
     const config = new VaultConfigStore(vault)
     await config.initialize()
-    applyTheme(readAppearance(config).theme)
+    applyAppearance(readAppearance(config))
 
     // 3. 创建并绑定本次 Vault 独占的运行时服务。
     this.container.innerHTML = ''
@@ -194,11 +194,13 @@ export class App extends Events<AppEvents> {
         this.commands,
         this.settings,
         this,
+        this,
       )
     workspace.addRibbonAction({
       id: 'settings',
       title: '设置',
       icon: Settings,
+      position: 'bottom',
       onClick: openSettings,
     })
     this.commands.addCommand({
@@ -270,6 +272,32 @@ export class App extends Events<AppEvents> {
     this.vaultIndexInstance?.setBackgroundScanning(enabled)
     if (!enabled) this.metadataCacheInstance?.cancelRebuild()
     this.restartFileMaintenance()
+  }
+
+  isDefaultBacklinksAtBottomEnabled(): boolean {
+    return this.deviceSettings.showBacklinksAtBottom
+  }
+
+  setDefaultBacklinksAtBottom(enabled: boolean): void {
+    if (this.deviceSettings.showBacklinksAtBottom === enabled) return
+    this.deviceSettings = {
+      ...this.deviceSettings,
+      showBacklinksAtBottom: enabled,
+    }
+    writeDeviceSettings(this.deviceSettings)
+  }
+
+  isDefaultSameTagFilesAtBottomEnabled(): boolean {
+    return this.deviceSettings.showSameTagFilesAtBottom
+  }
+
+  setDefaultSameTagFilesAtBottom(enabled: boolean): void {
+    if (this.deviceSettings.showSameTagFilesAtBottom === enabled) return
+    this.deviceSettings = {
+      ...this.deviceSettings,
+      showSameTagFilesAtBottom: enabled,
+    }
+    writeDeviceSettings(this.deviceSettings)
   }
 
   dispose(): void {

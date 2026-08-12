@@ -60,7 +60,7 @@ export class FileManager {
       target.navigate({
         type: viewType,
         title: basename(path),
-        state: { path },
+        state: stateForPath(target, viewType, path),
       })
       target.setActive()
       return target
@@ -74,7 +74,7 @@ export class FileManager {
     leaf.navigate({
       type: viewType,
       title: basename(path),
-      state: { path },
+      state: stateForPath(leaf, viewType, path),
     })
     leaf.setActive()
     return leaf
@@ -131,6 +131,15 @@ export class FileManager {
       .listLeaves()
       .find((leaf) => leaf.view.type === type && filePathOf(leaf.view) === path)
   }
+}
+
+function stateForPath(
+  leaf: WorkspaceLeaf,
+  type: string,
+  path: string,
+): { path: string } & Record<string, unknown> {
+  const current = leaf.getViewState()
+  return current?.type === type ? withPath(current.state, path) : { path }
 }
 
 function filePathOf(view: ViewState): string | null {

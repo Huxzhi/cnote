@@ -50,6 +50,7 @@ export class SyncPlugin extends Plugin {
       id: 'sync',
       title: '同步',
       icon: RefreshCw,
+      position: 'bottom',
       onClick: sync,
     })
     this.addCommand({
