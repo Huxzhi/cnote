@@ -3,14 +3,29 @@ import assert from 'node:assert/strict';
 import { App } from '../src/App.ts';
 import { PluginManager } from '../src/plugins/plugins.ts';
 import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.ts';
-import { MemoryVault } from '../src/vault/MemoryVault.ts';
+import { TestOpfsVault } from './support/opfs.ts';
 import { Workspace } from '../src/workspace/workspace.ts';
 import { IndexedDbMetadataCacheStore } from '../src/metadata/metadataCacheStore.ts';
-import { getVaultRecordStore } from '../src/vault/VaultRecordStore.ts';
+import { getVaultIndexCache } from '../src/vault/index/VaultIndexCache.ts';
 import {
-  readDeviceMetadata,
-  replaceDeviceMetadata,
-} from '../src/cache/deviceCache.ts';
+  readDeviceEntries,
+  replaceDeviceEntries,
+} from '../src/lib/db/index.ts';
+
+async function readMetadata(vaultKey: string): Promise<unknown[]> {
+  return [...(await readDeviceEntries(vaultKey, 'metadata')).values()];
+}
+
+function replaceMetadata(
+  vaultKey: string,
+  values: readonly { contentHash: string }[],
+): Promise<void> {
+  return replaceDeviceEntries(
+    vaultKey,
+    'metadata',
+    new Map(values.map((value) => [value.contentHash, value])),
+  );
+}
 
 class MemoryStorage {
   store = new Map();
@@ -19,16 +34,15 @@ class MemoryStorage {
 }
 
 async function makeIndexedApp(seed) {
-  const app = new App(new Workspace(new MemoryStorage()));
-  const vault = new MemoryVault(seed);
-  app.setVault(vault);
+  const vault = new TestOpfsVault(seed);
+  const app = new App(new Workspace(new MemoryStorage()), vault);
   const manager = new PluginManager(app, new MemoryStorage(), [], [MarkdownEditorPlugin]);
   await manager.loadInitial();
   await app.metadataCache.rebuild();
   return { app, vault, manager };
 }
 
-class CountingMemoryVault extends MemoryVault {
+class CountingOpfsVault extends TestOpfsVault {
   markdownReads = 0;
 
   async read(path) {
@@ -38,8 +52,7 @@ class CountingMemoryVault extends MemoryVault {
 }
 
 async function indexVault(vault) {
-  const app = new App(new Workspace(new MemoryStorage()));
-  app.setVault(vault);
+  const app = new App(new Workspace(new MemoryStorage()), vault);
   const manager = new PluginManager(app, new MemoryStorage(), [], [MarkdownEditorPlugin]);
   await manager.loadInitial();
   await app.metadataCache.rebuild();
@@ -47,11 +60,12 @@ async function indexVault(vault) {
 }
 
 test('metadata cache indexes markdown through the independent parser', async () => {
-  const { app } = await makeIndexedApp({
+  const { app, vault } = await makeIndexedApp({
     'Note.md': '---\naliases:\n  - Alias\n---\n\n# H\n\n#tag [[Other#Part|Label]]\n- [ ] task',
     'Other.md': '# Other',
     'asset.png': 'binary',
     '.private/hidden.md': '---\ndated: 2026-07-10\n---',
+    'node_modules/pkg/hidden.md': '# dependency',
   });
 
   const note = app.metadataCache.getFileCache('Note.md');
@@ -63,6 +77,24 @@ test('metadata cache indexes markdown through the independent parser', async () 
   assert.equal(note.lists.some((item) => item.kind === 'task'), true);
   assert.equal(app.metadataCache.getFile('asset.png')?.name, 'asset.png');
   assert.equal(app.metadataCache.getFileCache('.private/hidden.md'), null);
+  assert.equal(
+    app.metadataCache.getFileCache('node_modules/pkg/hidden.md'),
+    null,
+  );
+  await vault.write('node_modules/pkg/new.md', '# new dependency');
+  await app.metadataCache.whenIdle();
+  assert.equal(app.metadataCache.getFileCache('node_modules/pkg/new.md'), null);
+});
+
+test('unchanged metadata verification does not broadcast resolved again', async () => {
+  const { app } = await makeIndexedApp({ 'A.md': '# A' });
+  let resolved = 0;
+  const unwatch = app.metadataCache.on('resolved', () => resolved++);
+
+  await app.metadataCache.rebuild();
+
+  unwatch();
+  assert.equal(resolved, 0);
 });
 
 test('metadata cache resolves stems before lower-priority aliases', async () => {
@@ -100,7 +132,7 @@ test('metadata cache updates after vault modify and delete events', async () => 
 });
 
 test('metadata cache restores parsed markdown from the IndexedDB device cache', async () => {
-  const vault = new CountingMemoryVault({
+  const vault = new CountingOpfsVault({
     'A.md': '#tag [[B]]',
     'B.md': '# B',
   });
@@ -122,7 +154,7 @@ test('metadata cache restores parsed markdown from the IndexedDB device cache', 
 });
 
 test('metadata cache reuses parsed markdown when only mtime changes', async () => {
-  const vault = new CountingMemoryVault({ 'A.md': '# unchanged' });
+  const vault = new CountingOpfsVault({ 'A.md': '# unchanged' });
   const { app } = await indexVault(vault);
   const parsed = app.metadataCache.getFileCache('A.md');
   const originalHash = app.metadataCache.getFile('A.md')?.contentHash;
@@ -145,7 +177,7 @@ test('metadata cache reuses parsed markdown when only mtime changes', async () =
 
 test('IndexedDB stores path bindings while metadata records deduplicate equal content', async () => {
   const content = '# shared\n\n#tag [[Target]]';
-  const vault = new CountingMemoryVault({
+  const vault = new CountingOpfsVault({
     'A.md': content,
     'B.md': content,
     'Target.md': '# Target',
@@ -168,12 +200,12 @@ test('IndexedDB stores path bindings while metadata records deduplicate equal co
     first.links,
   );
 
-  const index = await getVaultRecordStore(vault.cacheKey).load();
-  const firstEntry = index.records.find((entry) => entry.path === 'A.md');
-  const secondEntry = index.records.find((entry) => entry.path === 'B.md');
+  const index = await getVaultIndexCache(vault.cacheKey).load();
+  const firstEntry = index.find((entry) => entry.path === 'A.md');
+  const secondEntry = index.find((entry) => entry.path === 'B.md');
   assert.equal(firstEntry.contentHash, secondEntry.contentHash);
 
-  const persistedContents = await readDeviceMetadata(vault.cacheKey);
+  const persistedContents = await readMetadata(vault.cacheKey);
   assert.equal(persistedContents.length, 2);
   assert.equal(await vault.stat('.cnote/cache'), null);
 });
@@ -200,8 +232,8 @@ test('metadata cache reuses content metadata after a file rename', async () => {
 });
 
 test('invalid IndexedDB metadata is discarded and regenerated from source files', async () => {
-  const vault = new CountingMemoryVault({ 'A.md': '# valid' });
-  await replaceDeviceMetadata(vault.cacheKey, [{
+  const vault = new CountingOpfsVault({ 'A.md': '# valid' });
+  await replaceMetadata(vault.cacheKey, [{
     contentHash: 'a'.repeat(64),
     frontmatter: 'invalid',
   }]);
@@ -211,14 +243,14 @@ test('invalid IndexedDB metadata is discarded and regenerated from source files'
   const contentHash = app.metadataCache.getFile('A.md')?.contentHash;
   assert.match(contentHash, /^[a-f0-9]{64}$/);
   assert.deepEqual(
-    (await readDeviceMetadata(vault.cacheKey))
+    (await readMetadata(vault.cacheKey))
       .map((value) => value.contentHash),
     [contentHash],
   );
 });
 
 test('content metadata uses one IndexedDB record per contentHash', async () => {
-  const vault = new MemoryVault();
+  const vault = new TestOpfsVault();
   const store = new IndexedDbMetadataCacheStore(vault.cacheKey);
   const contents = [
     { contentHash: 'a'.repeat(64), value: 'first' },
@@ -230,35 +262,35 @@ test('content metadata uses one IndexedDB record per contentHash', async () => {
     await store.load(isSimpleContent),
     contents,
   );
-  assert.equal((await readDeviceMetadata(vault.cacheKey)).length, 2);
+  assert.equal((await readMetadata(vault.cacheKey)).length, 2);
   assert.equal(await vault.stat('.cnote/cache'), null);
 
   await store.remove();
-  assert.deepEqual(await readDeviceMetadata(vault.cacheKey), []);
+  assert.deepEqual(await readMetadata(vault.cacheKey), []);
 });
 
 test('metadata cache store removes malformed IndexedDB records', async () => {
-  const vault = new MemoryVault();
+  const vault = new TestOpfsVault();
   const store = new IndexedDbMetadataCacheStore(vault.cacheKey);
-  await replaceDeviceMetadata(vault.cacheKey, [{
+  await replaceMetadata(vault.cacheKey, [{
     contentHash: 'a'.repeat(64),
     value: 42,
   }]);
 
   assert.deepEqual(await store.load(isSimpleContent), []);
-  assert.deepEqual(await readDeviceMetadata(vault.cacheKey), []);
+  assert.deepEqual(await readMetadata(vault.cacheKey), []);
 });
 
 test('metadata cache runs startup GC after collecting VaultIndex hashes', async () => {
-  const vault = new MemoryVault({ 'A.md': '# A' });
+  const vault = new TestOpfsVault({ 'A.md': '# A' });
   const first = await indexVault(vault);
   const referencedHash = first.app.metadataCache.getFile('A.md')?.contentHash;
   assert.ok(referencedHash);
 
   const orphanPrefix = referencedHash.startsWith('ff') ? 'ee' : 'ff';
   const orphanHash = orphanPrefix + orphanPrefix[0].repeat(62);
-  const existing = await readDeviceMetadata(vault.cacheKey);
-  await replaceDeviceMetadata(vault.cacheKey, [
+  const existing = await readMetadata(vault.cacheKey);
+  await replaceMetadata(vault.cacheKey, [
     ...existing,
     {
       contentHash: orphanHash,
@@ -271,7 +303,7 @@ test('metadata cache runs startup GC after collecting VaultIndex hashes', async 
   ]);
 
   await indexVault(vault);
-  const hashes = (await readDeviceMetadata(vault.cacheKey))
+  const hashes = (await readMetadata(vault.cacheKey))
     .map((value) => value.contentHash);
   assert.equal(hashes.includes(orphanHash), false);
   assert.equal(hashes.includes(referencedHash), true);

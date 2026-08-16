@@ -9,9 +9,13 @@ import {
   THEMES,
   type ThemeId,
 } from '../theme.ts'
-import type { StorageLike } from '../workspace/workspace.ts'
+import type { StorageLike } from '../workspace/model.ts'
 import { Setting, SettingNotice } from './controls.ts'
 import type { SettingsRegistry, SettingTab } from './registry.ts'
+import {
+  DEFAULT_INDEX_EXCLUDE_PATTERNS,
+  parseIndexExcludePatterns,
+} from '../vault/index/filters.ts'
 
 type CoreSection = 'appearance' | 'editor' | 'files' | 'hotkeys' | 'plugins'
 type SectionId = CoreSection | `plugin:${string}`
@@ -19,6 +23,8 @@ type SectionId = CoreSection | `plugin:${string}`
 export interface FileSettingsController {
   isBackgroundFileScanningEnabled(): boolean
   setBackgroundFileScanning(enabled: boolean): void
+  getIndexExcludePatterns(): readonly string[]
+  setIndexExcludePatterns(patterns: readonly string[]): void
 }
 
 export interface EditorSettingsController {
@@ -305,7 +311,50 @@ export class SettingsModal extends Modal {
     new SettingNotice(this.contentEl_)
       .setTitle('设备设置')
       .setMessage(
-        '该开关只保存在当前浏览器，不会写入 Vault 或同步到其他设备。首次没有可用索引，以及手动刷新或同步时，仍可能执行完整扫描。',
+        '后台扫描开关只保存在当前浏览器，不会写入 Vault 或同步到其他设备。',
+      )
+    let excludeDraft = this.fileSettings.getIndexExcludePatterns().join('\n')
+    let excludeInput: HTMLTextAreaElement | null = null
+    new Setting(this.contentEl_)
+      .setName('索引排除规则')
+      .setDesc(
+        '每行填写一个文件或目录名称，支持 * 和 ? 通配符。匹配路径中的任意一级名称后，该项及其后代不会进入文件索引和 metadata。应用后会重新校验索引；.cnote 始终排除。',
+      )
+      .addTextArea((text) => {
+        excludeInput = text.inputEl
+        text
+          .setPlaceholder(DEFAULT_INDEX_EXCLUDE_PATTERNS.join('\n'))
+          .setValue(excludeDraft)
+          .onChange((value) => {
+            excludeDraft = value
+          })
+      })
+      .addButton((button) =>
+        button
+          .setButtonText('应用')
+          .setCta()
+          .onClick(() => {
+            const patterns = parseIndexExcludePatterns(excludeDraft)
+            excludeDraft = patterns.join('\n')
+            if (excludeInput) excludeInput.value = excludeDraft
+            this.fileSettings.setIndexExcludePatterns(patterns)
+          }),
+      )
+      .addButton((button) =>
+        button
+          .setButtonText('恢复默认')
+          .onClick(() => {
+            excludeDraft = DEFAULT_INDEX_EXCLUDE_PATTERNS.join('\n')
+            if (excludeInput) excludeInput.value = excludeDraft
+            this.fileSettings.setIndexExcludePatterns(
+              DEFAULT_INDEX_EXCLUDE_PATTERNS,
+            )
+          }),
+      )
+    new SettingNotice(this.contentEl_)
+      .setTitle('Vault 基础设置')
+      .setMessage(
+        '索引排除规则保存在 .cnote/settings.json，可随 Vault 在设备间共享。启动时会先读取该文件；规则在缓存恢复、完整扫描和增量更新中都会生效。',
       )
   }
 

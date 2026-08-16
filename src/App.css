@@ -39,9 +39,12 @@
 }
 
 .markdown-related-pages__links {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.markdown-related-pages__links:not(:last-child) {
   margin-bottom: 28px;
 }
 
@@ -198,11 +201,6 @@
 }
 
 @media (max-width: 720px) {
-  .markdown-related-pages__links {
-    grid-template-columns: 1fr;
-    gap: 18px;
-  }
-
   .markdown-related-pages__thumbnail {
     width: clamp(112px, calc((100% - 8px) / 2), 144px);
     min-width: 112px;

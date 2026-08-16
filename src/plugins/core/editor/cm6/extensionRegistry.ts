@@ -2,7 +2,7 @@ import { StateEffect, type Extension } from '@codemirror/state'
 import type { App } from '../../../../App.ts'
 import { Events } from '../../../../events.ts'
 import type { LinkResolution } from '../../../../metadata/metadataCache.ts'
-import type { WorkspaceLeaf } from '../../../../workspace/workspace.ts'
+import type { WorkspaceLeaf } from '../../../../workspace/runtime.ts'
 
 export type MarkdownEditorExtensionScope = 'main' | 'embed' | 'both'
 

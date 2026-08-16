@@ -1,7 +1,7 @@
 import { ItemView } from '../../../components/ItemView.ts'
 import type { CachedMarkdown } from '../../../metadata/metadataCache.ts'
 import type { Vault } from '../../../vault/vault.ts'
-import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
+import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
 import { Plugin } from '../../plugins.ts'
 
 const SEARCH_DELAY = 150
@@ -117,7 +117,7 @@ export class SearchView extends ItemView {
     const controller = new AbortController()
     this.controller = controller
     try {
-      const vault = this.app.getVault()
+      const vault = this.app.vault
       const results = vault
         ? await searchMarkdownFiles(
             vault,

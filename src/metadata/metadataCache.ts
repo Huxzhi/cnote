@@ -11,11 +11,8 @@ import {
   type MetadataCacheStore,
 } from './metadataCacheStore.ts'
 import type { FileMeta, ListItem, WikiLinkInfo } from './types.ts'
-import type { VaultIndex } from '../vault/VaultIndex.ts'
-import {
-  PortableIndexStore,
-  type PortableMetadataEntry,
-} from '../sync/portableIndex.ts'
+import type { VaultIndex } from '../vault/index/VaultIndex.ts'
+import { sameFileIdentity } from '../vault/index/vaultIndexState.ts'
 
 export interface CachedFile {
   path: string
@@ -118,7 +115,11 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
           this.enqueueUpdate(() => this.renamePath(oldPath, newPath)),
       ),
       vault.on('delete', (path) =>
-        this.enqueueUpdate(() => this.deletePath(path))),
+        this.enqueueUpdate(() => {
+          this.deletePath(path)
+        })),
+      vault.on('rescan', () =>
+        this.enqueueUpdate(() => this.rebuild())),
     ]
   }
 
@@ -160,9 +161,9 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     await this.enqueueUpdate(() => this.refreshPath(path))
   }
 
-  /** Imports portable metadata into its independent content-addressed store. */
-  async mergePortableMetadata(
-    values: readonly PortableMetadataEntry[],
+  /** Adds trusted content-addressed metadata without depending on its producer. */
+  async mergeContentMetadata(
+    values: readonly CachedContentMetadata[],
   ): Promise<void> {
     await this.loadCache()
     let changed = false
@@ -181,7 +182,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       this.contents.set(value.contentHash, next)
       changed = true
     }
-    if (changed) await this.persistCache()
+    if (changed) await this.persistCache(false)
   }
 
   async rebuild(): Promise<void> {
@@ -193,6 +194,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
     const version = ++this.scanVersion
     const nextPaths = new Set<string>()
+    let changed = false
     // FileTree can use a restored snapshot immediately; metadata waits for the
     // background filesystem verification before parsing source files.
     await this.vaultIndex.whenSettled()
@@ -204,16 +206,30 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       const stat = entry.stat
       if (stat.kind !== 'file') continue
       nextPaths.add(entry.path)
-      await this.indexFile(vault, entry.path, stat, parser)
+      changed = (await this.indexFile(
+        vault,
+        entry.path,
+        stat,
+        parser,
+      )) || changed
     }
 
     for (const path of [...this.files.keys()]) {
-      if (!nextPaths.has(path)) this.deletePath(path)
+      if (!nextPaths.has(path)) {
+        this.removeIndexes(path)
+        this.trigger('deleted', path)
+        changed = true
+      }
+    }
+    if (!changed) {
+      if (this.garbageCollect()) await this.persistCache()
+      return
     }
     this.rebuildLinkIndexes()
     // Persist path -> contentHash before pruning content-addressed metadata.
     await this.vaultIndex.flush()
-    await this.garbageCollect()
+    this.garbageCollect()
+    await this.persistCache()
     this.trigger('resolved')
   }
 
@@ -314,7 +330,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   }
 
   private async refreshPath(path: string): Promise<void> {
-    if (isHiddenPath(path)) {
+    if (!this.vaultIndex.isPathIndexed(path)) {
       if (
         this.files.has(path) ||
         [...this.files.keys()].some((filePath) => filePath.startsWith(`${path}/`))
@@ -334,8 +350,9 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       await this.rebuild()
       return
     }
-    await this.indexFile(vault, path, stat, parser)
+    const changed = await this.indexFile(vault, path, stat, parser)
     if (vault !== this.vault) return
+    if (!changed) return
     this.rebuildLinkIndexes()
     this.scheduleCacheSave()
     this.trigger('changed', path)
@@ -351,7 +368,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     path: string,
     stat: FileStat,
     parser: MarkdownParser,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const file = this.buildCachedFile(path, stat)
     const previous = this.files.get(path)
     const markdownPath = isMarkdownPath(path)
@@ -370,29 +387,29 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
         )
       )
     ) {
-      return
+      return false
     }
 
     if (!markdownPath) {
       this.attachFile(file)
-      return
+      return true
     }
 
     if (file.contentHash) {
       const cached = this.contents.get(file.contentHash)
       if (cached) {
         this.attachFile(file, cached)
-        return
+        return true
       }
     }
 
     const content = await vault.read(path)
-    if (vault !== this.vault) return
+    if (vault !== this.vault) return false
     const contentHash = await hashText(content)
-    if (vault !== this.vault) return
+    if (vault !== this.vault) return false
     if (!this.vaultIndex.setContentHash(path, contentHash, stat)) {
       await this.vaultIndex.refreshDirs([dirname(path)])
-      if (!this.vaultIndex.setContentHash(path, contentHash, stat)) return
+      if (!this.vaultIndex.setContentHash(path, contentHash, stat)) return false
     }
     file.contentHash = contentHash
     if (
@@ -400,7 +417,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       this.markdown.has(path)
     ) {
       this.files.set(path, file)
-      return
+      return true
     }
 
     let metadata = this.contents.get(file.contentHash)
@@ -419,6 +436,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       this.contents.set(file.contentHash, metadata)
     }
     this.attachFile(file, metadata)
+    return true
   }
 
   private attachFile(
@@ -436,16 +454,20 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       this.addToMap(this.byAlias, normalizeKey(alias), file.path)
   }
 
-  private deletePath(path: string): void {
+  private deletePath(path: string): boolean {
     const prefix = `${path}/`
+    let changed = false
     for (const filePath of [...this.files.keys()]) {
       if (filePath === path || filePath.startsWith(prefix)) {
         this.removeIndexes(filePath)
+        changed = true
       }
     }
+    if (!changed) return false
     this.rebuildLinkIndexes()
     this.scheduleCacheSave()
     this.trigger('deleted', path)
+    return true
   }
 
   private removeIndexes(path: string): void {
@@ -517,9 +539,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (
       indexedStat?.kind !== 'file' ||
       stat.kind !== 'file' ||
-      indexedStat.mtime !== stat.mtime ||
-      indexedStat.size !== stat.size ||
-      indexedStat.sourceRevision !== stat.sourceRevision
+      !sameFileIdentity(indexedStat, stat)
     ) {
       return null
     }
@@ -585,15 +605,6 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.cacheLoaded = true
     const store = this.cacheStore
     const contents = (await store?.load(isCachedContentMetadata)) ?? []
-    if (this.vault) {
-      const portable = await new PortableIndexStore(this.vault).load()
-      if (portable) {
-        const known = new Set(contents.map((value) => value.contentHash))
-        for (const metadata of portable.metadata) {
-          if (!known.has(metadata.contentHash)) contents.push(metadata)
-        }
-      }
-    }
     this.lastCacheSaveAt = Date.now()
 
     this.clear()
@@ -627,7 +638,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     timer.unref?.()
   }
 
-  private async persistCache(): Promise<void> {
+  private async persistCache(journal = true): Promise<void> {
     if (!this.cacheStore || !this.cacheLoaded) return
     if (this.cacheSaveTimer !== null) {
       clearTimeout(this.cacheSaveTimer)
@@ -636,16 +647,21 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     await this.cacheStore.save(
       [...this.contents.values()].sort((left, right) =>
         left.contentHash.localeCompare(right.contentHash)),
+      { journal },
     )
     this.lastCacheSaveAt = Date.now()
   }
 
-  private async garbageCollect(): Promise<void> {
+  private garbageCollect(): boolean {
     const referenced = this.vaultIndex.getContentHashes()
+    let changed = false
     for (const contentHash of [...this.contents.keys()]) {
-      if (!referenced.has(contentHash)) this.contents.delete(contentHash)
+      if (!referenced.has(contentHash)) {
+        this.contents.delete(contentHash)
+        changed = true
+      }
     }
-    await this.persistCache()
+    return changed
   }
 }
 
@@ -722,10 +738,6 @@ function isContentHash(value: unknown): value is string {
 
 function isMarkdownPath(path: string): boolean {
   return path.toLowerCase().endsWith('.md')
-}
-
-function isHiddenPath(path: string): boolean {
-  return path.split('/').some((segment) => segment.startsWith('.'))
 }
 
 function normalizeKey(value: string): string {

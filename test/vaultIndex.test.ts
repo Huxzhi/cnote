@@ -1,17 +1,37 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MemoryVault } from '../src/vault/MemoryVault.ts'
-import { VaultIndex } from '../src/vault/VaultIndex.ts'
-import { getVaultRecordStore } from '../src/vault/VaultRecordStore.ts'
-import { PortableIndexStore } from '../src/sync/portableIndex.ts'
+import { TestOpfsVault } from './support/opfs.ts'
+import { VaultIndex } from '../src/vault/index/VaultIndex.ts'
+import { getVaultIndexCache } from '../src/vault/index/VaultIndexCache.ts'
+import { DEFAULT_INDEX_EXCLUDE_PATTERNS } from '../src/vault/index/filters.ts'
+import { sameFileIdentity } from '../src/vault/index/vaultIndexState.ts'
 
-class CountingVault extends MemoryVault {
-  listCalls = 0
+test('file identity uses mtime + size, or native revision + size', () => {
+  assert.equal(sameFileIdentity(
+    { kind: 'file', mtime: 10, size: 20 },
+    { kind: 'file', mtime: 10, size: 20 },
+  ), true)
+  assert.equal(sameFileIdentity(
+    { kind: 'file', mtime: 10, size: 20 },
+    { kind: 'file', mtime: 11, size: 20 },
+  ), false)
+  assert.equal(sameFileIdentity(
+    { kind: 'file', mtime: 10, size: 20, sourceRevision: 'v1' },
+    { kind: 'file', mtime: 99, size: 20, sourceRevision: 'v1' },
+  ), true)
+  assert.equal(sameFileIdentity(
+    { kind: 'file', mtime: 10, size: 20, sourceRevision: 'v1' },
+    { kind: 'file', mtime: 10, size: 20, sourceRevision: 'v2' },
+  ), false)
+})
+
+class CountingVault extends TestOpfsVault {
+  scanCalls = 0
   statCalls = 0
 
-  override async list(path) {
-    this.listCalls++
-    return super.list(path)
+  override async scanAll(options) {
+    this.scanCalls++
+    return super.scanAll(options)
   }
 
   override async stat(path) {
@@ -20,7 +40,7 @@ class CountingVault extends MemoryVault {
   }
 }
 
-class PausedScanVault extends MemoryVault {
+class PausedScanVault extends TestOpfsVault {
   private releaseScan: (() => void) | null = null
   private readonly scanGate = new Promise<void>((resolve) => {
     this.releaseScan = resolve
@@ -31,9 +51,9 @@ class PausedScanVault extends MemoryVault {
     this.releaseScan = null
   }
 
-  override async list(path: string) {
+  override async scanAll(options) {
     await this.scanGate
-    return super.list(path)
+    return super.scanAll(options)
   }
 }
 
@@ -48,7 +68,7 @@ test('VaultIndex deduplicates concurrent full scans and indexes folder children'
 
   await Promise.all([index.ensureReady(), index.ensureReady(), index.rebuild()])
 
-  assert.equal(vault.listCalls, 3) // root、notes、notes/nested 各一次
+  assert.equal(vault.scanCalls, 1)
   assert.deepEqual(
     index.getChildren('').map((entry) => [entry.kind, entry.path]),
     [['folder', 'notes'], ['file', 'root.md']],
@@ -58,10 +78,12 @@ test('VaultIndex deduplicates concurrent full scans and indexes folder children'
     ['notes/nested', 'notes/a.md'],
   )
   assert.equal(index.getStat('notes/a.md')?.kind, 'file')
+  assert.equal(index.getEntry('notes/a.md')?.name, 'a.md')
+  assert.equal(index.getEntry('missing.md'), null)
 })
 
 test('VaultIndex incrementally reflects create, rename, and delete events', async () => {
-  const vault = new MemoryVault({ 'a.md': 'a' })
+  const vault = new TestOpfsVault({ 'a.md': 'a' })
   const index = new VaultIndex()
   index.setVault(vault)
   await index.ensureReady()
@@ -79,6 +101,49 @@ test('VaultIndex incrementally reflects create, rename, and delete events', asyn
   assert.deepEqual(index.getChildren('notes'), [])
 })
 
+test('VaultIndex excludes dependency caches and macOS metadata by default', async () => {
+  const vault = new TestOpfsVault({
+    'visible.md': 'visible',
+    'node_modules/pkg/index.js': 'dependency',
+    '.npm/_cacache/item': 'cache',
+    '.DS_Store': 'finder',
+    'assets/._cover.png': 'apple-double',
+  })
+  const index = new VaultIndex()
+  index.setVault(vault)
+  await index.whenSettled()
+
+  assert.deepEqual(index.getEntries().map((entry) => entry.path), [
+    'assets',
+    'visible.md',
+  ])
+  assert.equal(index.getStat('node_modules/pkg/index.js'), null)
+  assert.equal(index.getStat('.DS_Store'), null)
+})
+
+test('VaultIndex reapplies editable exclude patterns to scans and events', async () => {
+  const vault = new TestOpfsVault({
+    'keep.md': 'keep',
+    'node_modules/pkg.js': 'dependency',
+    '.DS_Store': 'finder',
+  })
+  const index = new VaultIndex()
+  index.setExcludePatterns([])
+  index.setVault(vault)
+  await index.whenSettled()
+  assert.ok(index.getStat('node_modules/pkg.js'))
+  assert.ok(index.getStat('.DS_Store'))
+
+  index.setExcludePatterns(DEFAULT_INDEX_EXCLUDE_PATTERNS)
+  await index.whenSettled()
+  assert.equal(index.getStat('node_modules/pkg.js'), null)
+  assert.equal(index.getStat('.DS_Store'), null)
+
+  await vault.write('node_modules/new.js', 'new dependency')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(index.getStat('node_modules/new.js'), null)
+})
+
 test('VaultIndex skips automatic verification when background scanning is disabled', async () => {
   const vault = new CountingVault({ 'a.md': 'a' })
   const index = new VaultIndex()
@@ -87,24 +152,47 @@ test('VaultIndex skips automatic verification when background scanning is disabl
 
   await new Promise((resolve) => setTimeout(resolve, 5))
   assert.equal(index.isBackgroundScanningEnabled(), false)
-  assert.equal(vault.listCalls, 0)
+  assert.equal(vault.scanCalls, 0)
 
   // Without any restored index, ensureReady still performs the one scan needed
   // to make the file tree usable.
   await index.ensureReady()
-  assert.equal(vault.listCalls, 1)
+  assert.equal(vault.scanCalls, 1)
   assert.equal(index.getStat('a.md')?.kind, 'file')
 })
 
 test('VaultIndex restores a valid cache before background verification finishes', async () => {
   const vault = new PausedScanVault({ 'new.md': 'new' })
-  await getVaultRecordStore(vault.cacheKey).saveIndex([{
+  await getVaultIndexCache(vault.cacheKey).save([
+    {
       name: 'cached.md',
       path: 'cached.md',
       kind: 'file',
       mtime: 1,
       size: 6,
-  }])
+    },
+    {
+      name: 'node_modules',
+      path: 'node_modules',
+      kind: 'folder',
+      mtime: 0,
+      size: 0,
+    },
+    {
+      name: 'pkg.js',
+      path: 'node_modules/pkg.js',
+      kind: 'file',
+      mtime: 1,
+      size: 3,
+    },
+    {
+      name: '.DS_Store',
+      path: '.DS_Store',
+      kind: 'file',
+      mtime: 1,
+      size: 3,
+    },
+  ])
   const index = new VaultIndex()
   index.setVault(vault)
 
@@ -120,39 +208,24 @@ test('VaultIndex restores a valid cache before background verification finishes'
   ])
 })
 
-test('VaultIndex falls back to the portable index when device cache is empty', async () => {
-  const vault = new PausedScanVault({ 'new.md': 'new' })
-  await new PortableIndexStore(vault).publishSnapshot([{
-    name: 'portable.md',
-    path: 'portable.md',
-    kind: 'file',
-    mtime: 1,
-    size: 8,
-    contentHash: 'a'.repeat(64),
-  }], [])
+test('VaultIndex rebuilds from local files without a device cache', async () => {
+  const vault = new TestOpfsVault({ 'new.md': 'new' })
   const index = new VaultIndex()
   index.setVault(vault)
-
   await index.ensureReady()
-  assert.deepEqual(index.getChildren('').map((entry) => entry.path), [
-    'portable.md',
-  ])
-
-  vault.resumeScan()
-  await index.whenSettled()
   assert.deepEqual(index.getChildren('').map((entry) => entry.path), [
     'new.md',
   ])
 })
 
 test('VaultIndex events update the index before notifying directory consumers', async () => {
-  const vault = new MemoryVault({ 'a.md': 'a' })
+  const vault = new TestOpfsVault({ 'a.md': 'a' })
   const index = new VaultIndex()
   index.setVault(vault)
   await index.whenSettled()
 
   const updated = new Promise<void>((resolve) => {
-    const unsubscribe = index.on('change', (dirs) => {
+    const unsubscribe = index.on('structure-change', (dirs) => {
       if (!dirs.includes('') || !index.getStat('b.md')) return
       unsubscribe()
       resolve()
@@ -168,9 +241,9 @@ test('VaultIndex events update the index before notifying directory consumers', 
 })
 
 test('VaultIndex removes an invalid cache and regenerates it from the vault', async () => {
-  const vault = new MemoryVault({ 'actual.md': 'actual' })
-  const store = getVaultRecordStore(vault.cacheKey)
-  await store.saveIndex([{
+  const vault = new TestOpfsVault({ 'actual.md': 'actual' })
+  const cache = getVaultIndexCache(vault.cacheKey)
+  await cache.save([{
       name: 'wrong.md',
       path: '../wrong.md',
       kind: 'file',
@@ -182,15 +255,15 @@ test('VaultIndex removes an invalid cache and regenerates it from the vault', as
   await index.whenSettled()
   await index.flush()
 
-  const regenerated = await store.load()
+  const regenerated = await cache.load()
   assert.deepEqual(
-    regenerated.records.map((entry) => entry.path),
+    regenerated.map((entry) => entry.path),
     ['actual.md'],
   )
 })
 
 test('VaultIndex persists contentHash and clears it when file identity changes', async () => {
-  const vault = new MemoryVault({ 'A.md': '# A' })
+  const vault = new TestOpfsVault({ 'A.md': '# A' })
   const first = new VaultIndex()
   first.setVault(vault)
   await first.whenSettled()
@@ -206,14 +279,20 @@ test('VaultIndex persists contentHash and clears it when file identity changes',
   assert.equal(restored.getContentHash('A.md'), contentHash)
 
   await new Promise((resolve) => setTimeout(resolve, 2))
+  let structureChanges = 0
+  const unsubscribeStructure = restored.on('structure-change', () => {
+    structureChanges++
+  })
   const changed = new Promise<void>((resolve) => {
-    const unsubscribe = restored.on('change', (dirs) => {
-      if (!dirs.includes('')) return
+    const unsubscribe = restored.on('entry-change', (paths) => {
+      if (!paths.includes('A.md')) return
       unsubscribe()
       resolve()
     })
   })
   await vault.write('A.md', '# changed')
   await changed
+  unsubscribeStructure()
   assert.equal(restored.getContentHash('A.md'), null)
+  assert.equal(structureChanges, 0)
 })

@@ -5,7 +5,7 @@ import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { EditableFileView } from '../../components/FileView.ts'
 import { Notice } from '../../components/Notice.ts'
-import type { WorkspaceLeaf } from '../../workspace/workspace.ts'
+import type { WorkspaceLeaf } from '../../workspace/runtime.ts'
 import { parseExcalidrawDocument } from './excalidrawDocument.ts'
 
 interface ExcalidrawScene {
@@ -67,7 +67,7 @@ export class ExcalidrawView extends EditableFileView {
     if (version !== this.sceneLoadVersion) return
     this.serializedScene = null
     this.path = path
-    const vault = this.app.getVault()
+    const vault = this.app.vault
     if (!vault) {
       this.showMessage('尚未打开文件夹')
       return
@@ -135,7 +135,7 @@ export class ExcalidrawView extends EditableFileView {
     const sceneJson = this.serializedScene
     const path = this.path
     if (!sceneJson || path === '') return
-    const vault = this.app.getVault()
+    const vault = this.app.vault
     if (!vault) {
       this.showSaveError('保存 Excalidraw 失败：尚未打开文件夹')
       return

@@ -1,12 +1,11 @@
 import { Component } from './components/Component.ts'
 import type { ViewState } from './components/View.ts'
 import type { Vault } from './vault/vault.ts'
-import { basename } from './vault/vault.ts'
-import {
-  PLACEHOLDER_VIEW_TYPE,
-  type Workspace,
-  type WorkspaceLeaf,
-} from './workspace/workspace.ts'
+import type { VaultEntry } from './vault/vault.ts'
+import { basename, dirname, joinPath } from './vault/vault.ts'
+import type { VaultIndex } from './vault/index/VaultIndex.ts'
+import { PLACEHOLDER_VIEW_TYPE } from './workspace/model.ts'
+import type { Workspace } from './workspace/workspace.ts'
 
 /**
  * 文件打开与文件生命周期协调。
@@ -17,15 +16,21 @@ import {
  */
 export class FileManager {
   private readonly workspace: Workspace
+  private readonly vaultIndex: Pick<VaultIndex, 'refreshDirs'> | null
   private readonly vaultSubscriptions = new Component()
-  private readonly fileViewTypes = new Map<string, string>()
+  private vault: Vault | null = null
 
-  constructor(workspace: Workspace) {
+  constructor(
+    workspace: Workspace,
+    vaultIndex: Pick<VaultIndex, 'refreshDirs'> | null = null,
+  ) {
     this.workspace = workspace
+    this.vaultIndex = vaultIndex
   }
 
   setVault(vault: Vault | null): void {
     this.vaultSubscriptions.unload()
+    this.vault = vault
     if (!vault) return
     this.vaultSubscriptions.register(
       vault.on('rename', (oldPath, newPath) =>
@@ -39,45 +44,50 @@ export class FileManager {
 
   dispose(): void {
     this.vaultSubscriptions.unload()
-    this.fileViewTypes.clear()
+    this.vault = null
   }
 
-  registerFileViewType(extension: string, viewType: string): () => void {
-    const key = normalizeExtension(extension)
-    if (this.fileViewTypes.has(key)) {
-      throw new Error(`File extension "${key}" already registered`)
-    }
-    this.fileViewTypes.set(key, viewType)
-    return () => {
-      if (this.fileViewTypes.get(key) === viewType)
-        this.fileViewTypes.delete(key)
-    }
+  /** Moves a Vault entry and coordinates the affected directory index state. */
+  async moveEntry(source: VaultEntry, targetDir: string): Promise<VaultEntry> {
+    if (!canMoveEntry(source, targetDir))
+      throw new Error(`Cannot move "${source.path}" to "${targetDir}"`)
+    return this.renameEntry(source, joinPath(targetDir, source.name))
   }
 
-  openFile(path: string, target?: WorkspaceLeaf): WorkspaceLeaf {
-    const viewType = this.viewTypeForPath(path)
-    if (target) {
-      target.navigate({
-        type: viewType,
-        title: basename(path),
-        state: stateForPath(target, viewType, path),
-      })
-      target.setActive()
-      return target
-    }
-    const existing = this.findOpenLeaf(path, viewType)
-    if (existing) {
-      this.workspace.setActiveLeaf(existing.id)
-      return this.workspace.activeLeaf!
-    }
-    const leaf = this.workspace.getLeaf(false)
-    leaf.navigate({
-      type: viewType,
-      title: basename(path),
-      state: stateForPath(leaf, viewType, path),
-    })
-    leaf.setActive()
-    return leaf
+  /** Renames or moves an entry and applies the UI/index side effects once. */
+  async renameEntry(source: VaultEntry, nextPath: string): Promise<VaultEntry> {
+    const vault = this.requireVault()
+    if (source.path === nextPath) return source
+    const previousParent = dirname(source.path)
+    const nextParent = dirname(nextPath)
+    await vault.rename(source.path, nextPath)
+    await this.vaultIndex?.refreshDirs(new Set([previousParent, nextParent]))
+    return { ...source, name: basename(nextPath), path: nextPath }
+  }
+
+  async createFile(path: string, content = ''): Promise<VaultEntry> {
+    const vault = this.requireVault()
+    await vault.write(path, content)
+    await this.vaultIndex?.refreshDirs([dirname(path)])
+    return { kind: 'file', name: basename(path), path }
+  }
+
+  async createFolder(path: string): Promise<VaultEntry> {
+    const vault = this.requireVault()
+    await vault.mkdir(path)
+    await this.vaultIndex?.refreshDirs([dirname(path), path])
+    return { kind: 'folder', name: basename(path), path }
+  }
+
+  async removeEntry(entry: VaultEntry): Promise<void> {
+    const vault = this.requireVault()
+    await vault.remove(entry.path)
+    await this.vaultIndex?.refreshDirs([dirname(entry.path)])
+  }
+
+  private requireVault(): Vault {
+    if (!this.vault) throw new Error('No Vault is open')
+    return this.vault
   }
 
   private renameOpenLeaves(oldPath: string, newPath: string): void {
@@ -86,7 +96,7 @@ export class FileManager {
       if (!path || !matchesPathOrDescendant(path, oldPath)) continue
       const nextPath = newPath + path.slice(oldPath.length)
       this.workspace.updateLeafView(leaf.id, {
-        type: this.viewTypeForPath(nextPath),
+        type: this.workspace.getFileViewType(nextPath),
         title: basename(nextPath),
         state: withPath(leaf.view.state, nextPath),
       })
@@ -110,36 +120,12 @@ export class FileManager {
     }
   }
 
-  private viewTypeForPath(path: string): string {
-    const name = basename(path).toLowerCase()
-    let bestMatch = ''
-    let viewType: string | null = null
-    for (const [extension, type] of this.fileViewTypes) {
-      if (
-        extension.length <= bestMatch.length ||
-        !name.endsWith(`.${extension}`)
-      )
-        continue
-      bestMatch = extension
-      viewType = type
-    }
-    return viewType ?? 'markdown'
-  }
-
-  private findOpenLeaf(path: string, type: string) {
-    return this.workspace
-      .listLeaves()
-      .find((leaf) => leaf.view.type === type && filePathOf(leaf.view) === path)
-  }
 }
 
-function stateForPath(
-  leaf: WorkspaceLeaf,
-  type: string,
-  path: string,
-): { path: string } & Record<string, unknown> {
-  const current = leaf.getViewState()
-  return current?.type === type ? withPath(current.state, path) : { path }
+export function canMoveEntry(entry: VaultEntry, targetDir: string): boolean {
+  if (dirname(entry.path) === targetDir) return false
+  return entry.kind !== 'folder' ||
+    (targetDir !== entry.path && !targetDir.startsWith(`${entry.path}/`))
 }
 
 function filePathOf(view: ViewState): string | null {
@@ -158,8 +144,4 @@ function withPath(state: unknown, path: string): { path: string } {
 
 function matchesPathOrDescendant(path: string, target: string): boolean {
   return path === target || path.startsWith(`${target}/`)
-}
-
-function normalizeExtension(extension: string): string {
-  return extension.replace(/^\./, '').toLowerCase()
 }

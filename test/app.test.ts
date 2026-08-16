@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Workspace } from '../src/workspace/workspace.ts';
 import { App } from '../src/App.ts';
-import { MemoryVault } from '../src/vault/MemoryVault.ts';
+import { TestOpfsVault } from './support/opfs.ts';
 
 class MemoryStorage {
   store = new Map();
@@ -10,9 +10,9 @@ class MemoryStorage {
   setItem(key, value) { this.store.set(key, value); }
 }
 
-function makeApp() {
+function makeApp(vault = new TestOpfsVault()) {
   const ws = new Workspace(new MemoryStorage());
-  return { ws, app: new App(ws) };
+  return { ws, app: new App(ws, vault), vault };
 }
 
 function markdownPaths(ws) {
@@ -22,14 +22,19 @@ function markdownPaths(ws) {
     .map((l) => l.view.state?.path);
 }
 
-test('setVault stores the vault and triggers vault-changed', () => {
+test('App is permanently bound to its session Vault', () => {
+  const vault = new TestOpfsVault();
+  const { app } = makeApp(vault);
+  assert.equal(app.vault, vault);
+});
+
+test('App delegates Vault Session switching to the bootstrap layer', () => {
   const { app } = makeApp();
-  const got = [];
-  app.on('vault-changed', (v) => got.push(v));
-  const vault = new MemoryVault();
-  app.setVault(vault);
-  assert.equal(app.getVault(), vault);
-  assert.deepEqual(got, [vault]);
+  const requested = [];
+  app.on('vault-switch-request', (kind) => requested.push(kind));
+  app.requestVaultSwitch('local');
+  app.requestVaultSwitch('opfs');
+  assert.deepEqual(requested, ['local', 'opfs']);
 });
 
 test('Workspace caches runtime leaves and exposes the owning App through them', () => {
@@ -105,7 +110,7 @@ test('openFile prefers the longest registered compound extension', () => {
   assert.equal(ws.activeLeaf?.getViewType(), 'excalidraw');
 });
 
-test('WorkspaceLeaf.openFile and Workspace.openLinkText delegate to FileManager', async () => {
+test('WorkspaceLeaf.openFile and Workspace.openFile use the same navigation flow', async () => {
   const { ws, app } = makeApp();
   app.registerFileViewType('png', 'image');
   const opened = [];
@@ -119,7 +124,7 @@ test('WorkspaceLeaf.openFile and Workspace.openLinkText delegate to FileManager'
     state: { path: 'photo.png' },
   });
 
-  const splitLeaf = await ws.openLinkText('note.md', '', 'split');
+  const splitLeaf = await ws.openFile('note.md', 'split');
   assert.equal(ws.getLeafById(splitLeaf.id).view.type, 'markdown');
   assert.deepEqual(ws.getLeafById(splitLeaf.id).view.state, { path: 'note.md' });
   assert.deepEqual(opened, [
@@ -129,9 +134,8 @@ test('WorkspaceLeaf.openFile and Workspace.openLinkText delegate to FileManager'
 });
 
 test('renaming open files updates their leaves in place; deleting closes them', async () => {
-  const { ws, app } = makeApp();
-  const vault = new MemoryVault({ 'a.md': 'A', 'b.md': 'B', 'dir/note.md': 'N' });
-  app.setVault(vault);
+  const vault = new TestOpfsVault({ 'a.md': 'A', 'b.md': 'B', 'dir/note.md': 'N' });
+  const { ws, app } = makeApp(vault);
   app.openFile('a.md');
   const aLeaf = ws.listLeaves().find((leaf) => leaf.view.state?.path === 'a.md');
   await vault.rename('a.md', 'c.md');

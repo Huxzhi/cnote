@@ -1,5 +1,5 @@
 import { ItemView } from './ItemView.ts'
-import type { WorkspaceLeaf } from '../workspace/workspace.ts'
+import type { WorkspaceLeaf } from '../workspace/runtime.ts'
 import {
   ChevronLeft,
   ChevronRight,

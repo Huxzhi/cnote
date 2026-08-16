@@ -1,4 +1,4 @@
-import type { StorageLike } from './workspace/workspace.ts';
+import type { StorageLike } from './workspace/model.ts';
 
 export const APPEARANCE_STORAGE_KEY = 'cnote:appearance';
 

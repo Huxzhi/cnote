@@ -1,5 +1,5 @@
 import { View } from './View.ts'
-import type { WorkspaceLeaf } from '../workspace/workspace.ts'
+import type { WorkspaceLeaf } from '../workspace/runtime.ts'
 
 /** 带标准内容区域的通用工作区视图，不要求绑定文件或支持保存。 */
 export abstract class ItemView extends View {

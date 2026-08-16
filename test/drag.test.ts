@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  clearDragSession,
+  DragManager,
   findAcceptingDropZone,
-  getDragPayload,
-  getDragSession,
-  parseDragPayload,
-  setDragPayload,
-} from '../src/drag/drag.ts'
+} from '../src/drag/DragManager.ts'
+import { parseDragPayload } from '../src/drag/types.ts'
 
 function memoryTransfer() {
   const values = new Map()
@@ -26,16 +23,26 @@ function memoryTransfer() {
 }
 
 test('DragSession exposes payload during protected dragover and clears cleanly', () => {
+  const manager = new DragManager(null)
   const transfer = memoryTransfer()
   const payload = { kind: 'leaf', leafId: 'leaf-1' }
-  setDragPayload(transfer, payload)
+  manager.setPayload(transfer, payload)
 
-  assert.deepEqual(getDragPayload(transfer), payload)
-  assert.deepEqual(getDragSession()?.payload, payload)
+  assert.deepEqual(manager.getPayload(transfer), payload)
+  assert.deepEqual(manager.getSession()?.payload, payload)
 
-  clearDragSession()
-  assert.deepEqual(getDragPayload(transfer), payload)
-  assert.equal(getDragSession(), null)
+  manager.clearSession()
+  assert.deepEqual(manager.getPayload(transfer), payload)
+  assert.equal(manager.getSession(), null)
+})
+
+test('DragManager keeps sessions isolated between App instances', () => {
+  const first = new DragManager(null)
+  const second = new DragManager(null)
+  first.setPayload(memoryTransfer(), { kind: 'leaf', leafId: 'leaf-1' })
+
+  assert.equal(second.getSession(), null)
+  assert.equal(second.getPayload(null), null)
 })
 
 test('parseDragPayload validates every supported payload shape', () => {

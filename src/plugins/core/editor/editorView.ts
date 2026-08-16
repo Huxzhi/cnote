@@ -2,7 +2,7 @@ import { syntaxHighlighting } from '@codemirror/language'
 import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import { EditorView, basicSetup } from 'codemirror'
 import { TextFileView } from '../../../components/TextFileView.ts'
-import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
+import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
 import { darkHighlightStyle, darkTheme } from './cm6/cmTheme.ts'
 import { createEditorCompletion } from './cm6/editorCompletion.ts'
 import {
@@ -121,7 +121,7 @@ export class MarkdownView extends TextFileView {
       const resolveLink = (target: string) =>
         this.app.metadataCache.resolveLink(target)
       const openLink = async (path: string) => {
-        await this.app.workspace.openLinkText(path)
+        await this.app.workspace.openFile(path)
       }
       const getRevision = (path: string) => {
         const file = this.app.metadataCache.getFile(path)
@@ -153,7 +153,7 @@ export class MarkdownView extends TextFileView {
             previewOnly: true,
           }),
           createEmbedPreviewPlugin({
-            getVault: () => this.app.getVault(),
+            getVault: () => this.app.vault,
             resolveLink,
             getSourcePath: () => context.sourcePath,
             getRevision,
@@ -197,7 +197,7 @@ export class MarkdownView extends TextFileView {
               openLink,
             ),
             createEmbedPreviewPlugin({
-              getVault: () => this.app.getVault(),
+              getVault: () => this.app.vault,
               resolveLink,
               getSourcePath: () => this.file ?? undefined,
               getRevision,
@@ -213,7 +213,7 @@ export class MarkdownView extends TextFileView {
             createEditorCompletion(() =>
               this.app.metadataCache.getFileMetas(),
             ),
-            createFileDropExtension((target) =>
+            createFileDropExtension(this.app.dragManager, (target) =>
               this.app.metadataCache.resolveLink(target)),
             EditorView.lineWrapping,
           ],
@@ -272,7 +272,7 @@ export class MarkdownView extends TextFileView {
         this.app.metadataCache.getBacklinksForFile(path).sources,
       getMarkdownFiles: () => this.app.metadataCache.getMarkdownFiles(),
       openFile: async (path) => {
-        await this.app.workspace.openLinkText(path)
+        await this.app.workspace.openFile(path)
       },
     })
   }

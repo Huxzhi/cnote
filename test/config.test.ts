@@ -1,19 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MemoryVault } from '../src/vault/MemoryVault.ts';
+import { TestOpfsVault } from './support/opfs.ts';
 import { VaultConfigStore } from '../src/vault/config.ts';
+import { readVaultSettings } from '../src/settings/vaultSettings.ts';
 
 test('initialize prepares .cnote and loads its configuration snapshot', async () => {
-  const vault = new MemoryVault({ '.cnote/workspace.json': '{"a":1}' });
+  const vault = new TestOpfsVault({ '.cnote/workspace.json': '{"a":1}' });
   const store = new VaultConfigStore(vault);
   await store.initialize();
   assert.equal(store.getItem('cnote:workspace'), '{"a":1}');
   assert.equal(store.getItem('cnote:community-plugins'), null);
+  assert.ok(store.getItem('cnote:settings'));
   assert.equal(store.getItem('unrelated'), null);
 });
 
 test('setItem updates snapshot synchronously but only flush writes the vault (pretty JSON)', async () => {
-  const vault = new MemoryVault();
+  const vault = new TestOpfsVault();
   const store = new VaultConfigStore(vault);
   await store.initialize();
   store.setItem('cnote:workspace', '{"x":2}');
@@ -24,20 +26,41 @@ test('setItem updates snapshot synchronously but only flush writes the vault (pr
 });
 
 test('initialize creates current config dirs and preserves an existing appearance', async () => {
-  const vault = new MemoryVault();
+  const vault = new TestOpfsVault();
   const store = new VaultConfigStore(vault);
   await store.initialize();
   assert.equal((await vault.stat('.cnote')).kind, 'folder');
   assert.equal((await vault.stat('.cnote/plugins')).kind, 'folder');
   assert.equal(await vault.stat('.cnote/cache'), null);
   assert.equal(JSON.parse(await vault.read('.cnote/appearance.json')).theme, 'dark');
+  assert.deepEqual(
+    JSON.parse(await vault.read('.cnote/settings.json')).indexExcludePatterns,
+    ['node_modules', '.npm', 'npm-cache', '.DS_Store', '._*', '.*'],
+  );
   await vault.write('.cnote/appearance.json', '{"theme":"light"}');
   await store.initialize();
   assert.equal(JSON.parse(await vault.read('.cnote/appearance.json')).theme, 'light');
 });
 
+test('initialize preserves and loads cross-device Vault settings', async () => {
+  const vault = new TestOpfsVault({
+    '.cnote/settings.json': JSON.stringify({
+      indexExcludePatterns: ['node_modules', 'dist', '*.tmp'],
+    }),
+  });
+  const store = new VaultConfigStore(vault);
+  await store.initialize();
+
+  assert.deepEqual(readVaultSettings(store), {
+    indexExcludePatterns: ['node_modules', 'dist', '*.tmp'],
+  });
+  assert.deepEqual(JSON.parse(await vault.read('.cnote/settings.json')), {
+    indexExcludePatterns: ['node_modules', 'dist', '*.tmp'],
+  });
+});
+
 test('plugin data round-trips under .cnote/plugins/<id>/data.json, auto-creating dirs', async () => {
-  const vault = new MemoryVault();
+  const vault = new TestOpfsVault();
   const store = new VaultConfigStore(vault);
   await store.initialize();
   assert.equal(await store.readPluginData('recent-files'), null);
@@ -47,7 +70,7 @@ test('plugin data round-trips under .cnote/plugins/<id>/data.json, auto-creating
 });
 
 test('a failed flush keeps dirty config so a later flush can retry', async () => {
-  class FailingVault extends MemoryVault {
+  class FailingVault extends TestOpfsVault {
     failNextWrite = true;
     override async write(path, content) {
       if (path.endsWith('/workspace.json') && this.failNextWrite) {

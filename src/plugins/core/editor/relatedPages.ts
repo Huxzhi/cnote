@@ -14,6 +14,11 @@ export interface RelatedLink {
   count: number
 }
 
+export interface RelatedLinkGroup {
+  title: '正向链接' | '反向链接'
+  links: RelatedLink[]
+}
+
 export interface TagThumbnailFile {
   path: string
   thumbnail: string | null
@@ -74,6 +79,16 @@ export function collectBacklinkPages(
     .sort((left, right) => left.path.localeCompare(right.path))
 }
 
+export function collectRelatedLinkGroups(
+  forwardLinks: readonly RelatedLink[],
+  backlinks: readonly RelatedLink[],
+): RelatedLinkGroup[] {
+  return [
+    { title: '正向链接' as const, links: [...forwardLinks] },
+    { title: '反向链接' as const, links: [...backlinks] },
+  ].filter((group) => group.links.length > 0)
+}
+
 export function collectSameTagColumns(
   files: readonly TaggableFile[],
   currentPath: string,
@@ -119,21 +134,23 @@ export function renderRelatedPages(
   if (!visible || path === null) return
 
   const renderer = new RelatedPagesRenderer(container.ownerDocument, context.openFile)
+  const sections: HTMLElement[] = []
   if (options.showBacklinksAtBottom) {
-    container.appendChild(
-      renderer.renderLinks(
-        collectForwardLinkPages(context.getForwardLinks(path)),
-        collectBacklinkPages(context.getBacklinks(path)),
-      ),
+    const links = renderer.renderLinks(
+      collectForwardLinkPages(context.getForwardLinks(path)),
+      collectBacklinkPages(context.getBacklinks(path)),
     )
+    if (links) sections.push(links)
   }
   if (options.showSameTagFilesAtBottom) {
-    container.appendChild(
+    sections.push(
       renderer.renderTagColumns(
         collectSameTagColumns(context.getMarkdownFiles(), path),
       ),
     )
   }
+  container.append(...sections)
+  container.hidden = sections.length === 0
 }
 
 class RelatedPagesRenderer {
@@ -151,13 +168,13 @@ class RelatedPagesRenderer {
   renderLinks(
     forwardLinks: readonly RelatedLink[],
     backlinks: readonly RelatedLink[],
-  ): HTMLElement {
+  ): HTMLElement | null {
+    const groups = collectRelatedLinkGroups(forwardLinks, backlinks)
+    if (groups.length === 0) return null
     const section = this.document.createElement('section')
     section.className = 'markdown-related-pages__links'
-    section.append(
-      this.renderLinkGroup('正向链接', forwardLinks, '暂无正向链接'),
-      this.renderLinkGroup('反向链接', backlinks, '暂无反向链接'),
-    )
+    for (const group of groups)
+      section.appendChild(this.renderLinkGroup(group.title, group.links))
     return section
   }
 
@@ -182,15 +199,10 @@ class RelatedPagesRenderer {
   private renderLinkGroup(
     title: string,
     links: readonly RelatedLink[],
-    emptyText: string,
   ): HTMLElement {
     const group = this.document.createElement('div')
     group.className = 'markdown-related-pages__link-group'
     group.appendChild(this.renderHeading(title, links.length))
-    if (links.length === 0) {
-      group.appendChild(this.renderEmpty(emptyText))
-      return group
-    }
     const list = this.document.createElement('div')
     list.className = 'markdown-related-pages__link-list'
     for (const link of links) {

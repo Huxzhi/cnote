@@ -5,8 +5,9 @@ import type {
   VaultDirectoryBatch,
   VaultEntry,
   VaultScanOptions,
-} from './vault.ts';
-import { Vault, joinPath, dirname, basename, splitPath, isValidName } from './vault.ts';
+} from '../vault.ts';
+import { Vault, joinPath, dirname, basename, splitPath, isValidName } from '../vault.ts';
+import { canObserveFileSystem, observeFileSystem } from './observer.ts';
 
 // File System Access API 的 picker / 权限 / move 尚未进入 lib.dom，本地补型。
 declare global {
@@ -90,7 +91,9 @@ export async function setLastVaultKind(kind: LastVaultKind): Promise<void> {
 
 class FsAccessVault extends Vault {
   readonly cacheKey: string
-  readonly capabilities: VaultCapabilities = { watch: false };
+  readonly capabilities: VaultCapabilities = {
+    watch: canObserveFileSystem(),
+  };
   private rootHandle: FileSystemDirectoryHandle;
 
   constructor(root: FileSystemDirectoryHandle, cacheKey: string) {
@@ -128,6 +131,11 @@ class FsAccessVault extends Vault {
     folders.sort(byName);
     files.sort(byName);
     return [...folders, ...files];
+  }
+
+  override startWatching(): (() => void) | null {
+    return observeFileSystem(this.rootHandle, (changes) =>
+      this.publishObservedChanges(changes))
   }
 
   async scanAll(options: VaultScanOptions = {}): Promise<VaultDirectoryBatch[]> {

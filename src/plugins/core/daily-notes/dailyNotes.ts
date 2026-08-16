@@ -133,7 +133,7 @@ export class DailyNotesPlugin extends Plugin {
   }
 
   private requireVault(): Vault {
-    const vault = this.app.getVault()
+    const vault = this.app.vault
     if (!vault) throw new Error('尚未打开文件夹')
     return vault
   }
@@ -155,7 +155,7 @@ class DailyNotesSettingTab extends PluginSettingTab {
       .setDesc('相对于 Vault 根目录。')
       .addPathInput((pathInput) =>
         pathInput
-          .setVaultIndex(this.app.vaultIndex)
+          .setVault(this.app.vault)
           .setPathKind('folder')
           .setPlaceholder(DEFAULT_DAILY_FOLDER)
           .setValue(settings.folder)

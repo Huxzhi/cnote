@@ -1,5 +1,5 @@
 import { FileView } from '../../../components/FileView.ts'
-import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
+import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
 
 export const IMAGE_EXTENSIONS = [
   'png',
@@ -51,7 +51,7 @@ export class ImageView extends FileView {
     async function load(target: string): Promise<void> {
       path = target
       const version = ++loadVersion
-      const vault = app.getVault()
+      const vault = app.vault
       if (!vault) {
         showMessage('尚未打开文件夹')
         return

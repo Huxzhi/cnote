@@ -7,7 +7,7 @@ import {
 } from '../src/plugins/core/daily-notes/dailyNotes.ts'
 import { TemplatesPlugin } from '../src/plugins/core/templates/templates.ts'
 import { PluginManager } from '../src/plugins/plugins.ts'
-import { MemoryVault } from '../src/vault/MemoryVault.ts'
+import { TestOpfsVault } from './support/opfs.ts'
 import { Workspace } from '../src/workspace/workspace.ts'
 
 globalThis.document ??= {
@@ -29,9 +29,8 @@ class MemoryStorage {
 test('DailyNotesPlugin creates, reuses, and opens date-based notes', async () => {
   const storage = new MemoryStorage()
   const workspace = new Workspace(storage)
-  const app = new App(workspace)
-  const vault = new MemoryVault()
-  app.setVault(vault)
+  const vault = new TestOpfsVault()
+  const app = new App(workspace, vault)
   const manager = new PluginManager(
     app,
     storage,

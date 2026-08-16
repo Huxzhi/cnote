@@ -12,24 +12,22 @@ import {
   X,
 } from 'lucide'
 import { Menu } from '../components/Menu.ts'
-import { getDropRouter, type DropRouter } from '../drag/drag.ts'
+import type { DragManager } from '../drag/DragManager.ts'
 import {
   attachContentDropTarget,
   attachStripDropTarget,
   makeTabDraggable,
-  startSidebarResize,
-  startSplitResize,
-} from './drag.ts'
+} from './interactions.ts'
+import { startSidebarResize, startSplitResize } from './interactions.ts'
 import type {
   PaneNode,
   LeafNode,
   RegionKind,
-  RibbonAction,
   SidebarKind,
   SplitNode,
   TabsNode,
-  Workspace,
-} from './workspace.ts'
+} from './model.ts'
+import type { RibbonAction, Workspace } from './workspace.ts'
 
 function icon(node: IconNode): SVGElement {
   const el = createLucideElement(node)
@@ -42,9 +40,12 @@ function icon(node: IconNode): SVGElement {
 // 挂载 — 构建静态骨架，订阅 layout-change 做全量重渲染
 // =====================================================================
 
-export function mountLayout(ws: Workspace, container: HTMLElement): () => void {
+export function mountWorkspace(
+  ws: Workspace,
+  container: HTMLElement,
+  dragManager: DragManager,
+): () => void {
   container.innerHTML = ''
-  const dropRouter = getDropRouter(container.ownerDocument)
   const shell = div('workspace')
   // body = flex 的控制范围：ribbon / left / main / right 四个并排
   const bodyEl = div('workspace-body')
@@ -65,9 +66,9 @@ export function mountLayout(ws: Workspace, container: HTMLElement): () => void {
     const parts = change?.parts ?? 'all'
     const has = (p: string) => parts === 'all' || parts.includes(p)
     if (has('ribbon')) renderRibbon(ws, ribbonEl, switcher)
-    if (has('left')) renderRegion(dropRouter, ws, leftEl, 'left')
-    if (has('main')) renderRegion(dropRouter, ws, mainEl, 'main')
-    if (has('right')) renderRegion(dropRouter, ws, rightEl, 'right')
+    if (has('left')) renderRegion(dragManager, ws, leftEl, 'left')
+    if (has('main')) renderRegion(dragManager, ws, mainEl, 'main')
+    if (has('right')) renderRegion(dragManager, ws, rightEl, 'right')
     if (has('statusbar')) renderStatusBar(ws, statusEl)
     switcher.render()
   }
@@ -151,7 +152,7 @@ function renderRibbon(
 // =====================================================================
 
 function renderRegion(
-  dropRouter: DropRouter,
+  dragManager: DragManager,
   ws: Workspace,
   root: HTMLElement,
   kind: RegionKind,
@@ -165,7 +166,13 @@ function renderRegion(
   const body = div('workspace-region__body')
   // 右侧栏折叠钮放在主区最右上角那个 tab 组的标签条末端（对齐 Obsidian）
   const topRightTabsId = kind === 'main' ? findTopRightTabsId(state.root) : null
-  const pane = renderPane(dropRouter, ws, kind, state.root, topRightTabsId)
+  const pane = renderPane(
+    dragManager,
+    ws,
+    kind,
+    state.root,
+    topRightTabsId,
+  )
   pane.classList.add('pane-split__child')
   pane.style.flexBasis = '100%'
   const tree = div('pane-tree')
@@ -197,19 +204,19 @@ function findTopRightTabsId(node: PaneNode): string {
 // =====================================================================
 
 function renderPane(
-  dropRouter: DropRouter,
+  dragManager: DragManager,
   ws: Workspace,
   kind: RegionKind,
   node: PaneNode,
   topRightTabsId: string | null,
 ): HTMLElement {
   return node.type === 'split'
-    ? renderSplit(dropRouter, ws, kind, node, topRightTabsId)
-    : renderTabs(dropRouter, ws, node, node.id === topRightTabsId)
+    ? renderSplit(dragManager, ws, kind, node, topRightTabsId)
+    : renderTabs(dragManager, ws, node, node.id === topRightTabsId)
 }
 
 function renderSplit(
-  dropRouter: DropRouter,
+  dragManager: DragManager,
   ws: Workspace,
   kind: RegionKind,
   node: SplitNode,
@@ -217,7 +224,13 @@ function renderSplit(
 ): HTMLElement {
   const el = div(`pane-split pane-split--${node.direction}`)
   node.children.forEach((child, index) => {
-    const childEl = renderPane(dropRouter, ws, kind, child, topRightTabsId)
+    const childEl = renderPane(
+      dragManager,
+      ws,
+      kind,
+      child,
+      topRightTabsId,
+    )
     childEl.classList.add('pane-split__child')
     childEl.style.flexBasis = `${node.sizes[index] * 100}%`
     el.appendChild(childEl)
@@ -235,7 +248,7 @@ function renderSplit(
 }
 
 function renderTabs(
-  dropRouter: DropRouter,
+  dragManager: DragManager,
   ws: Workspace,
   node: TabsNode,
   showRightToggle: boolean,
@@ -247,11 +260,11 @@ function renderTabs(
 
   for (const leaf of node.children) {
     const tabEl = createTab(ws, leaf, leaf.id === node.activeId)
-    makeTabDraggable(tabEl, leaf.id)
+    makeTabDraggable(dragManager, tabEl, leaf.id)
     strip.appendChild(tabEl)
   }
 
-  attachStripDropTarget(dropRouter, ws, strip, node)
+  attachStripDropTarget(dragManager, ws, strip, node)
 
   const addBtn = document.createElement('button')
   addBtn.type = 'button'
@@ -289,7 +302,7 @@ function renderTabs(
     content.textContent = '没有打开的标签页'
   }
 
-  attachContentDropTarget(dropRouter, ws, content, node)
+  attachContentDropTarget(dragManager, ws, content, node)
 
   bar.prepend(strip)
   container.append(bar, content)

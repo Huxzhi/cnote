@@ -2,22 +2,22 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   acknowledgeDeviceSyncOutbox,
-  readDeviceMetadata,
+  acknowledgeDeviceEntryChanges,
+  IndexedEntryDatabase,
+  readDeviceEntries,
+  readDeviceEntryChanges,
   readDeviceSyncOutbox,
+  replaceDeviceEntries,
   upsertDeviceSyncOutbox,
-} from '../src/cache/deviceCache.ts'
+} from '../src/lib/db/index.ts'
 import { MetadataCache } from '../src/metadata/metadataCache.ts'
-import { planFileSync } from '../src/sync/fileSync.ts'
+import { planFileSync, type SyncFileEntry } from '../src/sync/fileSync.ts'
 import { SyncEngine } from '../src/sync/SyncEngine.ts'
-import {
-  PortableIndexStore,
-  type PortableFileEntry,
-  type PortableMetadataEntry,
-} from '../src/sync/portableIndex.ts'
 import { scanVaultForSync } from '../src/sync/scanVault.ts'
-import { MemoryVault } from '../src/vault/MemoryVault.ts'
-import { VaultIndex } from '../src/vault/VaultIndex.ts'
-import { getVaultRecordStore } from '../src/vault/VaultRecordStore.ts'
+import { TestOpfsVault } from './support/opfs.ts'
+import { VaultIndex } from '../src/vault/index/VaultIndex.ts'
+import { DatabaseArchive } from '../src/lib/db/DatabaseArchive.ts'
+import { getPathEntryStore } from '../src/lib/db/PathEntryStore.ts'
 
 const HASH_A = 'a'.repeat(64)
 const HASH_B = 'b'.repeat(64)
@@ -50,17 +50,91 @@ test('device outbox coalesces paths and only acknowledges the published revision
   assert.deepEqual(await readDeviceSyncOutbox(vaultKey), [])
 })
 
-class CountingBinaryVault extends MemoryVault {
+test('metadata changes use an archive journal independent from sync state', async () => {
+  const vaultKey = `test-archive-metadata-${Date.now()}-${Math.random()}`
+  const value = {
+    contentHash: HASH_A,
+    frontmatter: {},
+    aliases: [],
+    links: [],
+    tags: ['first'],
+    lists: [],
+  }
+  await replaceDeviceEntries(vaultKey, 'metadata', new Map([[HASH_A, value]]))
+  const first = await readDeviceEntryChanges(vaultKey)
+  assert.deepEqual(
+    first.map((record) => [record.collection, record.key, record.operation]),
+    [['metadata', HASH_A, 'set']],
+  )
+  await acknowledgeDeviceEntryChanges(vaultKey, first)
+
+  await replaceDeviceEntries(vaultKey, 'metadata', new Map([[HASH_A, value]]))
+  assert.deepEqual(await readDeviceEntryChanges(vaultKey), [])
+
+  await replaceDeviceEntries(vaultKey, 'metadata', new Map([
+    [HASH_A, { ...value, tags: ['changed'] }],
+  ]))
+  const changed = await readDeviceEntryChanges(vaultKey)
+  assert.equal(changed[0].collection, 'metadata')
+  assert.equal(changed[0].key, HASH_A)
+})
+
+test('named database collections are isolated maps and journal only changed keys', async () => {
+  const vaultKey = `test-named-entries-${Date.now()}-${Math.random()}`
+  const database = new IndexedEntryDatabase(vaultKey)
+  const paths = new Map([
+    ['A.md', { name: 'A.md' }],
+    ['folder/B.md', { name: 'B.md' }],
+  ])
+  const metadata = new Map([
+    [HASH_A, { tags: ['one'] }],
+  ])
+
+  await database.save('path', paths)
+  await database.save('metadata', metadata)
+
+  assert.deepEqual(await database.read('path'), paths)
+  assert.deepEqual(await database.read('metadata'), metadata)
+  assert.deepEqual(
+    (await database.changes()).map((change) => [
+      change.collection,
+      change.key,
+      change.operation,
+    ]),
+    [
+      ['metadata', HASH_A, 'set'],
+      ['path', 'A.md', 'set'],
+      ['path', 'folder/B.md', 'set'],
+    ],
+  )
+})
+
+class CountingBinaryVault extends TestOpfsVault {
   binaryReads: string[] = []
 
   override async readBinary(path: string): Promise<Uint8Array> {
-    this.binaryReads.push(path)
+    if (path !== '.cnote' && !path.startsWith('.cnote/'))
+      this.binaryReads.push(path)
     return super.readBinary(path)
   }
 }
 
 class RevisionVault extends CountingBinaryVault {
   revision = 'revision-1'
+
+  override async scanAll(options) {
+    const batches = await super.scanAll(options)
+    return batches.map((batch) => ({
+      ...batch,
+      entries: batch.entries.map((entry) =>
+        entry.kind === 'file'
+          ? {
+              ...entry,
+              stat: { ...entry.stat, sourceRevision: this.revision },
+            }
+          : entry),
+    }))
+  }
 
   override async stat(path: string) {
     const stat = await super.stat(path)
@@ -70,122 +144,20 @@ class RevisionVault extends CountingBinaryVault {
   }
 }
 
-test('PortableIndexStore publishes an immutable checkpoint followed by a delta', async () => {
-  const vault = new MemoryVault()
-  const store = new PortableIndexStore(vault)
-  const files: PortableFileEntry[] = [
-    {
-      path: 'A.md',
-      name: 'A.md',
-      kind: 'file',
-      mtime: 1,
-      size: 3,
-      contentHash: HASH_A,
-    },
-  ]
-  const metadata: PortableMetadataEntry[] = [
-    {
-      path: 'A.md',
-      contentHash: HASH_A,
-      frontmatter: {},
-      aliases: [],
-      links: [],
-      tags: [],
-      lists: [],
-    },
-  ]
+class LoggingBinaryVault extends TestOpfsVault {
+  binaryWrites: string[] = []
 
-  const first = await store.publishSnapshot(files, metadata)
-  assert.equal(first.head.generation, 1)
-  assert.deepEqual(first.head.deltas, [])
-  assert.equal(first.records[0].metadata?.aliases.length, 0)
-
-  const second = await store.publishSnapshot(
-    [{ ...files[0], size: 4, contentHash: HASH_B }],
-    [{ ...metadata[0], contentHash: HASH_B }],
-  )
-  assert.equal(second.head.generation, 2)
-  assert.equal(second.head.checkpoint, first.head.checkpoint)
-  assert.equal(second.head.deltas.length, 1)
-  const delta = JSON.parse(await vault.read(
-    `.cnote/index/deltas/${second.head.deltas[0]}.json`,
-  ))
-  assert.deepEqual(delta.changes.map((change) => change.path), ['A.md'])
-
-  const restored = await store.load()
-  assert.deepEqual(restored?.files, second.files)
-  assert.deepEqual(restored?.metadata, second.metadata)
-})
-
-test('PortableIndexStore rebases local changes when HEAD advances', async () => {
-  const vault = new MemoryVault()
-  const store = new PortableIndexStore(vault)
-  const file = (path, contentHash) => ({
-    path, name: path, kind: 'file', mtime: 1, size: 1, contentHash,
-  })
-  const first = await store.publishSnapshot([file('A.md', HASH_A)], [])
-  await store.publishSnapshot([
-    file('A.md', HASH_A),
-    file('from-new-head.md', HASH_A),
-  ], [])
-
-  const local = {
-    ...first.records[0],
-    size: 2,
-    contentHash: HASH_B,
-    recordHash: HASH_B,
+  override async writeBinary(path: string, content: Uint8Array): Promise<void> {
+    this.binaryWrites.push(path)
+    await super.writeBinary(path, content)
   }
-  const merged = await store.publishDelta(
-    [{ type: 'set', path: 'A.md', value: local }],
-    [local],
-  )
-
-  assert.deepEqual(
-    merged.records.map((record) => record.path),
-    ['A.md', 'from-new-head.md'],
-  )
-  assert.equal(
-    merged.records.find((record) => record.path === 'A.md').contentHash,
-    HASH_B,
-  )
-})
-
-test('portable import splits path records and content-addressed metadata', async () => {
-  const vault = new MemoryVault({ 'A.md': '# A' })
-  const files = await scanVaultForSync(vault)
-  const contentHash = files[0].contentHash
-  assert.ok(contentHash)
-  await new PortableIndexStore(vault).publishSnapshot(files, [{
-    path: 'A.md',
-    contentHash,
-    frontmatter: {},
-    aliases: [],
-    links: [],
-    tags: ['portable'],
-    lists: [],
-  }])
-
-  const index = new VaultIndex()
-  const metadata = new MetadataCache(index)
-  index.setVault(vault)
-  metadata.setVault(vault)
-  await metadata.rebuild()
-  await metadata.flush()
-
-  const record = (await getVaultRecordStore(vault.cacheKey).load()).records[0]
-  assert.equal('metadata' in record, false)
-  assert.deepEqual(metadata.getFileCache('A.md')?.tags, ['portable'])
-  assert.equal((await readDeviceMetadata(vault.cacheKey)).length, 1)
-
-  metadata.dispose()
-  index.dispose()
-})
+}
 
 test('file sync planning uses a three-way base and preserves first-contact conflicts', () => {
   const entry = (
     path: string,
     contentHash: string,
-  ): PortableFileEntry => ({
+  ): SyncFileEntry => ({
     path,
     name: path,
     kind: 'file',
@@ -224,59 +196,6 @@ test('file sync planning uses a three-way base and preserves first-contact confl
   )
 })
 
-test('PortableIndexStore rejects a HEAD whose chain tip is invalid', async () => {
-  const vault = new MemoryVault()
-  const store = new PortableIndexStore(vault)
-  await store.publishSnapshot(
-    [{
-      path: 'A.md',
-      name: 'A.md',
-      kind: 'file',
-      mtime: 1,
-      size: 1,
-      contentHash: HASH_A,
-    }],
-    [],
-  )
-  const head = JSON.parse(await vault.read('.cnote/index/HEAD.json'))
-  head.head = HASH_B
-  await vault.write('.cnote/index/HEAD.json', JSON.stringify(head))
-
-  assert.equal(await store.load(), null)
-})
-
-test('PortableIndexStore replaces an invalid HEAD with a current checkpoint', async () => {
-  const vault = new MemoryVault()
-  const store = new PortableIndexStore(vault)
-  const files = [{
-    path: 'A.md',
-    name: 'A.md',
-    kind: 'file',
-    mtime: 1,
-    size: 1,
-    contentHash: HASH_A,
-  }]
-  const previous = await store.publishSnapshot(files, [])
-  await vault.write('.cnote/index/HEAD.json', JSON.stringify({
-    version: 999,
-    generation: 7,
-    head: HASH_A,
-    checkpoint: HASH_A,
-    deltas: [],
-  }))
-
-  const reset = await store.publishSnapshot([{ ...files[0], size: 2 }], [])
-  assert.equal(reset.head.version, 1)
-  assert.equal(reset.head.generation, 1)
-  assert.deepEqual(reset.head.deltas, [])
-  assert.equal(
-    await vault.stat(
-      `.cnote/index/checkpoints/${previous.head.checkpoint}.json`,
-    ),
-    null,
-  )
-})
-
 test('remote scans reuse native revisions and rehash when an ETag-like value changes', async () => {
   const vault = new RevisionVault({ 'asset.bin': 'same-size' })
   const first = await scanVaultForSync(vault)
@@ -291,7 +210,7 @@ test('remote scans reuse native revisions and rehash when an ETag-like value cha
   assert.deepEqual(vault.binaryReads, ['asset.bin'])
 })
 
-test('SyncEngine hashes only files whose VaultIndex identity became dirty', async () => {
+test('Vault exports IndexedDB path and metadata through its database API', async () => {
   const vault = new CountingBinaryVault({
     'A.md': '# A',
     'asset.bin': 'first',
@@ -299,54 +218,51 @@ test('SyncEngine hashes only files whose VaultIndex identity became dirty', asyn
   const index = new VaultIndex()
   const metadata = new MetadataCache(index)
   index.setVault(vault)
+  vault.attachIndex(index)
   metadata.setVault(vault)
-  const engine = new SyncEngine(index, metadata)
-  engine.setVault(vault)
+  const archive = new DatabaseArchive(vault, index, metadata)
+  await index.whenSettled()
+  await metadata.rebuild()
 
-  const first = await engine.sync()
+  const first = await archive.exportDatabase()
   assert.equal(first.generation, 1)
   assert.ok(index.getContentHash('A.md'))
-  assert.ok(index.getContentHash('asset.bin'))
-  assert.deepEqual(vault.binaryReads, ['asset.bin'])
 
-  vault.binaryReads.length = 0
-  const unchanged = await engine.sync()
+  const unchanged = await archive.exportDatabase()
   assert.equal(unchanged.generation, 1)
-  assert.deepEqual(vault.binaryReads, [])
 
   await vault.writeBinary('asset.bin', new TextEncoder().encode('other'))
-  const changed = await engine.sync()
+  await index.refreshPath('asset.bin')
+  const changed = await archive.exportDatabase()
   assert.equal(changed.generation, 2)
-  assert.deepEqual(changed.changedPaths, ['asset.bin'])
-  assert.deepEqual(vault.binaryReads, ['asset.bin'])
 
-  const portable = await new PortableIndexStore(vault).load()
-  const deviceRecord = (await getVaultRecordStore(vault.cacheKey).load())
+  const head = JSON.parse(await vault.read(
+    '.cnote/index/database/HEAD.json',
+  ))
+  const checkpoint = JSON.parse(await vault.read(
+    `.cnote/index/database/checkpoints/${head.checkpoint}.json`,
+  ))
+  const deviceRecord = (await getPathEntryStore(vault.cacheKey).load())
     .records.find((entry) => entry.path === 'A.md')
   assert.ok(deviceRecord)
   assert.equal('metadata' in deviceRecord, false)
-  assert.equal((await readDeviceMetadata(vault.cacheKey)).length, 1)
-  assert.ok(portable?.records.find((entry) => entry.path === 'A.md')?.metadata)
-  assert.equal(
-    portable?.files.find((entry) => entry.path === 'asset.bin')?.contentHash,
-    index.getContentHash('asset.bin'),
-  )
+  assert.equal((await readDeviceEntries(vault.cacheKey, 'metadata')).size, 1)
+  assert.ok(checkpoint.entries.some((entry) =>
+    entry.collection === 'path' && entry.key === 'A.md'))
+  assert.ok(checkpoint.entries.some((entry) =>
+    entry.collection === 'metadata'))
 
-  engine.dispose()
+  vault.detachIndex()
   metadata.dispose()
   index.dispose()
 })
 
 test('SyncEngine reconciles a working Vault with a remote Vault incrementally', async () => {
-  const local = new MemoryVault({ 'local.md': '# Local' })
-  const remote = new MemoryVault({ 'remote.md': '# Remote' })
-  const index = new VaultIndex()
-  const metadata = new MetadataCache(index)
-  index.setVault(local)
-  metadata.setVault(local)
-  const engine = new SyncEngine(index, metadata)
+  const local = new TestOpfsVault({ 'local.md': '# Local' })
+  const remote = new TestOpfsVault({ 'remote.md': '# Remote' })
+  const engine = new SyncEngine()
   engine.setVault(local)
-  engine.setTarget({ id: 'memory://remote', vault: remote })
+  engine.setTarget({ id: 'memory://remote', remote })
 
   const first = await engine.sync()
   assert.equal(first.uploaded, 1)
@@ -354,7 +270,6 @@ test('SyncEngine reconciles a working Vault with a remote Vault incrementally', 
   assert.equal(first.conflicts.length, 0)
   assert.equal(await remote.read('local.md'), '# Local')
   assert.equal(await local.read('remote.md'), '# Remote')
-  assert.ok(await remote.stat('.cnote/index/HEAD.json'))
   assert.equal(await local.stat('.cnote/cache'), null)
 
   await local.remove('remote.md')
@@ -374,12 +289,28 @@ test('SyncEngine reconciles a working Vault with a remote Vault incrementally', 
   )
 
   engine.dispose()
-  metadata.dispose()
-  index.dispose()
 })
 
-test('MemoryVault binary writes preserve bytes and report byte size', async () => {
-  const vault = new MemoryVault()
+test('SyncEngine transfers immutable archive objects before HEAD', async () => {
+  const local = new TestOpfsVault({
+    '.cnote/index/database/deltas/object.json': 'delta',
+    '.cnote/index/database/HEAD.json': 'head',
+  })
+  const remote = new LoggingBinaryVault()
+  const engine = new SyncEngine()
+  engine.setVault(local)
+  engine.setTarget({ id: 'memory://archive-order', remote })
+
+  await engine.sync()
+  assert.deepEqual(remote.binaryWrites, [
+    '.cnote/index/database/deltas/object.json',
+    '.cnote/index/database/HEAD.json',
+  ])
+  engine.dispose()
+})
+
+test('OpfsVault binary writes preserve bytes and report byte size', async () => {
+  const vault = new TestOpfsVault()
   const bytes = new Uint8Array([0, 255, 1, 128])
   await vault.writeBinary('asset.bin', bytes)
   bytes[0] = 99

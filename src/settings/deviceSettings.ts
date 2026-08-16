@@ -1,4 +1,4 @@
-import type { StorageLike } from '../workspace/workspace.ts'
+import type { StorageLike } from '../workspace/model.ts'
 
 export const DEVICE_SETTINGS_STORAGE_KEY = 'cnote:device-settings'
 

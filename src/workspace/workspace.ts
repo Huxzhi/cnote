@@ -4,516 +4,50 @@ import type { Menu } from '../components/Menu.ts'
 import type { ViewCachePolicy, ViewState } from '../components/View.ts'
 import { View } from '../components/View.ts'
 import { Events } from '../events.ts'
-import { mountLayout } from './layout.ts'
-
-// =====================================================================
-// 树模型（纯函数）— split / tabs / leaf 递归布局树，不含任何 DOM
-// =====================================================================
-
-export type Direction = 'horizontal' | 'vertical'
-export type Edge = 'top' | 'bottom' | 'left' | 'right'
-
-export interface LeafNode {
-  id: string
-  type: 'leaf'
-  view: ViewState
-  pinned?: boolean
-  group?: string
-}
-
-export interface TabsNode {
-  id: string
-  type: 'tabs'
-  children: LeafNode[]
-  activeId: string
-}
-
-export interface SplitNode {
-  id: string
-  type: 'split'
-  direction: Direction
-  children: PaneNode[]
-  sizes: number[]
-}
-
-export type PaneNode = SplitNode | TabsNode
-
-export function createLeaf(view: ViewState): LeafNode {
-  return { id: crypto.randomUUID(), type: 'leaf', view: { ...view } }
-}
-
-export function createTabs(leaves: LeafNode[]): TabsNode {
-  return {
-    id: crypto.randomUUID(),
-    type: 'tabs',
-    children: leaves,
-    activeId: leaves[0]?.id ?? '',
-  }
-}
-
-export function createSplit(
-  direction: Direction,
-  children: PaneNode[],
-): SplitNode {
-  const count = children.length
-  return {
-    id: crypto.randomUUID(),
-    type: 'split',
-    direction,
-    children,
-    sizes: children.map(() => 1 / count),
-  }
-}
-
-export function findTabsNode(root: PaneNode, tabsId: string): TabsNode | null {
-  if (root.type === 'tabs') return root.id === tabsId ? root : null
-  for (const child of root.children) {
-    const found = findTabsNode(child, tabsId)
-    if (found) return found
-  }
-  return null
-}
-
-export function findLeafOwner(root: PaneNode, leafId: string): TabsNode | null {
-  if (root.type === 'tabs') {
-    return root.children.some((leaf) => leaf.id === leafId) ? root : null
-  }
-  for (const child of root.children) {
-    const found = findLeafOwner(child, leafId)
-    if (found) return found
-  }
-  return null
-}
-
-export function findLeaf(root: PaneNode, leafId: string): LeafNode | null {
-  const owner = findLeafOwner(root, leafId)
-  return owner
-    ? (owner.children.find((leaf) => leaf.id === leafId) ?? null)
-    : null
-}
-
-// Splits are never empty (removal prunes them), so depth-first descent
-// always terminates at a tabs node.
-export function findFirstTabs(root: PaneNode): TabsNode {
-  return root.type === 'tabs' ? root : findFirstTabs(root.children[0])
-}
-
-export function removeLeaf(root: PaneNode, leafId: string): PaneNode | null {
-  if (root.type === 'tabs') {
-    const children = root.children.filter((leaf) => leaf.id !== leafId)
-    if (children.length === 0) return null
-    const activeId = root.activeId === leafId ? children[0].id : root.activeId
-    return { ...root, children, activeId }
-  }
-  const newChildren: PaneNode[] = []
-  const newSizes: number[] = []
-  root.children.forEach((child, i) => {
-    const result = removeLeaf(child, leafId)
-    if (result) {
-      newChildren.push(result)
-      newSizes.push(root.sizes[i])
-    }
-  })
-  if (newChildren.length === 0) return null
-  if (newChildren.length === 1) return newChildren[0]
-  const total = newSizes.reduce((a, b) => a + b, 0)
-  return {
-    ...root,
-    children: newChildren,
-    sizes: newSizes.map((s) => s / total),
-  }
-}
-
-export function insertLeafIntoTabs(
-  root: PaneNode,
-  tabsId: string,
-  leaf: LeafNode,
-  index: number,
-): PaneNode {
-  if (root.type === 'tabs') {
-    if (root.id !== tabsId) return root
-    const children = [...root.children]
-    children.splice(index, 0, leaf)
-    return { ...root, children, activeId: leaf.id }
-  }
-  return {
-    ...root,
-    children: root.children.map((child) =>
-      insertLeafIntoTabs(child, tabsId, leaf, index),
-    ),
-  }
-}
-
-export function splitTabs(
-  root: PaneNode,
-  targetTabsId: string,
-  edge: Edge,
-  leaf: LeafNode,
-): PaneNode {
-  if (root.type === 'tabs') {
-    if (root.id !== targetTabsId) return root
-    const direction: Direction =
-      edge === 'left' || edge === 'right' ? 'horizontal' : 'vertical'
-    const newTabs = createTabs([leaf])
-    const first = edge === 'left' || edge === 'top'
-    const children = first ? [newTabs, root] : [root, newTabs]
-    return createSplit(direction, children)
-  }
-  return {
-    ...root,
-    children: root.children.map((child) =>
-      splitTabs(child, targetTabsId, edge, leaf),
-    ),
-  }
-}
-
-export function reorderTab(
-  root: PaneNode,
-  tabsId: string,
-  leafId: string,
-  toIndex: number,
-): PaneNode {
-  if (root.type === 'tabs') {
-    if (root.id !== tabsId) return root
-    const fromIndex = root.children.findIndex((leaf) => leaf.id === leafId)
-    if (fromIndex === -1) return root
-    const children = [...root.children]
-    const [moved] = children.splice(fromIndex, 1)
-    const adjustedIndex = toIndex > fromIndex ? toIndex - 1 : toIndex
-    children.splice(adjustedIndex, 0, moved)
-    return { ...root, children }
-  }
-  return {
-    ...root,
-    children: root.children.map((child) =>
-      reorderTab(child, tabsId, leafId, toIndex),
-    ),
-  }
-}
-
-export function resizeSplit(
-  root: PaneNode,
-  splitId: string,
-  sizes: number[],
-): PaneNode {
-  if (root.type === 'split') {
-    if (root.id === splitId) return { ...root, sizes }
-    return {
-      ...root,
-      children: root.children.map((child) =>
-        resizeSplit(child, splitId, sizes),
-      ),
-    }
-  }
-  return root
-}
-
-export function activateTab(
-  root: PaneNode,
-  tabsId: string,
-  leafId: string,
-): PaneNode {
-  if (root.type === 'tabs') {
-    if (root.id !== tabsId) return root
-    return { ...root, activeId: leafId }
-  }
-  return {
-    ...root,
-    children: root.children.map((child) => activateTab(child, tabsId, leafId)),
-  }
-}
-
-export function collectLeaves(root: PaneNode): LeafNode[] {
-  if (root.type === 'tabs') return [...root.children]
-  return root.children.flatMap((child) => collectLeaves(child))
-}
-
-export function collectActiveLeafIds(root: PaneNode): string[] {
-  if (root.type === 'tabs') return root.activeId ? [root.activeId] : []
-  return root.children.flatMap((child) => collectActiveLeafIds(child))
-}
-
-export function updateLeaf(
-  root: PaneNode,
-  leafId: string,
-  patch: Partial<ViewState>,
-): PaneNode {
-  if (root.type === 'tabs') {
-    return {
-      ...root,
-      children: root.children.map((leaf) =>
-        leaf.id === leafId
-          ? { ...leaf, view: { ...leaf.view, ...patch } }
-          : leaf,
-      ),
-    }
-  }
-  return {
-    ...root,
-    children: root.children.map((child) => updateLeaf(child, leafId, patch)),
-  }
-}
-
-export function updateLeafMeta(
-  root: PaneNode,
-  leafId: string,
-  patch: Pick<LeafNode, 'pinned' | 'group'>,
-): PaneNode {
-  if (root.type === 'tabs') {
-    return {
-      ...root,
-      children: root.children.map((leaf) =>
-        leaf.id === leafId ? { ...leaf, ...patch } : leaf,
-      ),
-    }
-  }
-  return {
-    ...root,
-    children: root.children.map((child) =>
-      updateLeafMeta(child, leafId, patch),
-    ),
-  }
-}
-
-// =====================================================================
-// 持久化 — RootState 结构、校验、localStorage 读写、工作区 CRUD（纯函数）
-// =====================================================================
-
-export interface RegionState {
-  root: PaneNode
-  width: number
-  collapsed: boolean
-}
-
-export interface RibbonState {
-  hiddenItems: Record<string, boolean>
-}
-
-export interface StoredWorkspace {
-  main: RegionState
-  left: RegionState
-  right: RegionState
-  ribbon: RibbonState
-  mtime: number
-}
-
-export interface RootState {
-  workspaces: Record<string, StoredWorkspace>
-  active: string
-}
-
-export interface StorageLike {
-  getItem(key: string): string | null
-  setItem(key: string, value: string): void
-}
-
-export const STORAGE_KEY = 'cnote:workspace'
-export const SIDEBAR_MIN_WIDTH = 200
-export const SIDEBAR_MAX_WIDTH = 600
-export const DEFAULT_WORKSPACE_NAME = 'default'
-export const PLACEHOLDER_VIEW_TYPE = 'placeholder'
-
-export function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max)
-}
-
-function placeholderLeaf(title: string): LeafNode {
-  return createLeaf({ type: PLACEHOLDER_VIEW_TYPE, title, state: null })
-}
-
-function createPlaceholderTabs(): TabsNode {
-  return createTabs([placeholderLeaf('Untitled')])
-}
-
-function buildDefaultRegion(titles: string[], width: number): RegionState {
-  return {
-    root: createTabs(titles.map(placeholderLeaf)),
-    width,
-    collapsed: false,
-  }
-}
-
-function buildDefaultWorkspace(): StoredWorkspace {
-  return {
-    left: buildDefaultRegion(['Files', 'Search'], 300),
-    right: buildDefaultRegion(['Outline', 'Backlinks'], 300),
-    main: buildDefaultRegion(['Untitled'], 0),
-    ribbon: { hiddenItems: {} },
-    mtime: 0,
-  }
-}
-
-export function buildDefaultRootState(): RootState {
-  return {
-    workspaces: { [DEFAULT_WORKSPACE_NAME]: buildDefaultWorkspace() },
-    active: DEFAULT_WORKSPACE_NAME,
-  }
-}
-
-function isLeafNode(value: unknown): value is LeafNode {
-  if (typeof value !== 'object' || value === null) return false
-  const v = value as Record<string, unknown>
-  if (typeof v.id !== 'string' || v.type !== 'leaf') return false
-  if (typeof v.view !== 'object' || v.view === null) return false
-  const view = v.view as Record<string, unknown>
-  return (
-    typeof view.type === 'string' &&
-    typeof view.title === 'string' &&
-    (v.pinned === undefined || typeof v.pinned === 'boolean') &&
-    (v.group === undefined || typeof v.group === 'string')
-  )
-}
-
-function isTabsNode(value: unknown): value is TabsNode {
-  if (typeof value !== 'object' || value === null) return false
-  const v = value as Record<string, unknown>
-  return (
-    v.type === 'tabs' &&
-    typeof v.id === 'string' &&
-    Array.isArray(v.children) &&
-    v.children.length > 0 &&
-    v.children.every(isLeafNode) &&
-    typeof v.activeId === 'string'
-  )
-}
-
-function isPaneNode(value: unknown): value is PaneNode {
-  if (typeof value !== 'object' || value === null) return false
-  const v = value as Record<string, unknown>
-  if (v.type === 'tabs') return isTabsNode(value)
-  if (v.type === 'split') {
-    return (
-      typeof v.id === 'string' &&
-      (v.direction === 'horizontal' || v.direction === 'vertical') &&
-      Array.isArray(v.children) &&
-      v.children.length > 0 &&
-      v.children.every(isPaneNode) &&
-      Array.isArray(v.sizes) &&
-      v.sizes.every((size) => typeof size === 'number')
-    )
-  }
-  return false
-}
-
-function isRegionState(value: unknown): value is RegionState {
-  if (typeof value !== 'object' || value === null) return false
-  const v = value as Record<string, unknown>
-  return (
-    isPaneNode(v.root) &&
-    typeof v.width === 'number' &&
-    typeof v.collapsed === 'boolean'
-  )
-}
-
-function isStoredWorkspace(value: unknown): value is StoredWorkspace {
-  if (typeof value !== 'object' || value === null) return false
-  const v = value as Record<string, unknown>
-  const ribbon = v.ribbon as Record<string, unknown> | null
-  return (
-    isRegionState(v.main) &&
-    isRegionState(v.left) &&
-    isRegionState(v.right) &&
-    typeof ribbon === 'object' &&
-    ribbon !== null &&
-    typeof ribbon.hiddenItems === 'object' &&
-    typeof v.mtime === 'number'
-  )
-}
-
-function isRootState(value: unknown): value is RootState {
-  if (typeof value !== 'object' || value === null) return false
-  const v = value as Record<string, unknown>
-  if (
-    typeof v.active !== 'string' ||
-    typeof v.workspaces !== 'object' ||
-    v.workspaces === null
-  ) {
-    return false
-  }
-  const workspaces = v.workspaces as Record<string, unknown>
-  const names = Object.keys(workspaces)
-  if (names.length === 0 || !names.includes(v.active)) return false
-  return names.every((name) => isStoredWorkspace(workspaces[name]))
-}
-
-export function loadState(storage: StorageLike): RootState {
-  try {
-    const raw = storage.getItem(STORAGE_KEY)
-    if (!raw) return buildDefaultRootState()
-    const parsed: unknown = JSON.parse(raw)
-    return isRootState(parsed) ? parsed : buildDefaultRootState()
-  } catch {
-    return buildDefaultRootState()
-  }
-}
-
-export function saveState(storage: StorageLike, state: RootState): void {
-  try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(state))
-  } catch {
-    // ignore write failures (e.g. private-browsing storage quota)
-  }
-}
-
-export function getActiveWorkspace(root: RootState): StoredWorkspace {
-  return root.workspaces[root.active]
-}
-
-export function activateWorkspaceState(
-  root: RootState,
-  name: string,
-): RootState {
-  if (!(name in root.workspaces)) {
-    throw new Error(`Workspace "${name}" does not exist`)
-  }
-  return { ...root, active: name }
-}
-
-export function addWorkspaceState(root: RootState, name: string): RootState {
-  if (!name || name in root.workspaces) {
-    throw new Error(`Invalid or duplicate workspace name "${name}"`)
-  }
-  return {
-    workspaces: { ...root.workspaces, [name]: buildDefaultWorkspace() },
-    active: name,
-  }
-}
-
-export function removeWorkspaceState(root: RootState, name: string): RootState {
-  const names = Object.keys(root.workspaces)
-  if (names.length <= 1) {
-    throw new Error('Cannot delete the only remaining workspace')
-  }
-  if (!(name in root.workspaces)) {
-    throw new Error(`Workspace "${name}" does not exist`)
-  }
-  const workspaces = { ...root.workspaces }
-  delete workspaces[name]
-  const active =
-    root.active === name ? [...Object.keys(workspaces)].sort()[0] : root.active
-  return { workspaces, active }
-}
-
-// =====================================================================
-// Workspace — 单一 Store + 对外 API（视图注册表 / leaf 操作 / 事件）
-// =====================================================================
-
-export type RegionKind = 'left' | 'main' | 'right'
-export type SidebarKind = 'left' | 'right'
+import { basename, type VaultEntry } from '../vault/vault.ts'
+import {
+  activateTab,
+  activateWorkspaceState,
+  addWorkspaceState,
+  clamp,
+  collectActiveLeafIds,
+  collectLeaves,
+  createLeaf,
+  createPlaceholderTabs,
+  findFirstTabs,
+  findLeaf,
+  findLeafOwner,
+  findTabsNode,
+  getActiveWorkspace,
+  insertLeafIntoTabs,
+  loadState,
+  PLACEHOLDER_VIEW_TYPE,
+  removeLeaf,
+  removeWorkspaceState,
+  reorderTab,
+  resizeSplit,
+  saveState,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  splitTabs,
+  updateLeaf,
+  updateLeafMeta,
+  type CreateLeafOptions,
+  type CreateLeafTarget,
+  type Edge,
+  type LayoutChange,
+  type LayoutPart,
+  type LeafNode,
+  type RegionKind,
+  type RegionState,
+  type RootState,
+  type SidebarKind,
+  type StorageLike,
+  type TabsNode,
+} from './model.ts'
+import { WorkspaceLeaf } from './runtime.ts'
 
 export type ViewFactory = (leaf: WorkspaceLeaf) => View
-
-export interface CreateLeafOptions {
-  type: string
-  title: string
-  state?: unknown
-}
-
-export type CreateLeafTarget =
-  | { region: RegionKind }
-  | { split: Edge }
-  | { tabsId: string; index?: number }
-  | { tabsId: string; split: Edge }
 
 export interface RibbonAction {
   id: string
@@ -524,28 +58,18 @@ export interface RibbonAction {
   onClick: () => void
 }
 
-// layout-change 的变更范围：视图层据此只重渲染受影响的部分，
-// 折叠一个侧栏不会重建其余区域的 DOM。
-export type LayoutPart = RegionKind | 'ribbon' | 'statusbar'
-
-export interface LayoutChange {
-  parts: LayoutPart[] | 'all'
-}
-
 export type WorkspaceEvents = {
   'active-leaf-change': (leaf: WorkspaceLeaf | null) => void
   'file-open': (path: string, leaf: WorkspaceLeaf) => void
   'file-reveal': (path: string) => void
   'tab-menu': (menu: Menu, leaf: WorkspaceLeaf) => void
+  'file-menu': (menu: Menu, entry: VaultEntry) => void
   'layout-change': (change: LayoutChange) => void
 }
 
 export type LeafTarget = boolean | 'tab' | 'split'
+export type FileOpenTarget = LeafTarget | WorkspaceLeaf | CreateLeafTarget
 export type ViewRuntimeState = 'deferred' | 'active' | 'cached'
-export type LinkOpener = (
-  path: string,
-  leaf: WorkspaceLeaf,
-) => void | Promise<void>
 
 const REGION_KINDS: RegionKind[] = ['left', 'main', 'right']
 
@@ -554,6 +78,7 @@ export class Workspace extends Events<WorkspaceEvents> {
   private storage: StorageLike
   private root: RootState
   private factories = new Map<string, ViewFactory>()
+  private fileViewTypes = new Map<string, string>()
   private leaves = new Map<string, WorkspaceLeaf>()
   private activeViewIds = new Set<string>()
   private viewLastActive = new Map<string, number>()
@@ -567,7 +92,6 @@ export class Workspace extends Events<WorkspaceEvents> {
   private statusText = { left: '', right: '' }
   private ribbonActions: RibbonAction[] = []
   private activeLeafId: string | null = null
-  private linkOpener: LinkOpener | null = null
   private layoutReadyCallbacks = new Set<() => void>()
   private ephemeralStates = new Map<string, unknown>()
   layoutReady = false
@@ -609,6 +133,34 @@ export class Workspace extends Events<WorkspaceEvents> {
     this.commit(false)
   }
 
+  /** 注册文件扩展名对应的 Workspace View；优先匹配最长的复合扩展名。 */
+  registerFileViewType(extension: string, viewType: string): () => void {
+    const key = normalizeExtension(extension)
+    if (this.fileViewTypes.has(key)) {
+      throw new Error(`File extension "${key}" already registered`)
+    }
+    this.fileViewTypes.set(key, viewType)
+    return () => {
+      if (this.fileViewTypes.get(key) === viewType)
+        this.fileViewTypes.delete(key)
+    }
+  }
+
+  getFileViewType(path: string): string {
+    const name = basename(path).toLowerCase()
+    let bestMatch = ''
+    let viewType: string | null = null
+    for (const [extension, type] of this.fileViewTypes) {
+      if (
+        extension.length <= bestMatch.length ||
+        !name.endsWith(`.${extension}`)
+      ) continue
+      bestMatch = extension
+      viewType = type
+    }
+    return viewType ?? 'markdown'
+  }
+
   /** 注销视图类型：销毁该类型的所有实例，对应 leaf 退回占位；未注册则静默 */
   unregisterView(type: string): void {
     if (!this.factories.delete(type)) return
@@ -632,6 +184,7 @@ export class Workspace extends Events<WorkspaceEvents> {
       this.ribbonActions.splice(index, 1)
       this.commit(false, ['ribbon'])
     }
+
   }
 
   getRibbonActions(): readonly RibbonAction[] {
@@ -744,21 +297,28 @@ export class Workspace extends Events<WorkspaceEvents> {
     )
   }
 
-  /** 由 App 注入文件解析/打开实现，Workspace 本身不依赖 Vault。 */
-  setLinkOpener(opener: LinkOpener | null): void {
-    this.linkOpener = opener
-  }
-
-  async openLinkText(
-    linktext: string,
-    _sourcePath = '',
-    newLeaf: LeafTarget | WorkspaceLeaf = false,
+  /** 在指定或可复用的 leaf 中打开文件，并统一触发文件打开事件。 */
+  async openFile(
+    path: string,
+    target: FileOpenTarget = false,
   ): Promise<WorkspaceLeaf> {
-    if (!this.linkOpener) throw new Error('Workspace 尚未配置文件打开器')
-    const leaf =
-      newLeaf instanceof WorkspaceLeaf ? newLeaf : this.getLeaf(newLeaf)
-    await this.linkOpener(linktext, leaf)
-    this.trigger('file-open', linktext, leaf)
+    const type = this.getFileViewType(path)
+    const title = basename(path)
+    let leaf: WorkspaceLeaf
+    if (target instanceof WorkspaceLeaf) {
+      leaf = target
+    } else if (isCreateLeafTarget(target)) {
+      const id = this.createLeaf({ type, title, state: { path } }, target)
+      leaf = this.getOrCreateRuntimeLeaf(id)!
+    } else {
+      leaf = this.getLeaf(target)
+    }
+    leaf.navigate({
+      type,
+      title,
+      state: fileStateForLeaf(leaf, type, path),
+    })
+    this.trigger('file-open', path, leaf)
     return leaf
   }
 
@@ -1087,6 +647,11 @@ export class Workspace extends Events<WorkspaceEvents> {
     this.trigger('layout-change', change)
   }
 
+  /** 让可选插件向文件树右键菜单追加操作，而不让文件树依赖具体插件。 */
+  buildFileMenu(menu: Menu, entry: VaultEntry): void {
+    this.trigger('file-menu', menu, entry)
+  }
+
   private findInitialActiveLeafId(): string | null {
     const workspace = getActiveWorkspace(this.root)
     return findFirstTabs(workspace.main.root).activeId || null
@@ -1341,208 +906,32 @@ export class Workspace extends Events<WorkspaceEvents> {
   }
 }
 
-/** View 与 Workspace 布局树之间的受限运行时桥。 */
-export class WorkspaceLeaf {
-  readonly id: string
-  readonly workspace: Workspace
-  private container: HTMLElement | null = null
-  private viewInstance: View | null = null
-  private navigationBack: ViewState[] = []
-  private navigationForward: ViewState[] = []
-
-  constructor(workspace: Workspace, id: string) {
-    this.workspace = workspace
-    this.id = id
-  }
-
-  get app(): App {
-    return this.workspace.app
-  }
-
-  get containerEl(): HTMLElement {
-    if (this.container) return this.container
-    const container = document.createElement('div')
-    container.className = 'workspace-leaf-content'
-    container.dataset.leafId = this.id
-    container.setAttribute('role', 'tabpanel')
-    this.container = container
-    return container
-  }
-
-  get view(): View | null {
-    return this.viewInstance
-  }
-
-  /** 仅由 Workspace 管理 View 生命周期。 */
-  setView(view: View | null): void {
-    this.viewInstance = view
-    if (this.container) this.container.replaceChildren(
-      ...(view ? [view.containerEl] : []),
-    )
-  }
-
-  getViewType(): string | null {
-    return this.workspace.getLeafById(this.id)?.view.type ?? null
-  }
-
-  getViewState(): ViewState | null {
-    return this.workspace.getLeafById(this.id)?.view ?? null
-  }
-
-  getTitle(): string {
-    return this.workspace.getLeafById(this.id)?.view.title ?? ''
-  }
-
-  setViewState(viewState: ViewState): void {
-    this.workspace.updateLeafView(this.id, viewState)
-  }
-
-  /** 在当前 leaf 中打开新内容，并记录可前进/后退的文件历史。 */
-  navigate(viewState: ViewState): void {
-    const current = this.getViewState()
-    if (current && sameViewState(current, viewState)) return
-    if (current && filePathOfViewState(current) !== null) {
-      this.navigationBack.push(current)
-      if (this.navigationBack.length > 100) this.navigationBack.shift()
-    }
-    this.navigationForward = []
-    this.setViewState(viewState)
-  }
-
-  canGoBack(): boolean {
-    return this.navigationBack.length > 0
-  }
-
-  canGoForward(): boolean {
-    return this.navigationForward.length > 0
-  }
-
-  goBack(): boolean {
-    const previous = this.navigationBack.pop()
-    const current = this.getViewState()
-    if (!previous || !current) return false
-    this.navigationForward.push(current)
-    this.setViewState(previous)
-    return true
-  }
-
-  goForward(): boolean {
-    const next = this.navigationForward.pop()
-    const current = this.getViewState()
-    if (!next || !current) return false
-    this.navigationBack.push(current)
-    this.setViewState(next)
-    return true
-  }
-
-  /** 保存当前 View 自己解释的数据，不改变 type 和 title。 */
-  getViewData(): unknown {
-    return this.workspace.getLeafById(this.id)?.view.state ?? null
-  }
-
-  setViewData(state: unknown): void {
-    this.workspace.setLeafViewState(this.id, state)
-  }
-
-  setTitle(title: string): void {
-    this.workspace.setLeafTitle(this.id, title)
-  }
-
-  getView(): View | null {
-    return this.workspace.getViewOfLeaf(this.id)
-  }
-
-  setActive(): void {
-    this.workspace.setActiveLeaf(this.id)
-  }
-
-  close(): void {
-    this.workspace.closeLeaf(this.id)
-  }
-
-  hasOtherTabs(): boolean {
-    return this.workspace.getSiblingLeafIds(this.id).length > 1
-  }
-
-  closeOtherTabs(): void {
-    this.workspace.closeOtherLeaves(this.id)
-  }
-
-  hasTabsToRight(): boolean {
-    const ids = this.workspace.getSiblingLeafIds(this.id)
-    return ids.indexOf(this.id) < ids.length - 1
-  }
-
-  closeTabsToRight(): void {
-    this.workspace.closeLeavesToRight(this.id)
-  }
-
-  split(edge: Edge): void {
-    this.workspace.splitLeafAtSelf(this.id, edge)
-  }
-
-  buildTabMenu(menu: Menu): void {
-    this.workspace.buildTabMenu(menu, this.id)
-  }
-
-  getEphemeralState(): unknown {
-    return this.workspace.getLeafEphemeralState(this.id)
-  }
-
-  setEphemeralState(state: unknown): void {
-    this.workspace.setLeafEphemeralState(this.id, state)
-  }
-
-  isPinned(): boolean {
-    return this.workspace.getLeafById(this.id)?.pinned ?? false
-  }
-
-  setPinned(pinned: boolean): void {
-    this.workspace.setLeafPinned(this.id, pinned)
-  }
-
-  getGroup(): string | null {
-    return this.workspace.getLeafById(this.id)?.group ?? null
-  }
-
-  setGroup(group: string | null): void {
-    this.workspace.setLeafGroup(this.id, group)
-  }
-
-  openFile(path: string): Promise<void> {
-    return this.workspace.openLinkText(path, '', this).then(() => undefined)
-  }
-
-  detach(): void {
-    this.workspace.closeLeaf(this.id)
-  }
+function fileStateForLeaf(
+  leaf: WorkspaceLeaf,
+  type: string,
+  path: string,
+): { path: string } & Record<string, unknown> {
+  const current = leaf.getViewState()
+  return current?.type === type ? withPath(current.state, path) : { path }
 }
 
-function filePathOfViewState(viewState: ViewState): string | null {
-  const state = viewState.state
-  if (!state || typeof state !== 'object') return null
-  const path = (state as { path?: unknown }).path
-  return typeof path === 'string' && path !== '' ? path : null
+function withPath(state: unknown, path: string): { path: string } {
+  if (state && typeof state === 'object' && !Array.isArray(state)) {
+    return { ...(state as Record<string, unknown>), path }
+  }
+  return { path }
 }
 
-function sameViewState(left: ViewState, right: ViewState): boolean {
-  return (
-    left.type === right.type &&
-    filePathOfViewState(left) === filePathOfViewState(right)
-  )
+function isCreateLeafTarget(
+  target: FileOpenTarget,
+): target is CreateLeafTarget {
+  return typeof target === 'object' && !(target instanceof WorkspaceLeaf)
 }
 
-// =====================================================================
-// 入口 — 状态创建与 DOM 挂载分离，让插件先完成全部注册。
-// =====================================================================
+function normalizeExtension(extension: string): string {
+  return extension.replace(/^\./, '').toLowerCase()
+}
 
 export function createWorkspace(storage: StorageLike): Workspace {
   return new Workspace(storage)
-}
-
-export function mountWorkspace(
-  workspace: Workspace,
-  container: HTMLElement,
-): () => void {
-  return mountLayout(workspace, container)
 }

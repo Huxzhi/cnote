@@ -25,16 +25,15 @@ export class SyncPlugin extends Plugin {
   static manifest = {
     id: 'sync',
     name: '同步',
-    description: '发布增量文件索引和 metadata 冷启动快照。',
+    description: '在远端文件存储与浏览器 OPFS 工作库之间同步文件。',
   }
 
   private engine: SyncEngine | null = null
 
   onload(): void {
-    const engine = new SyncEngine(this.app.vaultIndex, this.app.metadataCache)
+    const engine = new SyncEngine()
     this.engine = engine
-    engine.setVault(this.app.getVault())
-    this.register(this.app.on('vault-changed', (vault) => engine.setVault(vault)))
+    engine.setVault(this.app.vault)
     this.register(() => engine.dispose())
     this.register(
       engine.on('state', (state) => {
@@ -59,7 +58,7 @@ export class SyncPlugin extends Plugin {
       callback: sync,
     })
     this.registerApi<SyncApi>({
-      sync: () => engine.sync(),
+      sync: () => this.runSync(),
       getState: () => engine.getState(),
       getDirtyPaths: () => engine.getDirtyPaths(),
       setTarget: (target) => engine.setTarget(target),
@@ -77,20 +76,28 @@ export class SyncPlugin extends Plugin {
     const engine = this.engine
     if (!engine) return
     try {
-      const result = await engine.sync()
-      const transferText = result.remoteGeneration === undefined
-        ? '已发布本地冷启动索引'
-        : `上传 ${result.uploaded}，下载 ${result.downloaded}，删除 ${result.deleted}`
+      const result = await this.runSync()
+      const transferText =
+        `上传 ${result.uploaded}，下载 ${result.downloaded}，删除 ${result.deleted}`
       const conflictText = result.conflicts.length > 0
         ? `，${result.conflicts.length} 个冲突待处理`
         : ''
-      new Notice(
-        `同步完成：${transferText}${conflictText}；索引 generation ${result.generation}`,
-      )
+      new Notice(`同步完成：${transferText}${conflictText}`)
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
       new Notice(`同步失败：${detail}`)
     }
+  }
+
+  private async runSync(): Promise<SyncResult> {
+    const engine = this.engine
+    if (!engine) throw new Error('同步插件尚未加载')
+    // The app coordinates the two independent services: materialize the
+    // database archive into OPFS, transfer files, then import any pulled HEAD.
+    await this.app.databaseArchive.exportDatabase()
+    const result = await engine.sync()
+    await this.app.databaseArchive.importDatabase()
+    return result
   }
 }
 
@@ -102,8 +109,6 @@ function syncStatusText(state: SyncEngineState): string {
       return '正在扫描远端变化…'
     case 'transferring':
       return '正在传输文件…'
-    case 'publishing':
-      return '正在发布索引…'
     case 'completed':
       return '同步完成'
     case 'error':

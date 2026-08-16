@@ -1,6 +1,6 @@
 import { Component } from './Component.ts'
 import type { App } from '../App.ts'
-import type { WorkspaceLeaf } from '../workspace/workspace.ts'
+import type { WorkspaceLeaf } from '../workspace/runtime.ts'
 import { Menu } from './Menu.ts'
 
 /** Workspace 持久化并按 type 恢复，具体 View 自己解释 state。 */

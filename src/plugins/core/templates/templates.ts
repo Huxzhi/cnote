@@ -100,7 +100,7 @@ export class TemplatesPlugin extends Plugin {
   }
 
   private requireVault(): Vault {
-    const vault = this.app.getVault()
+    const vault = this.app.vault
     if (!vault) throw new Error('尚未打开文件夹')
     return vault
   }
@@ -121,7 +121,7 @@ class TemplatesSettingTab extends PluginSettingTab {
       .setDesc('相对于 Vault 根目录，例如 Templates。')
       .addPathInput((pathInput) =>
         pathInput
-          .setVaultIndex(this.app.vaultIndex)
+          .setVault(this.app.vault)
           .setPathKind('folder')
           .setPlaceholder(DEFAULT_TEMPLATE_FOLDER)
           .setValue(this.templates.getTemplateFolder())

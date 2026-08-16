@@ -1,6 +1,6 @@
 import { ItemView } from '../../../components/ItemView.ts'
 import { basename } from '../../../vault/vault.ts'
-import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
+import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
 import { Plugin } from '../../plugins.ts'
 
 export class BacklinksView extends ItemView {

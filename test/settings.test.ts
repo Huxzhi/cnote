@@ -6,7 +6,13 @@ import {
   readDeviceSettings,
   writeDeviceSettings,
 } from '../src/settings/deviceSettings.ts'
-import type { StorageLike } from '../src/workspace/workspace.ts'
+import type { StorageLike } from '../src/workspace/model.ts'
+import {
+  DEFAULT_VAULT_SETTINGS,
+  readVaultSettings,
+  VAULT_SETTINGS_STORAGE_KEY,
+  writeVaultSettings,
+} from '../src/settings/vaultSettings.ts'
 
 class MemoryStorage implements StorageLike {
   private readonly values = new Map<string, string>()
@@ -78,4 +84,20 @@ test('missing related-page defaults migrate to enabled', () => {
     showBacklinksAtBottom: true,
     showSameTagFilesAtBottom: true,
   })
+})
+
+test('index exclude rules are stored in the Vault settings snapshot', () => {
+  const storage = new MemoryStorage()
+  assert.deepEqual(readVaultSettings(storage), DEFAULT_VAULT_SETTINGS)
+
+  writeVaultSettings(storage, {
+    indexExcludePatterns: ['node_modules', 'build', '*.tmp'],
+  })
+  assert.deepEqual(readVaultSettings(storage), {
+    indexExcludePatterns: ['node_modules', 'build', '*.tmp'],
+  })
+  assert.deepEqual(
+    JSON.parse(storage.getItem(VAULT_SETTINGS_STORAGE_KEY)!),
+    { indexExcludePatterns: ['node_modules', 'build', '*.tmp'] },
+  )
 })

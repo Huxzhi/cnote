@@ -7,7 +7,7 @@ import {
   type TemplatesApi,
 } from '../src/plugins/core/templates/templates.ts'
 import { PluginManager } from '../src/plugins/plugins.ts'
-import { MemoryVault } from '../src/vault/MemoryVault.ts'
+import { TestOpfsVault } from './support/opfs.ts'
 import { Workspace } from '../src/workspace/workspace.ts'
 
 globalThis.document ??= {
@@ -39,8 +39,7 @@ test('renderTemplate supports Obsidian-style built-ins and custom variables', ()
 
 test('TemplatesPlugin exposes a core API that lists, reads, and renders templates', async () => {
   const storage = new MemoryStorage()
-  const app = new App(new Workspace(storage))
-  app.setVault(new MemoryVault({
+  const app = new App(new Workspace(storage), new TestOpfsVault({
     'Templates/daily.md': '# {{title}}\n{{date}}',
     'Templates/nested/meeting.md': '{{topic}}',
     'Templates/ignore.txt': 'ignore',

@@ -10,7 +10,7 @@ import {
   setTheme,
   THEMES,
 } from '../src/theme.ts';
-import type { StorageLike } from '../src/workspace/workspace.ts';
+import type { StorageLike } from '../src/workspace/model.ts';
 
 class MemoryStorage implements StorageLike {
   data = new Map<string, string>();

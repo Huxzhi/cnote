@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { FileManager } from '../src/fileManager.ts'
 import {
   collectBacklinkPages,
   collectForwardLinkPages,
+  collectRelatedLinkGroups,
   collectSameTagColumns,
   readMarkdownRelatedOptions,
   withMarkdownRelatedOption,
@@ -81,6 +81,19 @@ test('forward links are sorted and retain the reference count', () => {
   )
 })
 
+test('zero-count link groups are omitted from the Markdown footer', () => {
+  assert.deepEqual(
+    collectRelatedLinkGroups([{ path: 'forward.md', count: 1 }], []),
+    [
+      {
+        title: '正向链接',
+        links: [{ path: 'forward.md', count: 1 }],
+      },
+    ],
+  )
+  assert.deepEqual(collectRelatedLinkGroups([], []), [])
+})
+
 test('same-tag rows use explicit etags without flattened parent tags', () => {
   const files = [
     {
@@ -122,17 +135,16 @@ test('same-tag rows use explicit etags without flattened parent tags', () => {
   ])
 })
 
-test('opening another Markdown file preserves per-leaf related options', () => {
+test('opening another Markdown file preserves per-leaf related options', async () => {
   const workspace = new Workspace(new MemoryStorage())
-  const files = new FileManager(workspace)
-  const leaf = files.openFile('first.md')
+  const leaf = await workspace.openFile('first.md')
   leaf.setViewData({
     path: 'first.md',
     showBacklinksAtBottom: false,
     showSameTagFilesAtBottom: true,
   })
 
-  files.openFile('second.md')
+  await workspace.openFile('second.md')
 
   assert.deepEqual(workspace.activeLeaf?.getViewData(), {
     path: 'second.md',

@@ -7,10 +7,10 @@ export interface PathSuggestionEntry {
   kind: 'file' | 'folder'
 }
 
-/** PathInput 只依赖索引的只读表面，VaultIndex 可直接传入。 */
+/** PathInput 只依赖公开 Vault 门面的只读文件树表面。 */
 export interface PathSuggestionSource {
-  ensureReady(): Promise<void>
-  getEntries(): readonly PathSuggestionEntry[]
+  whenReady(): Promise<void>
+  getAllLoadedFiles(): readonly PathSuggestionEntry[]
 }
 
 type ChangeCallback<T> = (value: T) => void | Promise<void>
@@ -320,7 +320,7 @@ export class SearchComponent extends TextComponent {
 
 let nextPathInputId = 0
 
-/** 从 VaultIndex 自动补全文件或文件夹路径的文本输入框。 */
+/** 从 Vault 文件树自动补全文件或文件夹路径的文本输入框。 */
 export class PathInputComponent extends TextComponent {
   readonly containerEl: HTMLElement
   readonly suggestionEl: HTMLElement
@@ -367,8 +367,7 @@ export class PathInputComponent extends TextComponent {
     return this
   }
 
-  /** setSource 的语义化别名，通常传入 this.app.vaultIndex。 */
-  setVaultIndex(source: PathSuggestionSource): this {
+  setVault(source: PathSuggestionSource): this {
     return this.setSource(source)
   }
 
@@ -408,7 +407,7 @@ export class PathInputComponent extends TextComponent {
     }
     const requestId = ++this.requestId
     try {
-      await source.ensureReady()
+      await source.whenReady()
     } catch {
       if (requestId === this.requestId) this.closeSuggestions()
       return
@@ -417,7 +416,7 @@ export class PathInputComponent extends TextComponent {
 
     const query = this.getValue().trim().toLocaleLowerCase()
     this.suggestions = source
-      .getEntries()
+      .getAllLoadedFiles()
       .filter((entry) => this.accepts(entry))
       .map((entry) => ({ entry, score: scorePath(entry.path, query) }))
       .filter((candidate) => Number.isFinite(candidate.score))

@@ -1,4 +1,12 @@
-import type { PortableFileEntry } from './portableIndex.ts'
+export interface SyncFileEntry {
+  path: string
+  name: string
+  kind: 'file' | 'folder'
+  mtime: number
+  size: number
+  sourceRevision?: string
+  contentHash?: string
+}
 
 export type FileSyncOperation =
   | { type: 'upload'; path: string }
@@ -19,8 +27,8 @@ export type FileSyncOperation =
  * conflicts and are never overwritten silently.
  */
 export function planFileSync(
-  localEntries: readonly PortableFileEntry[],
-  remoteEntries: readonly PortableFileEntry[],
+  localEntries: readonly SyncFileEntry[],
+  remoteEntries: readonly SyncFileEntry[],
   baseHashes: ReadonlyMap<string, string>,
 ): FileSyncOperation[] {
   const local = fileHashMap(localEntries)
@@ -82,7 +90,7 @@ export function planFileSync(
 }
 
 export function fileHashMap(
-  entries: readonly PortableFileEntry[],
+  entries: readonly SyncFileEntry[],
 ): Map<string, string> {
   const hashes = new Map<string, string>()
   for (const entry of entries) {

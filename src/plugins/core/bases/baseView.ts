@@ -1,5 +1,5 @@
 import { FileView } from '../../../components/FileView.ts'
-import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
+import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
 import { renderBase } from './baseRenderer.ts'
 
 export class BaseView extends FileView {
@@ -14,7 +14,7 @@ export class BaseView extends FileView {
     this.register(this.app.metadataCache.on('deleted', refresh))
     this.register(this.app.metadataCache.on('resolved', refresh))
 
-    const vault = this.app.getVault()
+    const vault = this.app.vault
     if (vault) {
       this.register(
         vault.on('modify', (path) => {
@@ -29,7 +29,7 @@ export class BaseView extends FileView {
   }
 
   protected async onLoadFile(file: string): Promise<void> {
-    const vault = this.app.getVault()
+    const vault = this.app.vault
     const revision = ++this.loadRevision
     if (!vault) {
       this.showMessage('尚未打开文件夹')
@@ -61,7 +61,7 @@ export class BaseView extends FileView {
       source: this.source,
       metadata: this.app.metadataCache,
       openFile: async (path) => {
-        await this.app.workspace.openLinkText(path)
+        await this.app.workspace.openFile(path)
       },
       sourcePath: this.file,
     })

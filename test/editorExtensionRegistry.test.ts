@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Compartment, EditorState, StateField } from '@codemirror/state'
 import { App } from '../src/App.ts'
+import { TestOpfsVault } from './support/opfs.ts'
 import {
   MarkdownEditorExtensionRegistry,
   refreshMarkdownEditorExtensions,
@@ -134,7 +135,7 @@ test('Plugin registration helper unregisters CM6 extensions on disable', async (
   }
 
   const workspace = new Workspace(new MemoryStorage())
-  const app = new App(workspace)
+  const app = new App(workspace, new TestOpfsVault())
   const manager = new PluginManager(
     app,
     new MemoryStorage(),

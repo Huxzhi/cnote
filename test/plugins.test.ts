@@ -15,7 +15,7 @@ import {
   SyncPlugin,
   type SyncApi,
 } from '../src/plugins/core/sync/syncPlugin.ts'
-import { MemoryVault } from '../src/vault/MemoryVault.ts'
+import { TestOpfsVault } from './support/opfs.ts'
 import {
   resolvedWikiLinkPath,
   wikiLinkClass,
@@ -47,9 +47,9 @@ class MemoryStorage {
   }
 }
 
-function makeApp() {
+function makeApp(vault = new TestOpfsVault()) {
   const ws = new Workspace(new MemoryStorage())
-  return { ws, app: new App(ws) }
+  return { ws, app: new App(ws, vault) }
 }
 
 test('loadInitial enables by default; disabled state persists across managers', async () => {
@@ -155,10 +155,9 @@ test('core plugins load unconditionally, stay out of the settings list, ignore s
 })
 
 test('sync core plugin exposes its engine API and ribbon action', async () => {
-  const { app, ws } = makeApp()
-  const local = new MemoryVault({ 'A.md': '# A' })
-  const remote = new MemoryVault()
-  app.setVault(local)
+  const local = new TestOpfsVault({ 'A.md': '# A' })
+  const { app, ws } = makeApp(local)
+  const remote = new TestOpfsVault()
   const manager = new PluginManager(
     app,
     new MemoryStorage(),
@@ -211,7 +210,7 @@ test('Plugin loadData/saveData round-trip through the app plugin-data store', as
     },
   }
   const ws = new Workspace(new MemoryStorage())
-  const app = new App(ws, dataStore)
+  const app = new App(ws, new TestOpfsVault(), dataStore)
   let loaded = 'unset'
   class P extends Plugin {
     static manifest = { id: 'pd', name: 'PD', description: '' }
@@ -417,7 +416,7 @@ test('global graph is optional and opens its page from the ribbon', async () => 
 })
 
 test('search plugin searches paths and content without retaining file bodies', async () => {
-  const vault = new MemoryVault({
+  const vault = new TestOpfsVault({
     'Alpha.md': 'first line\nShared phrase here',
     'notes/Beta.md': 'shared phrase again\nlast line',
   })

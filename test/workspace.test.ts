@@ -30,9 +30,9 @@ import {
   splitTabs,
   STORAGE_KEY,
   updateLeaf,
-  Workspace,
-  WorkspaceLeaf,
-} from '../src/workspace/workspace.ts'
+} from '../src/workspace/model.ts'
+import { WorkspaceLeaf } from '../src/workspace/runtime.ts'
+import { Workspace } from '../src/workspace/workspace.ts'
 
 globalThis.document ??= {
   createElement: () => ({

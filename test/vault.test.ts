@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MemoryVault } from '../src/vault/MemoryVault.ts'
+import { TestOpfsVault } from './support/opfs.ts'
 import {
   basename,
   dirname,
@@ -25,8 +25,8 @@ test('path utils', () => {
   assert.deepEqual(splitPath('a/b'), ['a', 'b'])
 })
 
-test('MemoryVault seeds files and auto-creates parent folders', async () => {
-  const v = new MemoryVault({ 'notes/sub/deep.md': 'x', 'top.md': 'y' })
+test('OpfsVault test fixture seeds files and parent folders', async () => {
+  const v = new TestOpfsVault({ 'notes/sub/deep.md': 'x', 'top.md': 'y' })
   const root = await v.list('')
   assert.deepEqual(
     root.map((e) => [e.kind, e.name]),
@@ -44,7 +44,7 @@ test('MemoryVault seeds files and auto-creates parent folders', async () => {
 })
 
 test('list: one level only, folders first then files, name-sorted; missing dir rejects', async () => {
-  const v = new MemoryVault({
+  const v = new TestOpfsVault({
     'b.md': '',
     'a.md': '',
     'z/f.md': '',
@@ -59,7 +59,7 @@ test('list: one level only, folders first then files, name-sorted; missing dir r
 })
 
 test('read/write/stat', async () => {
-  const v = new MemoryVault()
+  const v = new TestOpfsVault()
   await assert.rejects(v.read('a.md'))
   assert.equal(await v.stat('a.md'), null)
   await v.write('a.md', 'hello')
@@ -73,7 +73,7 @@ test('read/write/stat', async () => {
 })
 
 test('mkdir: creates, rejects duplicates and bad names', async () => {
-  const v = new MemoryVault()
+  const v = new TestOpfsVault()
   await v.mkdir('docs')
   assert.equal((await v.stat('docs')).kind, 'folder')
   await assert.rejects(v.mkdir('docs'))
@@ -82,7 +82,7 @@ test('mkdir: creates, rejects duplicates and bad names', async () => {
 })
 
 test('rename file; rejects when target exists or source missing', async () => {
-  const v = new MemoryVault({ 'a.md': 'A', 'b.md': 'B' })
+  const v = new TestOpfsVault({ 'a.md': 'A', 'b.md': 'B' })
   await v.rename('a.md', 'c.md')
   assert.equal(await v.read('c.md'), 'A')
   assert.equal(await v.stat('a.md'), null)
@@ -91,7 +91,7 @@ test('rename file; rejects when target exists or source missing', async () => {
 })
 
 test('rename folder moves all descendants', async () => {
-  const v = new MemoryVault({ 'dir/a.md': '1', 'dir/sub/b.md': '2' })
+  const v = new TestOpfsVault({ 'dir/a.md': '1', 'dir/sub/b.md': '2' })
   await v.rename('dir', 'renamed')
   assert.equal(await v.read('renamed/a.md'), '1')
   assert.equal(await v.read('renamed/sub/b.md'), '2')
@@ -99,7 +99,7 @@ test('rename folder moves all descendants', async () => {
 })
 
 test('remove: file, recursive folder, missing rejects, root rejects', async () => {
-  const v = new MemoryVault({ 'a.md': '', 'dir/b.md': '', 'dir/sub/c.md': '' })
+  const v = new TestOpfsVault({ 'a.md': '', 'dir/b.md': '', 'dir/sub/c.md': '' })
   await v.remove('a.md')
   assert.equal(await v.stat('a.md'), null)
   await v.remove('dir')
@@ -109,8 +109,8 @@ test('remove: file, recursive folder, missing rejects, root rejects', async () =
   await assert.rejects(v.remove(''))
 })
 
-test('MemoryVault emits create/modify/delete/rename after successful ops only', async () => {
-  const v = new MemoryVault({ 'a.md': 'A' })
+test('OpfsVault emits create/modify/delete/rename after successful ops only', async () => {
+  const v = new TestOpfsVault({ 'a.md': 'A' })
   const events = []
   v.on('create', (p) => events.push(['create', p]))
   v.on('modify', (p) => events.push(['modify', p]))

@@ -1,13 +1,10 @@
-import type { Vault } from '../vault/vault.ts'
 import {
   getStoredVaultInfo,
   openVaultViaPicker,
   reopenStoredVault,
-} from '../vault/fsAccess.ts'
-import {
-  getManagedStorageStatus,
-  openManagedVault,
-} from '../vault/opfs.ts'
+} from './vault/adapters/local.ts'
+import { getManagedStorageStatus, openManagedVault } from './vault/adapters/opfs.ts'
+import type { Vault } from './vault/vault.ts'
 
 // 启动门控：本地文件夹直接访问；浏览器托管库使用 OPFS 工作副本。
 export function renderVaultGate(
@@ -22,7 +19,8 @@ export function renderVaultGate(
   title.textContent = 'cnote'
   const hint = document.createElement('div')
   hint.className = 'vault-gate__hint'
-  hint.textContent = '选择直接访问本地文件夹，或使用支持离线与远程同步的浏览器托管库'
+  hint.textContent =
+    '选择直接访问本地文件夹，或使用支持离线与远程同步的浏览器托管库'
 
   const managed = document.createElement('button')
   managed.type = 'button'

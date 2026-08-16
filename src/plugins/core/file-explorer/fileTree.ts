@@ -13,34 +13,18 @@ import {
 } from 'lucide'
 import { ItemView } from '../../../components/ItemView.ts'
 import { Menu } from '../../../components/Menu.ts'
+import { canMoveEntry } from '../../../fileManager.ts'
 import type { VaultEntry } from '../../../vault/vault.ts'
 import { dirname, isValidName, joinPath } from '../../../vault/vault.ts'
+import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
 import {
-  getStoredVaultInfo,
-  openVaultViaPicker,
-  reopenStoredVault,
-} from '../../../vault/fsAccess.ts'
-import { openManagedVault } from '../../../vault/opfs.ts'
-import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
-import { getDropRouter } from '../../../drag/drag.ts'
-import {
-  clearDraggedVaultEntry,
   setDraggedVaultEntry,
-} from '../../../fileDrag.ts'
+} from '../../../drag/vaultEntry.ts'
 
 type Editing =
   | { mode: 'create-file' | 'create-folder'; dir: string }
   | { mode: 'rename'; entry: VaultEntry }
   | null
-
-export function canMoveEntry(entry: VaultEntry, targetDir: string): boolean {
-  if (dirname(entry.path) === targetDir) return false
-  if (entry.kind === 'folder') {
-    if (targetDir === entry.path || targetDir.startsWith(`${entry.path}/`))
-      return false
-  }
-  return true
-}
 
 function icon(node: IconNode): SVGElement {
   const el = createLucideElement(node)
@@ -54,21 +38,12 @@ export class FileTreeView extends ItemView {
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
     const app = this.app
-    const getVault = () => app.getVault()
-    const openNewVault = async (): Promise<boolean> => {
-      try {
-        await app.openVault(await openVaultViaPicker())
-        return true
-      } catch {
-        return false
-      }
-    }
     this.contentEl.className = 'workspace-view-content file-tree'
     const el = this.contentEl
-    const dropRouter = getDropRouter(el.ownerDocument)
+    const dragManager = app.dragManager
 
     const expanded = new Set<string>()
-    let selected: VaultEntry | null = null
+    let selectedPath: string | null = null
     let editing: Editing = null
     let errorText = ''
     let renderQueued = false
@@ -82,46 +57,39 @@ export class FileTreeView extends ItemView {
       })
     }
 
-    const unwatchIndex = app.vaultIndex.on('change', scheduleRender)
-
-    const unwatchVault = app.on('vault-changed', () => {
-      expanded.clear()
-      selected = null
-      void refreshAll()
-    })
+    const unwatchIndex = app.vault.on(
+      'structure-change',
+      scheduleRender,
+    )
 
     async function listDir(dir: string): Promise<void> {
-      await app.vaultIndex.ensureReady()
+      const vault = app.vault
+      await vault.whenReady()
       // Reading the directory is deliberately side-effect free: VaultIndex owns it.
-      app.vaultIndex.getChildren(dir)
+      vault.getChildren(dir)
     }
 
     async function refreshAll(force = false): Promise<void> {
-      const vault = getVault()
-      if (!vault) {
-        render()
-        return
-      }
-      if (force) await app.vaultIndex.rebuild()
-      else await app.vaultIndex.ensureReady()
+      const vault = app.vault
+      if (force) await vault.rebuild()
+      else await vault.whenReady()
       render()
     }
 
-    // 新建/重命名/删除后刷新受影响目录
-    async function afterMutation(dir: string): Promise<void> {
+    // FileManager 已完成文件操作和索引协调；这里只收尾视图状态。
+    function afterMutation(): void {
       errorText = ''
       editing = null
-      try {
-        await app.vaultIndex.refreshDirs([dir])
-      } catch {
-        /* 目录本身没了，交给下次全量刷新 */
-      }
       render()
     }
 
     function targetDir(): string {
+      if (!selectedPath) return ''
+      const selected = app.vault.getEntry(selectedPath)
       if (!selected) return ''
-      return selected.kind === 'folder' ? selected.path : dirname(selected.path)
+      return selected.kind === 'folder'
+        ? selected.path
+        : dirname(selected.path)
     }
 
     function beginCreate(
@@ -134,46 +102,28 @@ export class FileTreeView extends ItemView {
       void ensureListed(dir).then(render)
     }
 
-    function render(): void {
-      el.innerHTML = ''
-      const vault = getVault()
-      if (!vault) {
-        renderEmptyState()
-        return
-      }
-      el.append(buildToolbar(), buildList())
-    }
+    const toolbarEl = buildToolbar()
+    const listEl = document.createElement('div')
+    listEl.className = 'file-tree__list'
+    const unregisterListDrop = dragManager.register(listEl, {
+      accepts: (payload) =>
+        payload.kind === 'vault-entry' && canMoveEntry(payload.entry, ''),
+      resolve: () => ({ kind: 'move-vault-entry', targetDir: '' }),
+      preview: (intent) =>
+        listEl.classList.toggle(
+          'file-tree__list--drop-target',
+          intent?.kind === 'move-vault-entry',
+        ),
+      drop: (_intent, payload) => {
+        if (payload.kind === 'vault-entry')
+          void moveEntry(payload.entry, '')
+      },
+    })
 
-    function renderEmptyState(): void {
-      const box = document.createElement('div')
-      box.className = 'file-tree__empty'
-      const pick = document.createElement('button')
-      pick.type = 'button'
-      pick.className = 'file-tree__open-btn'
-      pick.textContent = '选择文件夹'
-      pick.addEventListener('click', () => {
-        void openNewVault().then((ok) => {
-          if (ok) void refreshAll()
-        })
-      })
-      box.appendChild(pick)
-      void getStoredVaultInfo().then((info) => info?.name ?? null).catch(() => null).then((name) => {
-        if (!name) return
-        const reopen = document.createElement('button')
-        reopen.type = 'button'
-        reopen.className = 'file-tree__open-btn'
-        reopen.textContent = `重新打开 "${name}"`
-        reopen.addEventListener('click', () => {
-          void reopenStoredVault({ request: true }).then(async (vault) => {
-            if (vault) await app.openVault(vault)
-            return vault !== null
-          }).catch(() => false).then((ok) => {
-            if (ok) void refreshAll()
-          })
-        })
-        box.insertBefore(reopen, pick)
-      })
-      el.appendChild(box)
+    function render(): void {
+      if (toolbarEl.parentElement !== el || listEl.parentElement !== el)
+        el.replaceChildren(toolbarEl, listEl)
+      renderList()
     }
 
     function buildToolbar(): HTMLElement {
@@ -198,27 +148,12 @@ export class FileTreeView extends ItemView {
         {
           node: FolderOpen,
           title: '打开其他文件夹',
-          onClick: () => {
-            void openNewVault().then((ok) => {
-              if (ok) {
-                // 换库后旧的展开/缓存/选中全部失效
-                expanded.clear()
-                selected = null
-                editing = null
-                errorText = ''
-                void refreshAll()
-              }
-            })
-          },
+          onClick: () => app.requestVaultSwitch('local'),
         },
         {
           node: Database,
           title: '打开浏览器托管库',
-          onClick: () => {
-            void openManagedVault()
-              .then((vault) => app.openVault(vault))
-              .catch(() => {})
-          },
+          onClick: () => app.requestVaultSwitch('opfs'),
         },
       ]
       for (const action of actions) {
@@ -247,10 +182,7 @@ export class FileTreeView extends ItemView {
         await ensureListed(current)
         parent = current
       }
-      const entry = app.vaultIndex.getChildren(dirname(path)).find(
-        (candidate) => candidate.path === path,
-      )
-      if (entry) selected = entry
+      if (app.vault.getEntry(path)) selectedPath = path
       render()
       queueMicrotask(() => {
         const row = [...el.querySelectorAll<HTMLElement>('.file-tree__row')]
@@ -259,39 +191,27 @@ export class FileTreeView extends ItemView {
       })
     }
 
-    function buildList(): HTMLElement {
-      const list = document.createElement('div')
-      list.className = 'file-tree__list'
-      dropRouter.register(list, {
-        accepts: (payload) =>
-          payload.kind === 'vault-entry' &&
-          canMoveEntry(payload.entry, ''),
-        resolve: () => ({ kind: 'move-vault-entry', targetDir: '' }),
-        preview: (intent) =>
-          list.classList.toggle(
-            'file-tree__list--drop-target',
-            intent?.kind === 'move-vault-entry',
-          ),
-        drop: (_intent, payload) => {
-          if (payload.kind === 'vault-entry')
-            void moveEntry(payload.entry, '')
-        },
-      })
+    function renderList(): void {
+      const fragment = document.createDocumentFragment()
       if (errorText) {
         const err = document.createElement('div')
         err.className = 'file-tree__error'
         err.textContent = errorText
-        list.appendChild(err)
+        fragment.appendChild(err)
       }
       if (editing && editing.mode !== 'rename' && editing.dir === '') {
-        list.appendChild(buildInputRow(0))
+        fragment.appendChild(buildInputRow(0))
       }
-      appendDir(list, '', 0)
-      return list
+      appendDir(fragment, '', 0)
+      listEl.replaceChildren(fragment)
     }
 
-    function appendDir(list: HTMLElement, dir: string, depth: number): void {
-      for (const entry of app.vaultIndex.getChildren(dir)) {
+    function appendDir(
+      list: DocumentFragment | HTMLElement,
+      dir: string,
+      depth: number,
+    ): void {
+      for (const entry of app.vault.getChildren(dir)) {
         if (editing?.mode === 'rename' && editing.entry.path === entry.path) {
           list.appendChild(buildInputRow(depth, entry))
           continue
@@ -316,7 +236,7 @@ export class FileTreeView extends ItemView {
       row.dataset.path = entry.path
       row.classList.toggle(
         'file-tree__row--selected',
-        selected?.path === entry.path,
+        selectedPath === entry.path,
       )
       row.style.paddingLeft = `${8 + depth * 14}px`
       row.draggable = true
@@ -360,7 +280,7 @@ export class FileTreeView extends ItemView {
       row.appendChild(actions)
 
       row.addEventListener('click', () => {
-        selected = entry
+        selectedPath = entry.path
         if (entry.kind === 'folder') {
           if (expanded.has(entry.path)) {
             expanded.delete(entry.path)
@@ -376,7 +296,7 @@ export class FileTreeView extends ItemView {
       })
       row.addEventListener('contextmenu', (event) => {
         event.stopPropagation()
-        selected = entry
+        selectedPath = entry.path
         const dir = entry.kind === 'folder'
           ? entry.path
           : dirname(entry.path)
@@ -394,6 +314,8 @@ export class FileTreeView extends ItemView {
               .setIcon(FolderPlus)
               .onClick(() => beginCreate('create-folder', dir)),
           )
+        app.workspace.buildFileMenu(menu, entry)
+        menu
           .addSeparator()
           .addItem((item) =>
             item
@@ -416,11 +338,11 @@ export class FileTreeView extends ItemView {
       })
       row.addEventListener('dragstart', (event) => {
         if (!event.dataTransfer) return
-        setDraggedVaultEntry(event.dataTransfer, entry)
+        setDraggedVaultEntry(dragManager, event.dataTransfer, entry)
         row.classList.add('file-tree__row--dragging')
       })
       row.addEventListener('dragend', () => {
-        clearDraggedVaultEntry()
+        dragManager.clearSession()
         row.classList.remove('file-tree__row--dragging')
         el.querySelector('.file-tree__list--drop-target')?.classList.remove(
           'file-tree__list--drop-target',
@@ -429,7 +351,7 @@ export class FileTreeView extends ItemView {
           target.classList.remove('file-tree__row--drop-target'))
       })
       if (entry.kind === 'folder') {
-        dropRouter.register(row, {
+        dragManager.register(row, {
           accepts: (payload) =>
             payload.kind === 'vault-entry' &&
             canMoveEntry(payload.entry, entry.path),
@@ -452,16 +374,8 @@ export class FileTreeView extends ItemView {
     }
 
     async function moveEntry(source: VaultEntry, targetDir: string): Promise<void> {
-      const vault = getVault()
-      if (!vault) return
-      const nextPath = joinPath(targetDir, source.name)
       try {
-        await vault.rename(source.path, nextPath)
-        await app.vaultIndex.refreshDirs([
-          dirname(source.path),
-          targetDir,
-        ])
-        selected = { ...source, path: nextPath }
+        selectedPath = (await app.fileManager.moveEntry(source, targetDir)).path
         if (source.kind === 'folder') {
           expanded.clear()
         }
@@ -505,8 +419,7 @@ export class FileTreeView extends ItemView {
       name: string,
       renameTarget?: VaultEntry,
     ): Promise<void> {
-      const vault = getVault()
-      if (!vault || !editing) return
+      if (!editing) return
       if (!isValidName(name)) {
         errorText = `非法名称: "${name}"`
         render()
@@ -516,7 +429,14 @@ export class FileTreeView extends ItemView {
         if (editing.mode === 'rename' && renameTarget) {
           const newPath = joinPath(dirname(renameTarget.path), name)
           if (newPath !== renameTarget.path) {
-            await vault.rename(renameTarget.path, newPath)
+            await app.fileManager.renameEntry(renameTarget, newPath)
+            if (
+              selectedPath === renameTarget.path ||
+              selectedPath?.startsWith(`${renameTarget.path}/`)
+            ) {
+              selectedPath = newPath +
+                selectedPath.slice(renameTarget.path.length)
+            }
             if (renameTarget.kind === 'folder') {
               // 展开/缓存键跟着改
               for (const d of [...expanded]) {
@@ -529,17 +449,17 @@ export class FileTreeView extends ItemView {
                 }
               }
               for (const d of [...expanded]) {
-                if (!app.vaultIndex.getStat(d)) expanded.delete(d)
+                if (!app.vault.getEntry(d)) expanded.delete(d)
               }
             }
           }
-          await afterMutation(dirname(renameTarget.path))
+          afterMutation()
         } else if (editing.mode === 'create-file') {
-          await vault.write(joinPath(editing.dir, name), '')
-          await afterMutation(editing.dir)
+          await app.fileManager.createFile(joinPath(editing.dir, name))
+          afterMutation()
         } else if (editing.mode === 'create-folder') {
-          await vault.mkdir(joinPath(editing.dir, name))
-          await afterMutation(editing.dir)
+          await app.fileManager.createFolder(joinPath(editing.dir, name))
+          afterMutation()
         }
       } catch (err) {
         errorText = err instanceof Error ? err.message : String(err)
@@ -548,15 +468,16 @@ export class FileTreeView extends ItemView {
     }
 
     async function handleDelete(entry: VaultEntry): Promise<void> {
-      const vault = getVault()
-      if (!vault) return
       const hint = entry.kind === 'folder' ? '（含其中所有内容）' : ''
       if (!window.confirm(`删除 "${entry.path}"${hint}？`)) return
       try {
-        await vault.remove(entry.path)
-        if (selected?.path === entry.path) selected = null
+        await app.fileManager.removeEntry(entry)
+        if (
+          selectedPath === entry.path ||
+          selectedPath?.startsWith(`${entry.path}/`)
+        ) selectedPath = null
         expanded.delete(entry.path)
-        await afterMutation(dirname(entry.path))
+        afterMutation()
       } catch (err) {
         errorText = err instanceof Error ? err.message : String(err)
         render()
@@ -566,8 +487,8 @@ export class FileTreeView extends ItemView {
     render()
     void refreshAll()
 
-    this.register(() => unwatchVault())
     this.register(() => unwatchIndex())
+    this.register(unregisterListDrop)
     this.register(
       app.workspace.on('file-reveal', (path) => void revealPath(path)),
     )

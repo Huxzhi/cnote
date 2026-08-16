@@ -1,6 +1,7 @@
-import type { StorageLike } from '../workspace/workspace.ts'
+import type { StorageLike } from '../workspace/model.ts'
 import type { Vault } from './vault.ts'
 import { splitPath } from './vault.ts'
+import { DEFAULT_VAULT_SETTINGS } from '../settings/vaultSettings.ts'
 
 export interface PluginDataStore {
   readPluginData(id: string): Promise<unknown | null>
@@ -8,7 +9,7 @@ export interface PluginDataStore {
 }
 
 // 预加载进内存快照的配置文件名（key 'cnote:<name>' ↔ '.cnote/<name>.json'）
-const CONFIG_NAMES = ['workspace', 'appearance', 'community-plugins']
+const CONFIG_NAMES = ['workspace', 'appearance', 'community-plugins', 'settings']
 const FLUSH_DELAY = 300
 const KEY_PREFIX = 'cnote:'
 
@@ -44,6 +45,12 @@ export class VaultConfigStore implements StorageLike, PluginDataStore {
       await this.vault.write(
         appearancePath,
         JSON.stringify({ theme: 'dark' }, null, 2),
+      )
+    const settingsPath = `${this.dir}/settings.json`
+    if (!(await this.vault.stat(settingsPath)))
+      await this.vault.write(
+        settingsPath,
+        JSON.stringify(DEFAULT_VAULT_SETTINGS, null, 2),
       )
 
     this.snapshot.clear()

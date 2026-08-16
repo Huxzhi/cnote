@@ -1,6 +1,5 @@
 import { Notice } from './Notice.ts'
 import { EditableFileView } from './FileView.ts'
-import type { WorkspaceLeaf } from '../workspace/workspace.ts'
 
 /**
  * 文本文件视图基类：统一读取、写入、延迟保存和文件错误反馈。
@@ -9,15 +8,9 @@ import type { WorkspaceLeaf } from '../workspace/workspace.ts'
 export abstract class TextFileView extends EditableFileView {
   private saveTimer: number | null = null
   private saveErrorNotice: Notice | null = null
-  private readonly unwatchVault: () => void
   private dirty = false
   private changeVersion = 0
   private savePromise: Promise<void> | null = null
-
-  constructor(leaf: WorkspaceLeaf) {
-    super(leaf)
-    this.unwatchVault = this.app.on('vault-changed', () => this.reloadFile())
-  }
 
   protected abstract getViewData(): string
   protected abstract setViewData(data: string, clear: boolean): void
@@ -35,7 +28,7 @@ export abstract class TextFileView extends EditableFileView {
   }
 
   protected override async onLoadFile(file: string): Promise<void> {
-    const vault = this.app.getVault()
+    const vault = this.app.vault
     if (!vault) {
       this.onFileError('尚未打开文件夹')
       return
@@ -79,7 +72,7 @@ export abstract class TextFileView extends EditableFileView {
     this.beforeSave(file)
     const content = this.getViewData()
     const version = this.changeVersion
-    const vault = this.app.getVault()
+    const vault = this.app.vault
     if (!vault) {
       this.showSaveError('保存失败：尚未打开文件夹')
       return
@@ -105,11 +98,6 @@ export abstract class TextFileView extends EditableFileView {
       const detail = error instanceof Error ? error.message : String(error)
       this.showSaveError(`保存失败：${detail}`)
     }
-  }
-
-  override onClose(): void {
-    this.unwatchVault()
-    super.onClose()
   }
 
   private cancelPendingSave(): void {

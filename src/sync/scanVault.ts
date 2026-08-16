@@ -1,10 +1,10 @@
 import type {
   ScannedVaultEntry,
-  Vault,
   VaultDirectoryBatch,
   VaultEntry,
 } from '../vault/vault.ts'
-import type { PortableFileEntry } from './portableIndex.ts'
+import type { SyncFileEntry } from './fileSync.ts'
+import type { SyncFileStore } from './SyncFileStore.ts'
 
 const SCAN_CONCURRENCY = 8
 const HASH_CONCURRENCY = 4
@@ -15,10 +15,10 @@ const HASH_CONCURRENCY = 4
  * WebDAV/GitHub adapters can implement scanAll() as one batched remote listing.
  */
 export async function scanVaultForSync(
-  vault: Vault,
-  previous: readonly PortableFileEntry[] = [],
+  vault: SyncFileStore,
+  previous: readonly SyncFileEntry[] = [],
   knownContent: ReadonlyMap<string, { hash: string; size: number }> = new Map(),
-): Promise<PortableFileEntry[]> {
+): Promise<SyncFileEntry[]> {
   const previousByPath = new Map(previous.map((entry) => [entry.path, entry]))
   const batches = vault.scanAll
     ? await vault.scanAll({ include: isVisibleEntry })
@@ -26,7 +26,7 @@ export async function scanVaultForSync(
   const entries = batches
     .flatMap((batch) => batch.entries)
     .filter(isVisibleEntry)
-    .map((entry): PortableFileEntry => {
+    .map((entry): SyncFileEntry => {
       const cached = previousByPath.get(entry.path)
       const known = knownContent.get(entry.path)
       const contentHash =
@@ -60,7 +60,7 @@ export async function scanVaultForSync(
   return entries.sort((left, right) => left.path.localeCompare(right.path))
 }
 
-async function scanWithList(vault: Vault): Promise<VaultDirectoryBatch[]> {
+async function scanWithList(vault: SyncFileStore): Promise<VaultDirectoryBatch[]> {
   const batches: VaultDirectoryBatch[] = []
   let directories = ['']
   while (directories.length > 0) {
@@ -95,11 +95,20 @@ async function scanWithList(vault: Vault): Promise<VaultDirectoryBatch[]> {
 }
 
 function isVisibleEntry(entry: VaultEntry): boolean {
-  return entry.path !== '.cnote' && !entry.path.startsWith('.cnote/')
+  return entry.path === '.cnote' ||
+    entry.path === '.cnote/index' ||
+    isSyncFilePath(entry.path)
+}
+
+/** User files plus the portable database archive; other .cnote data is local. */
+export function isSyncFilePath(value: unknown): value is string {
+  return typeof value === 'string' && value !== '' && value !== '.cnote' &&
+    (value.startsWith('.cnote/index/') || !value.startsWith('.cnote/')) &&
+    !value.split('/').includes('..')
 }
 
 function sameSourceIdentity(
-  cached: PortableFileEntry,
+  cached: SyncFileEntry,
   current: ScannedVaultEntry,
 ): boolean {
   if (
@@ -123,8 +132,8 @@ async function hashBytes(content: Uint8Array): Promise<string> {
 }
 
 async function readStableHash(
-  vault: Vault,
-  entry: PortableFileEntry,
+  vault: SyncFileStore,
+  entry: SyncFileEntry,
 ): Promise<string> {
   const content = await vault.readBinary(entry.path)
   const current = await vault.stat(entry.path)

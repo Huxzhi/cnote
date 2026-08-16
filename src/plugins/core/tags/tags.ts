@@ -1,6 +1,6 @@
 import { ItemView } from '../../../components/ItemView.ts'
 import type { CachedMarkdown } from '../../../metadata/metadataCache.ts'
-import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
+import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
 import type { SearchPluginApi } from '../search/search.ts'
 import { Plugin } from '../../plugins.ts'
 import { createInlineTagExtension } from './cm6/inlineTagExtension.ts'

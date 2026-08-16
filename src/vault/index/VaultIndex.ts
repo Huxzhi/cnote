@@ -1,4 +1,4 @@
-import { Events } from '../events.ts'
+import { Events } from '../../events.ts'
 import {
   basename,
   dirname,
@@ -7,41 +7,45 @@ import {
   type Vault,
   type VaultDirectoryBatch,
   type VaultEntry,
-} from './vault.ts'
+} from '../vault.ts'
 import {
-  getVaultRecordStore,
-  type VaultRecordSnapshot,
-  type VaultRecordStore,
-} from './VaultRecordStore.ts'
-import { PortableIndexStore } from '../sync/portableIndex.ts'
+  getVaultIndexCache,
+  type VaultIndexCache,
+} from './VaultIndexCache.ts'
+import {
+  createIndexPathFilter,
+  DEFAULT_INDEX_EXCLUDE_PATTERNS,
+  normalizeIndexExcludePatterns,
+} from './filters.ts'
+import { mapWithConcurrency, scanVault } from './scanVault.ts'
+import {
+  buildMaps,
+  changedDirectoryState,
+  classifyDirectoryChange,
+  createSnapshot,
+  EMPTY_DIRECTORY_CHANGE,
+  isContentHash,
+  mergeDirectoryChanges,
+  parseSnapshot,
+  retainContentHash,
+  sameDirectoryEntry,
+  sameEntry,
+  sameFileIdentity,
+  snapshotFromBatches,
+  sortEntries,
+  type DirectoryChange,
+  type IndexedVaultEntry,
+  type PersistedVaultIndexSnapshot,
+} from './vaultIndexState.ts'
 
 const SCAN_CONCURRENCY = 8
 const CACHE_SAVE_DELAY = 15_000
 
-export interface IndexedVaultEntry extends VaultEntry {
-  stat: FileStat
-  /** SHA-256 of file content when it has been computed by a content consumer. */
-  contentHash?: string
-}
-
-interface PersistedVaultIndexEntry {
-  name: string
-  path: string
-  kind: 'file' | 'folder'
-  mtime: number
-  size: number
-  sourceRevision?: string
-  contentHash?: string
-}
-
-interface PersistedVaultIndexSnapshot {
-  entries: PersistedVaultIndexEntry[]
-  portableHeadHash?: string
-}
-
 type VaultIndexEvents = {
-  /** Directories whose direct children changed. */
-  change: (dirs: readonly string[]) => void
+  /** Directories whose direct child membership, names, kinds, or order changed. */
+  'structure-change': (dirs: readonly string[]) => void
+  /** Existing entries whose stat or content identity changed. */
+  'entry-change': (paths: readonly string[]) => void
   /** The background filesystem verification completed. */
   resolved: () => void
 }
@@ -60,15 +64,16 @@ export class VaultIndex extends Events<VaultIndexEvents> {
   private unsubscribers: Array<() => void> = []
   private bootstrapPromise: Promise<boolean> = Promise.resolve(false)
   private scanPromise: Promise<void> | null = null
-  private recordStore: VaultRecordStore | null = null
+  private indexCache: VaultIndexCache | null = null
   private cacheSaveTimer: ReturnType<typeof setTimeout> | null = null
   private cacheSavePromise: Promise<void> | null = null
-  private dirRefreshes = new Map<string, Promise<void>>()
+  private dirRefreshes = new Map<string, Promise<DirectoryChange>>()
   private generation = 0
   private mutationGeneration = 0
-  private portableHeadHash: string | null = null
   private rescanRequested = false
   private backgroundScanning = true
+  private excludePatterns: string[] = [...DEFAULT_INDEX_EXCLUDE_PATTERNS]
+  private pathFilter = createIndexPathFilter(this.excludePatterns)
   private ready = false
   private verified = false
 
@@ -83,6 +88,46 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     return this.backgroundScanning
   }
 
+  getExcludePatterns(): readonly string[] {
+    return [...this.excludePatterns]
+  }
+
+  setExcludePatterns(patterns: readonly string[]): void {
+    const normalized = normalizeIndexExcludePatterns(patterns)
+    if (
+      normalized.length === this.excludePatterns.length &&
+      normalized.every((pattern, index) =>
+        pattern === this.excludePatterns[index])
+    ) return
+    const previousChildren = new Map(this.children)
+    this.excludePatterns = normalized
+    this.pathFilter = createIndexPathFilter(normalized)
+    for (const path of [...this.entries.keys()]) {
+      if (!this.pathFilter(path)) this.removeSubtree(path)
+    }
+    for (const [dir, children] of [...this.children]) {
+      if (!this.pathFilter(dir)) {
+        this.children.delete(dir)
+        continue
+      }
+      this.children.set(
+        dir,
+        children.filter((entry) => this.pathFilter(entry.path)),
+      )
+    }
+    if (!this.children.has('')) this.children.set('', [])
+    this.verified = false
+    this.markMutation()
+    const changed = changedDirectoryState(previousChildren, this.children)
+    this.publishChanges(changed)
+    this.scheduleSave()
+    if (this.vault && !this.scanPromise) void this.rebuild().catch(() => {})
+  }
+
+  isPathIndexed(path: string): boolean {
+    return this.pathFilter(path)
+  }
+
   setVault(vault: Vault | null): void {
     this.generation++
     this.unsubscribers.splice(0).forEach((unsubscribe) => unsubscribe())
@@ -94,12 +139,11 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     this.scanPromise = null
     this.cacheSavePromise = null
     this.dirRefreshes.clear()
-    this.recordStore = vault ? getVaultRecordStore(vault.cacheKey) : null
+    this.indexCache = vault ? getVaultIndexCache(vault.cacheKey) : null
     this.ready = false
     this.verified = false
     this.rescanRequested = false
     this.mutationGeneration = 0
-    this.portableHeadHash = null
     if (!vault) {
       this.bootstrapPromise = Promise.resolve(false)
       return
@@ -113,6 +157,10 @@ export class VaultIndex extends Events<VaultIndexEvents> {
       vault.on('rename', (oldPath, newPath) =>
         this.handleRename(oldPath, newPath)),
       vault.on('modify', (path) => this.handleModify(path)),
+      vault.on('rescan', () => {
+        this.markMutation()
+        void this.rebuild().catch(() => {})
+      }),
     ]
     // Cache restoration and the first verification start with the Vault session,
     // rather than waiting for FileTree or MetadataCache to request the index.
@@ -166,6 +214,10 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     return [...this.entries.values()]
   }
 
+  getEntry(path: string): IndexedVaultEntry | null {
+    return this.entries.get(path) ?? null
+  }
+
   getChildren(dir: string): readonly IndexedVaultEntry[] {
     return this.children.get(dir) ?? []
   }
@@ -192,7 +244,22 @@ export class VaultIndex extends Events<VaultIndexEvents> {
    */
   async refreshPath(path: string): Promise<boolean> {
     const vault = this.vault
-    if (!vault || !isIndexedVaultPath(path) || path === '') return false
+    if (!vault || path === '') return false
+    if (!this.pathFilter(path)) {
+      if (!this.entries.has(path)) return false
+      const parent = dirname(path)
+      this.markMutation()
+      this.removeSubtree(path)
+      this.children.set(
+        parent,
+        (this.children.get(parent) ?? []).filter(
+          (entry) => entry.path !== path,
+        ),
+      )
+      this.trigger('structure-change', [parent])
+      this.scheduleSave()
+      return true
+    }
     const generation = this.generation
     const stat = await vault.stat(path)
     if (generation !== this.generation || vault !== this.vault) return false
@@ -210,7 +277,7 @@ export class VaultIndex extends Events<VaultIndexEvents> {
         ),
       )
       this.ready = true
-      this.trigger('change', [parent])
+      this.trigger('structure-change', [parent])
       this.scheduleSave()
       return true
     }
@@ -233,7 +300,10 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     else siblings.push(next)
     this.children.set(parent, sortEntries(siblings))
     this.ready = true
-    this.trigger('change', [parent])
+    if (!previous || !sameDirectoryEntry(previous, next))
+      this.trigger('structure-change', [parent])
+    else
+      this.trigger('entry-change', [path])
     this.scheduleSave()
     return true
   }
@@ -249,15 +319,14 @@ export class VaultIndex extends Events<VaultIndexEvents> {
       !current ||
       current.kind !== 'file' ||
       current.stat.kind !== 'file' ||
-      current.stat.mtime !== expected.mtime ||
-      current.stat.size !== expected.size ||
-      current.stat.sourceRevision !== expected.sourceRevision
+      !sameFileIdentity(current.stat, expected)
     ) {
       return false
     }
     if (current.contentHash === contentHash) return true
     const updated = { ...current, contentHash }
     this.replaceEntry(updated)
+    this.trigger('entry-change', [path])
     this.scheduleSave()
     return true
   }
@@ -266,15 +335,14 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     const vault = this.vault
     if (!vault) return
     await this.bootstrapPromise
-    const changed: string[] = []
+    const changes: DirectoryChange[] = []
     for (const dir of new Set(dirs)) {
-      if (!isIndexedVaultPath(dir)) continue
-      await this.refreshDirOnce(vault, dir)
-      changed.push(dir)
+      if (!this.pathFilter(dir)) continue
+      changes.push(await this.refreshDirOnce(vault, dir))
     }
-    if (changed.length > 0) {
+    if (changes.length > 0) {
       this.ready = true
-      this.trigger('change', changed)
+      this.publishChanges(mergeDirectoryChanges(changes))
       this.scheduleSave()
     }
   }
@@ -300,29 +368,26 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     vault: Vault,
     generation: number,
   ): Promise<boolean> {
-    const store = this.recordStore
-    if (!store) return false
-    let stored = await store.load()
-    const portable = await new PortableIndexStore(vault).load()
+    const cache = this.indexCache
+    if (!cache) return false
+    const stored = await cache.load()
     if (generation !== this.generation || vault !== this.vault) return false
-    if (portable && stored.state.portableHeadHash !== portable.headHash) {
-      await store.mergePortable(portable.records, portable.headHash)
-      stored = await store.load()
-      if (generation !== this.generation || vault !== this.vault) return false
-    }
-    this.portableHeadHash = portable?.headHash ?? null
-    const hasStoredSnapshot = stored.records.length > 0 ||
-      Boolean(stored.state.portableHeadHash)
+    const hasStoredSnapshot = stored.length > 0
     const restored = hasStoredSnapshot
-      ? parseSnapshot(snapshotFromRecords(stored))
+      ? parseSnapshot({ entries: stored })
       : null
-    if (hasStoredSnapshot && !restored) await store.clear().catch(() => {})
+    if (hasStoredSnapshot && !restored) await cache.clear().catch(() => {})
     if (!restored) return false
-    const { entries, children } = buildMaps(restored)
+    const visible: PersistedVaultIndexSnapshot = {
+      ...restored,
+      entries: restored.entries.filter((entry) =>
+        this.pathFilter(entry.path)),
+    }
+    const { entries, children } = buildMaps(visible)
     this.entries = entries
     this.children = children
     this.ready = true
-    this.trigger('change', [...children.keys()])
+    this.trigger('structure-change', [...children.keys()])
     return true
   }
 
@@ -334,12 +399,13 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     const batches = vault.scanAll
       ? await vault.scanAll({
           concurrency: SCAN_CONCURRENCY,
-          include: isVisibleEntry,
+          include: (entry) => this.pathFilter(entry.path),
           onDirectory: (batch) =>
             this.publishDirectory(batch, vault, generation),
         })
-      : await scanWithListAndStat(vault, {
+      : await scanVault(vault, {
           concurrency: SCAN_CONCURRENCY,
+          include: (entry) => this.pathFilter(entry.path),
           onDirectory: (batch) =>
             this.publishDirectory(batch, vault, generation),
         })
@@ -351,12 +417,12 @@ export class VaultIndex extends Events<VaultIndexEvents> {
 
     const snapshot = snapshotFromBatches(batches, this.entries)
     const next = buildMaps(snapshot)
-    const changed = changedDirectories(this.children, next.children)
+    const changed = changedDirectoryState(this.children, next.children)
     this.entries = next.entries
     this.children = next.children
     this.ready = true
     this.verified = true
-    if (changed.length > 0) this.trigger('change', changed)
+    this.publishChanges(changed)
     this.trigger('resolved')
     this.scheduleSave()
   }
@@ -367,9 +433,10 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     generation: number,
   ): void {
     if (generation !== this.generation || vault !== this.vault) return
+    const previousEntries = this.children.get(batch.dir) ?? []
     const entries = sortEntries(
       batch.entries
-        .filter(isVisibleEntry)
+        .filter((entry) => this.pathFilter(entry.path))
         .map((entry) => retainContentHash(entry, this.entries.get(entry.path))),
     )
     const previous = new Set(
@@ -384,21 +451,36 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     for (const removed of previous) this.removeSubtree(removed)
     this.children.set(batch.dir, entries)
     this.ready = true
-    this.trigger('change', [batch.dir])
+    this.publishChanges(classifyDirectoryChange(
+      batch.dir,
+      previousEntries,
+      entries,
+    ))
   }
 
-  private async refreshDir(vault: Vault, dir: string): Promise<void> {
+  private async refreshDir(
+    vault: Vault,
+    dir: string,
+  ): Promise<DirectoryChange> {
+    const previousEntries = this.children.get(dir) ?? []
     let listed: VaultEntry[]
     try {
-      listed = (await vault.list(dir)).filter(isVisibleEntry)
+      listed = (await vault.list(dir)).filter((entry) =>
+        this.pathFilter(entry.path),
+      )
     } catch {
       this.removeSubtree(dir)
-      return
+      return previousEntries.length > 0
+        ? { structureDirs: [dir], entryPaths: [] }
+        : EMPTY_DIRECTORY_CHANGE
     }
     const previous = new Set(
       (this.children.get(dir) ?? []).map((entry) => entry.path),
     )
-    const next = await mapLimit(listed, SCAN_CONCURRENCY, async (entry) => {
+    const next = await mapWithConcurrency(
+      listed,
+      SCAN_CONCURRENCY,
+      async (entry) => {
       if (entry.kind === 'folder') {
         return {
           ...entry,
@@ -407,7 +489,8 @@ export class VaultIndex extends Events<VaultIndexEvents> {
       }
       const stat = await vault.stat(entry.path)
       return stat ? { ...entry, stat } : null
-    })
+      },
+    )
     const indexed = sortEntries(next
       .filter((entry): entry is IndexedVaultEntry => entry !== null)
       .map((entry) => retainContentHash(entry, this.entries.get(entry.path))))
@@ -419,9 +502,13 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     }
     for (const removed of previous) this.removeSubtree(removed)
     this.children.set(dir, indexed)
+    return classifyDirectoryChange(dir, previousEntries, indexed)
   }
 
-  private refreshDirOnce(vault: Vault, dir: string): Promise<void> {
+  private refreshDirOnce(
+    vault: Vault,
+    dir: string,
+  ): Promise<DirectoryChange> {
     const current = this.dirRefreshes.get(dir)
     if (current) return current
     const refresh = this.refreshDir(vault, dir)
@@ -452,13 +539,14 @@ export class VaultIndex extends Events<VaultIndexEvents> {
       // Clear the hash even when a same-size write happened within one mtime tick.
       contentHash: undefined,
     }
+    if (sameEntry(current, updated)) return
     this.replaceEntry(updated)
-    this.trigger('change', [dirname(path)])
+    this.trigger('entry-change', [path])
     this.scheduleSave()
   }
 
   private handlePathChange(path: string): void {
-    if (!isIndexedVaultPath(path)) return
+    if (!this.pathFilter(path)) return
     this.markMutation()
     void this.refreshDirs([dirname(path)]).catch(() => {
       this.rescanRequested = true
@@ -466,20 +554,28 @@ export class VaultIndex extends Events<VaultIndexEvents> {
   }
 
   private handleRename(oldPath: string, newPath: string): void {
-    if (!isIndexedVaultPath(oldPath) && !isIndexedVaultPath(newPath)) return
+    const oldIndexed = this.pathFilter(oldPath)
+    const newIndexed = this.pathFilter(newPath)
+    if (!oldIndexed && !newIndexed) return
     this.markMutation()
-    if (isIndexedVaultPath(oldPath) && isIndexedVaultPath(newPath))
+    if (oldIndexed && newIndexed)
       this.renameSubtree(oldPath, newPath)
-    void this.refreshDirs([
+    else if (oldIndexed) this.removeSubtree(oldPath)
+    const refresh = this.refreshDirs([
       dirname(oldPath),
       dirname(newPath),
-    ]).catch(() => {
-      this.rescanRequested = true
-    })
+    ])
+    void refresh
+      .then(() => {
+        if (oldIndexed !== newIndexed) return this.rebuild()
+      })
+      .catch(() => {
+        this.rescanRequested = true
+      })
   }
 
   private handleModify(path: string): void {
-    if (!isIndexedVaultPath(path)) return
+    if (!this.pathFilter(path)) return
     this.markMutation()
     void this.refreshStat(path).catch(() => {
       this.rescanRequested = true
@@ -520,7 +616,7 @@ export class VaultIndex extends Events<VaultIndexEvents> {
       if (nextDir !== dir) this.children.delete(dir)
       this.children.set(nextDir, sortEntries(nextEntries))
     }
-    this.trigger('change', [dirname(oldPath), dirname(newPath)])
+    this.trigger('structure-change', [dirname(oldPath), dirname(newPath)])
   }
 
   private removeSubtree(path: string): void {
@@ -541,8 +637,15 @@ export class VaultIndex extends Events<VaultIndexEvents> {
     if (index >= 0) siblings[index] = entry
   }
 
+  private publishChanges(change: DirectoryChange): void {
+    if (change.structureDirs.length > 0)
+      this.trigger('structure-change', change.structureDirs)
+    if (change.entryPaths.length > 0)
+      this.trigger('entry-change', change.entryPaths)
+  }
+
   private scheduleSave(): void {
-    if (!this.recordStore || this.cacheSaveTimer !== null) return
+    if (!this.indexCache || this.cacheSaveTimer !== null) return
     this.cacheSaveTimer = setTimeout(() => {
       this.cacheSaveTimer = null
       void this.saveSnapshot()
@@ -552,11 +655,11 @@ export class VaultIndex extends Events<VaultIndexEvents> {
   }
 
   private async saveSnapshot(): Promise<void> {
-    const store = this.recordStore
-    if (!store || !this.ready) return
+    const cache = this.indexCache
+    if (!cache || !this.ready) return
     if (this.cacheSavePromise) return this.cacheSavePromise
-    const snapshot = createSnapshot(this.entries, this.portableHeadHash)
-    const save = store.saveIndex(snapshot.entries)
+    const snapshot = createSnapshot(this.entries)
+    const save = cache.save(snapshot.entries)
     this.cacheSavePromise = save
     try {
       await save
@@ -564,311 +667,4 @@ export class VaultIndex extends Events<VaultIndexEvents> {
       if (this.cacheSavePromise === save) this.cacheSavePromise = null
     }
   }
-}
-
-async function scanWithListAndStat(
-  vault: Vault,
-  options: {
-    concurrency: number
-    onDirectory: (batch: VaultDirectoryBatch) => void
-  },
-): Promise<VaultDirectoryBatch[]> {
-  const batches: VaultDirectoryBatch[] = []
-  let directories = ['']
-  while (directories.length > 0) {
-    const listed = await mapLimit(
-      directories,
-      options.concurrency,
-      async (dir) => ({
-        dir,
-        entries: (await vault.list(dir)).filter(isVisibleEntry),
-      }),
-    )
-    const nextDirectories: string[] = []
-    for (const result of listed) {
-      const scanned = await mapLimit(
-        result.entries,
-        options.concurrency,
-        async (entry): Promise<ScannedVaultEntry | null> => {
-          if (entry.kind === 'folder') {
-            nextDirectories.push(entry.path)
-            return {
-              ...entry,
-              stat: { kind: 'folder', mtime: 0, size: 0 },
-            }
-          }
-          const stat = await vault.stat(entry.path)
-          return stat ? { ...entry, stat } : null
-        },
-      )
-      const batch = {
-        dir: result.dir,
-        entries: sortEntries(
-          scanned.filter(
-            (entry): entry is ScannedVaultEntry => entry !== null,
-          ),
-        ),
-      }
-      batches.push(batch)
-      options.onDirectory(batch)
-    }
-    directories = nextDirectories
-  }
-  return batches
-}
-
-async function mapLimit<T, R>(
-  values: readonly T[],
-  limit: number,
-  mapper: (value: T, index: number) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(values.length)
-  let cursor = 0
-  const workers = Array.from(
-    { length: Math.min(Math.max(1, limit), values.length) },
-    async () => {
-      while (cursor < values.length) {
-        const index = cursor++
-        results[index] = await mapper(values[index], index)
-      }
-    },
-  )
-  await Promise.all(workers)
-  return results
-}
-
-function createSnapshot(
-  entries: ReadonlyMap<string, IndexedVaultEntry>,
-  portableHeadHash?: string | null,
-): PersistedVaultIndexSnapshot {
-  return {
-    entries: [...entries.values()]
-      .sort((left, right) => left.path.localeCompare(right.path))
-      .map((entry) => ({
-        name: entry.name,
-        path: entry.path,
-        kind: entry.kind,
-        mtime: entry.stat.mtime,
-        size: entry.stat.size,
-        ...(entry.stat.sourceRevision
-          ? { sourceRevision: entry.stat.sourceRevision }
-          : {}),
-        ...(entry.contentHash ? { contentHash: entry.contentHash } : {}),
-      })),
-    ...(portableHeadHash ? { portableHeadHash } : {}),
-  }
-}
-
-function snapshotFromRecords(
-  snapshot: VaultRecordSnapshot,
-): PersistedVaultIndexSnapshot {
-  return {
-    entries: snapshot.records.map(({
-      recordHash: _recordHash,
-      localRevision: _localRevision,
-      ...entry
-    }) => entry),
-    ...(snapshot.state.portableHeadHash
-      ? { portableHeadHash: snapshot.state.portableHeadHash }
-      : {}),
-  }
-}
-
-function snapshotFromBatches(
-  batches: readonly VaultDirectoryBatch[],
-  current: ReadonlyMap<string, IndexedVaultEntry>,
-): PersistedVaultIndexSnapshot {
-  const entries = new Map<string, IndexedVaultEntry>()
-  for (const batch of batches) {
-    for (const entry of batch.entries) {
-      entries.set(
-        entry.path,
-        retainContentHash(entry, current.get(entry.path)),
-      )
-    }
-  }
-  return createSnapshot(entries)
-}
-
-function parseSnapshot(value: unknown): PersistedVaultIndexSnapshot | null {
-  if (!isRecord(value) || !Array.isArray(value.entries)) return null
-  if (
-    value.portableHeadHash !== undefined &&
-    !isContentHash(value.portableHeadHash)
-  ) {
-    return null
-  }
-  const seen = new Set<string>()
-  const entries: PersistedVaultIndexSnapshot['entries'] = []
-  for (const candidate of value.entries) {
-    if (!isRecord(candidate)) return null
-    const {
-      name,
-      path,
-      kind,
-      mtime,
-      size,
-      sourceRevision,
-      contentHash,
-    } = candidate
-    if (
-      typeof name !== 'string' ||
-      typeof path !== 'string' ||
-      (kind !== 'file' && kind !== 'folder') ||
-      typeof mtime !== 'number' ||
-      !Number.isFinite(mtime) ||
-      mtime < 0 ||
-      typeof size !== 'number' ||
-      !Number.isFinite(size) ||
-      size < 0 ||
-      (sourceRevision !== undefined &&
-        typeof sourceRevision !== 'string') ||
-      path === '' ||
-      basename(path) !== name ||
-      !isIndexedVaultPath(path) ||
-      seen.has(path) ||
-      (contentHash !== undefined &&
-        (kind !== 'file' || !isContentHash(contentHash)))
-    ) {
-      return null
-    }
-    seen.add(path)
-    entries.push({
-      name,
-      path,
-      kind,
-      mtime,
-      size,
-      ...(typeof sourceRevision === 'string' ? { sourceRevision } : {}),
-      ...(typeof contentHash === 'string' ? { contentHash } : {}),
-    })
-  }
-  const folders = new Set(
-    entries.filter((entry) => entry.kind === 'folder').map((entry) => entry.path),
-  )
-  if (entries.some((entry) => dirname(entry.path) !== '' &&
-    !folders.has(dirname(entry.path)))) return null
-  return {
-    entries,
-    ...(typeof value.portableHeadHash === 'string'
-      ? { portableHeadHash: value.portableHeadHash }
-      : {}),
-  }
-}
-
-function buildMaps(snapshot: PersistedVaultIndexSnapshot): {
-  entries: Map<string, IndexedVaultEntry>
-  children: Map<string, IndexedVaultEntry[]>
-} {
-  const entries = new Map<string, IndexedVaultEntry>()
-  const children = new Map<string, IndexedVaultEntry[]>([['', []]])
-  for (const persisted of snapshot.entries) {
-    const entry: IndexedVaultEntry = {
-      name: persisted.name,
-      path: persisted.path,
-      kind: persisted.kind,
-      stat: {
-        kind: persisted.kind,
-        mtime: persisted.mtime,
-        size: persisted.size,
-        ...(persisted.sourceRevision
-          ? { sourceRevision: persisted.sourceRevision }
-          : {}),
-      },
-      ...(persisted.contentHash
-        ? { contentHash: persisted.contentHash }
-        : {}),
-    }
-    entries.set(entry.path, entry)
-    const siblings = children.get(dirname(entry.path)) ?? []
-    siblings.push(entry)
-    children.set(dirname(entry.path), siblings)
-    if (entry.kind === 'folder' && !children.has(entry.path))
-      children.set(entry.path, [])
-  }
-  for (const [dir, values] of children)
-    children.set(dir, sortEntries(values))
-  return { entries, children }
-}
-
-function changedDirectories(
-  current: ReadonlyMap<string, readonly IndexedVaultEntry[]>,
-  next: ReadonlyMap<string, readonly IndexedVaultEntry[]>,
-): string[] {
-  const changed: string[] = []
-  for (const dir of new Set([...current.keys(), ...next.keys()])) {
-    const left = current.get(dir) ?? []
-    const right = next.get(dir) ?? []
-    if (
-      left.length !== right.length ||
-      left.some((entry, index) => !sameEntry(entry, right[index]))
-    ) {
-      changed.push(dir)
-    }
-  }
-  return changed
-}
-
-function sameEntry(
-  left: IndexedVaultEntry,
-  right: IndexedVaultEntry | undefined,
-): boolean {
-  return !!right &&
-    left.path === right.path &&
-    left.kind === right.kind &&
-    left.stat.mtime === right.stat.mtime &&
-    left.stat.size === right.stat.size &&
-    left.stat.sourceRevision === right.stat.sourceRevision &&
-    left.contentHash === right.contentHash
-}
-
-function retainContentHash(
-  scanned: ScannedVaultEntry,
-  previous: IndexedVaultEntry | undefined,
-): IndexedVaultEntry {
-  if (
-    previous?.kind === 'file' &&
-    scanned.kind === 'file' &&
-    previous.stat.kind === 'file' &&
-    scanned.stat.kind === 'file' &&
-    sameFileIdentity(previous.stat, scanned.stat) &&
-    previous.contentHash
-  ) {
-    return { ...scanned, contentHash: previous.contentHash }
-  }
-  return scanned
-}
-
-function sameFileIdentity(left: FileStat, right: FileStat): boolean {
-  if (
-    left.sourceRevision !== undefined ||
-    right.sourceRevision !== undefined
-  ) {
-    return left.sourceRevision === right.sourceRevision &&
-      left.size === right.size
-  }
-  return left.mtime === right.mtime && left.size === right.size
-}
-
-function sortEntries<T extends VaultEntry>(entries: readonly T[]): T[] {
-  return [...entries].sort((left, right) => {
-    if (left.kind !== right.kind) return left.kind === 'folder' ? -1 : 1
-    return left.name.localeCompare(right.name)
-  })
-}
-
-function isVisibleEntry(entry: VaultEntry): boolean {
-  return !entry.name.startsWith('.') && isIndexedVaultPath(entry.path)
-}
-
-function isIndexedVaultPath(path: string): boolean {
-  return path === '' || path.split('/').every((segment) => !segment.startsWith('.'))
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function isContentHash(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 }

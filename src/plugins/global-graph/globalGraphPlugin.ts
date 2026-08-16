@@ -1,6 +1,6 @@
 import { Network } from 'lucide'
 import { ItemView } from '../../components/ItemView.ts'
-import type { WorkspaceLeaf } from '../../workspace/workspace.ts'
+import type { WorkspaceLeaf } from '../../workspace/runtime.ts'
 import { Plugin } from '../plugins.ts'
 import {
   buildGlobalLinkGraph,

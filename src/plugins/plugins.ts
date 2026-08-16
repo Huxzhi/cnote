@@ -10,9 +10,9 @@ import type {
 } from './core/editor/cm6/extensionRegistry.ts'
 import type {
   RibbonAction,
-  StorageLike,
   ViewFactory,
 } from '../workspace/workspace.ts'
+import type { StorageLike } from '../workspace/model.ts'
 
 export const PLUGINS_STORAGE_KEY = 'cnote:community-plugins'
 

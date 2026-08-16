@@ -1,5 +1,5 @@
 import { FileView } from '../../../components/FileView.ts'
-import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
+import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
 
 /** 使用浏览器内置 PDF 阅读器展示 Vault 中的 PDF 文件。 */
 export class PdfView extends FileView {
@@ -22,7 +22,7 @@ export class PdfView extends FileView {
 
   protected async onLoadFile(file: string): Promise<void> {
     const version = ++this.pdfLoadVersion
-    const vault = this.app.getVault()
+    const vault = this.app.vault
     if (!vault) {
       this.showMessage('尚未打开文件夹')
       return

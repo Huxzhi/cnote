@@ -1,5 +1,5 @@
 import { Plugin } from '../../plugins.ts'
-import type { WorkspaceLeaf } from '../../../workspace/workspace.ts'
+import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
 import { MarkdownView } from './editorView.ts'
 import {
   readMarkdownRelatedOptions,
