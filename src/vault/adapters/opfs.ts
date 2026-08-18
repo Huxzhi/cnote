@@ -3,7 +3,11 @@ import {
   removeDeviceOperationIntent,
   writeDeviceOperationIntent,
 } from '../../lib/db/index.ts'
-import { setLastVaultKind } from './local.ts'
+import {
+  getLastManagedVaultName,
+  setLastManagedVaultName,
+  setLastVaultKind,
+} from './local.ts'
 import { canObserveFileSystem, observeFileSystem } from './observer.ts'
 import {
   basename,
@@ -20,9 +24,14 @@ import {
   type VaultScanOptions,
 } from '../vault.ts'
 
-const MANAGED_ROOT = 'cnote-vault'
+const MANAGED_ROOT = 'cnote-vaults'
 const STAGING_ROOT = '.cnote/opfs-staging'
-export const OPFS_VAULT_CACHE_KEY = 'opfs:browser-managed'
+const LEGACY_MANAGED_ROOT = 'cnote-vault'
+
+export interface ManagedVaultInfo {
+  name: string
+  cacheKey: string
+}
 
 type OpfsOperationIntent =
   | {
@@ -70,7 +79,7 @@ export class OpfsVault extends Vault {
 
   constructor(
     rootHandle: FileSystemDirectoryHandle,
-    cacheKey = OPFS_VAULT_CACHE_KEY,
+    cacheKey = 'opfs:browser-managed',
   ) {
     super()
     this.rootHandle = rootHandle
@@ -415,20 +424,95 @@ export class OpfsVault extends Vault {
   }
 }
 
-export async function openManagedVault(): Promise<OpfsVault> {
+export function managedVaultCacheKey(name: string): string {
+  return `opfs:${encodeURIComponent(name)}`
+}
+
+export function normalizeManagedVaultName(value: string): string {
+  const name = value.trim()
+  if (
+    !isValidName(name) ||
+    name.includes('\\') ||
+    /[\u0000-\u001f\u007f]/.test(name)
+  ) throw new Error('Vault 名称不能为空，且不能包含路径分隔符或控制字符')
+  return name
+}
+
+export async function listManagedVaults(): Promise<ManagedVaultInfo[]> {
+  return listManagedVaultsIn(await getOpfsRoot())
+}
+
+export async function listManagedVaultsIn(
+  root: FileSystemDirectoryHandle,
+): Promise<ManagedVaultInfo[]> {
+  let managed: FileSystemDirectoryHandle
+  try {
+    managed = await root.getDirectoryHandle(MANAGED_ROOT)
+  } catch {
+    return []
+  }
+  const values: ManagedVaultInfo[] = []
+  for await (const [name, handle] of managed.entries()) {
+    if (handle.kind !== 'directory') continue
+    values.push({ name, cacheKey: managedVaultCacheKey(name) })
+  }
+  return values.sort((left, right) => left.name.localeCompare(right.name))
+}
+
+export async function createManagedVault(name: string): Promise<OpfsVault> {
+  return createManagedVaultIn(await getOpfsRoot(), name)
+}
+
+export async function createManagedVaultIn(
+  root: FileSystemDirectoryHandle,
+  value: string,
+): Promise<OpfsVault> {
+  const name = normalizeManagedVaultName(value)
+  const managed = await root.getDirectoryHandle(MANAGED_ROOT, { create: true })
+  try {
+    await managed.getDirectoryHandle(name)
+    throw new Error(`Vault “${name}” 已存在`)
+  } catch (error) {
+    if (error instanceof Error && error.message === `Vault “${name}” 已存在`)
+      throw error
+  }
+  const handle = await managed.getDirectoryHandle(name, { create: true })
+  return prepareManagedVault(handle, name)
+}
+
+export async function openManagedVault(name: string): Promise<OpfsVault> {
+  const normalized = normalizeManagedVaultName(name)
   const root = await getOpfsRoot()
-  const handle = await root.getDirectoryHandle(MANAGED_ROOT, { create: true })
-  const vault = new OpfsVault(handle)
+  const managed = await root.getDirectoryHandle(MANAGED_ROOT)
+  const handle = await managed.getDirectoryHandle(normalized)
+  return prepareManagedVault(handle, normalized)
+}
+
+async function prepareManagedVault(
+  handle: FileSystemDirectoryHandle,
+  name: string,
+): Promise<OpfsVault> {
+  const vault = new OpfsVault(handle, managedVaultCacheKey(name))
   await vault.recoverPendingOperations()
   await setLastVaultKind('opfs')
-  await navigator.storage.persist?.().catch(() => false)
+  await setLastManagedVaultName(name)
+  await globalThis.navigator?.storage?.persist?.().catch(() => false)
   return vault
 }
 
 export async function reopenManagedVault(): Promise<OpfsVault | null> {
   try {
+    const name = await getLastManagedVaultName()
+    return name ? await openManagedVault(name) : await reopenLegacyManagedVault()
+  } catch {
+    return null
+  }
+}
+
+async function reopenLegacyManagedVault(): Promise<OpfsVault | null> {
+  try {
     const root = await getOpfsRoot()
-    const handle = await root.getDirectoryHandle(MANAGED_ROOT)
+    const handle = await root.getDirectoryHandle(LEGACY_MANAGED_ROOT)
     const vault = new OpfsVault(handle)
     await vault.recoverPendingOperations()
     return vault
@@ -448,7 +532,11 @@ export async function getManagedStorageStatus(): Promise<ManagedStorageStatus> {
   let initialized = false
   try {
     const root = await getOpfsRoot()
-    await root.getDirectoryHandle(MANAGED_ROOT)
+    try {
+      await root.getDirectoryHandle(MANAGED_ROOT)
+    } catch {
+      await root.getDirectoryHandle(LEGACY_MANAGED_ROOT)
+    }
     initialized = true
   } catch {
     // No managed working copy has been created yet.

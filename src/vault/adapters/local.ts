@@ -29,6 +29,7 @@ const DB_NAME = 'cnote';
 const STORE = 'handles';
 const VAULT_KEY = 'vault-dir';
 const LAST_VAULT_KIND_KEY = 'last-vault-kind';
+const LAST_MANAGED_VAULT_KEY = 'last-managed-vault';
 
 export type LastVaultKind = 'local' | 'opfs';
 
@@ -85,6 +86,19 @@ export async function getLastVaultKind(): Promise<LastVaultKind | null> {
 
 export async function setLastVaultKind(kind: LastVaultKind): Promise<void> {
   await idbSet(LAST_VAULT_KIND_KEY, kind).catch(() => {})
+}
+
+export async function getLastManagedVaultName(): Promise<string | null> {
+  try {
+    const value = await idbGet(LAST_MANAGED_VAULT_KEY)
+    return typeof value === 'string' && value !== '' ? value : null
+  } catch {
+    return null
+  }
+}
+
+export async function setLastManagedVaultName(name: string): Promise<void> {
+  await idbSet(LAST_MANAGED_VAULT_KEY, name).catch(() => {})
 }
 
 // ---- 后端实现：每次调用从根句柄按路径段下钻（不缓存句柄，正确性优先） ----

@@ -8,11 +8,8 @@ import './plugins/folder-overview/folderOverview.css'
 import './plugins/global-graph/globalGraph.css'
 import './settings/settings.css'
 import {
-  getLastVaultKind,
   openVaultViaPicker,
-  reopenStoredVault,
 } from './vault/adapters/local.ts'
-import { openManagedVault, reopenManagedVault } from './vault/adapters/opfs.ts'
 import type { Vault } from './vault/vault.ts'
 import { renderVaultGate } from './vaultGate.ts'
 import './workspace/layout.css'
@@ -24,11 +21,6 @@ let sessionTransition: Promise<void> = Promise.resolve()
 function exposeApp(app: App | null): void {
   // 仅供本地开发时在浏览器控制台检查运行中的 Vault Session。
   if (import.meta.env.DEV) Object.assign(window, { cnoteApp: app })
-}
-
-async function restoreVault(): Promise<Vault | null> {
-  const lastKind = await getLastVaultKind()
-  return lastKind === 'opfs' ? reopenManagedVault() : reopenStoredVault()
 }
 
 async function replaceSession(vault: Vault): Promise<void> {
@@ -59,9 +51,15 @@ function queueSession(vault: Vault): Promise<void> {
 }
 
 async function requestVaultSwitch(kind: 'local' | 'opfs'): Promise<void> {
+  if (kind === 'opfs') {
+    await activeApp?.close()
+    activeApp = null
+    exposeApp(null)
+    showVaultGate()
+    return
+  }
   try {
-    const vault =
-      kind === 'local' ? await openVaultViaPicker() : await openManagedVault()
+    const vault = await openVaultViaPicker()
     await queueSession(vault)
   } catch {
     // 本地 picker 取消或后端不可用时保留当前 Session。
@@ -73,15 +71,6 @@ function showVaultGate(): void {
 }
 
 async function bootstrap(): Promise<void> {
-  try {
-    const vault = await restoreVault()
-    if (vault) {
-      await queueSession(vault)
-      return
-    }
-  } catch {
-    // 无法静默恢复时回到 Vault Gate。
-  }
   showVaultGate()
 }
 

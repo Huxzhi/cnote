@@ -37,6 +37,16 @@ test('App delegates Vault Session switching to the bootstrap layer', () => {
   assert.deepEqual(requested, ['local', 'opfs']);
 });
 
+test('App exposes database export as a core ribbon action', () => {
+  const { ws } = makeApp();
+
+  const action = ws
+    .getRibbonActions()
+    .find((candidate) => candidate.id === 'export-database');
+  assert.equal(action?.title, '导出数据库到 .cnote');
+  assert.equal(action?.position, 'bottom');
+});
+
 test('Workspace caches runtime leaves and exposes the owning App through them', () => {
   const { ws, app } = makeApp();
   const id = ws.createLeaf({ type: 'placeholder', title: 'runtime' });

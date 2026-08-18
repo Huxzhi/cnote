@@ -154,10 +154,9 @@ test('core plugins load unconditionally, stay out of the settings list, ignore s
   ) // 列表里没有核心插件
 })
 
-test('sync core plugin exposes its engine API and ribbon action', async () => {
+test('sync core plugin exposes device configuration and download action', async () => {
   const local = new TestOpfsVault({ 'A.md': '# A' })
   const { app, ws } = makeApp(local)
-  const remote = new TestOpfsVault()
   const manager = new PluginManager(
     app,
     new MemoryStorage(),
@@ -168,8 +167,16 @@ test('sync core plugin exposes its engine API and ribbon action', async () => {
   await manager.loadInitial()
   const api = app.getPluginApi<SyncApi>('sync')
   assert.ok(api)
-  api.setTarget({ id: 'memory://plugin-test', vault: remote })
-  assert.equal(api.getTarget()?.vault, remote)
+  assert.deepEqual(api.getConfig(), { provider: 'none' })
+  await api.updateConfig({
+    provider: 'github',
+    owner: 'owner',
+    repository: 'notes',
+    branch: 'main',
+    rootPath: '',
+    token: 'secret',
+  })
+  assert.equal(api.getConfig().provider, 'github')
   assert.equal(
     ws.getRibbonActions().find((action) => action.id === 'sync')?.position,
     'bottom',

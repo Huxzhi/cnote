@@ -294,6 +294,11 @@ export class TextComponent {
     return this
   }
 
+  setInputType(type: 'text' | 'password' | 'url'): this {
+    this.inputEl.type = type
+    return this
+  }
+
   setDisabled(disabled: boolean): this {
     this.inputEl.disabled = disabled
     return this

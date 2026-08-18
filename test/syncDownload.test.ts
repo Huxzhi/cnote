@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { SyncDownloadService } from '../src/plugins/core/sync/pullService.ts'
+import type {
+  RemoteFileEntry,
+  RemoteFileProvider,
+} from '../src/plugins/core/sync/remoteProvider.ts'
+import { createRemoteProvider } from '../src/plugins/core/sync/remoteProvider.ts'
+import {
+  SyncConfigStore,
+  validateSyncConfig,
+} from '../src/plugins/core/sync/syncConfig.ts'
+import { TestOpfsVault } from './support/opfs.ts'
+
+test('sync credentials are device-local and isolated by OPFS Vault cache key', async () => {
+  const first = new SyncConfigStore(`opfs:first-${Date.now()}`)
+  const second = new SyncConfigStore(`opfs:second-${Date.now()}`)
+  await first.save({
+    provider: 'github',
+    owner: 'owner',
+    repository: 'notes',
+    branch: 'main',
+    rootPath: 'vault',
+    token: 'secret',
+  })
+  assert.equal((await first.load()).provider, 'github')
+  assert.deepEqual(await second.load(), { provider: 'none' })
+  assert.throws(() => validateSyncConfig({ provider: 'none' }), /尚未配置/)
+})
+
+class MemoryRemote implements RemoteFileProvider {
+  readonly id = 'memory:remote'
+  reads: string[] = []
+  entries: RemoteFileEntry[]
+  files: Map<string, Uint8Array>
+
+  constructor(seed: Record<string, { content: string; revision: string }>) {
+    this.files = new Map(Object.entries(seed).map(([path, value]) => [
+      path,
+      new TextEncoder().encode(value.content),
+    ]))
+    this.entries = Object.entries(seed).map(([path, value]) => ({
+      path,
+      size: this.files.get(path).byteLength,
+      revision: value.revision,
+    }))
+  }
+
+  async listFiles(): Promise<RemoteFileEntry[]> {
+    return this.entries
+  }
+
+  async readFile(path: string): Promise<Uint8Array> {
+    this.reads.push(path)
+    return Uint8Array.from(this.files.get(path))
+  }
+}
+
+test('sync download updates changed remote files without deleting local-only files', async () => {
+  const vault = new TestOpfsVault({ 'local.md': '# Local' })
+  const remote = new MemoryRemote({
+    'Notes/A.md': { content: '# A', revision: 'a-1' },
+    '.cnote/settings.json': { content: '{}', revision: 'settings-1' },
+  })
+  const service = new SyncDownloadService(vault)
+
+  const first = await service.download(remote)
+  assert.equal(first.downloaded, 2)
+  assert.equal(await vault.read('Notes/A.md'), '# A')
+  assert.equal(await vault.read('local.md'), '# Local')
+
+  remote.reads.length = 0
+  const unchanged = await service.download(remote)
+  assert.equal(unchanged.downloaded, 0)
+  assert.equal(unchanged.skipped, 2)
+  assert.deepEqual(remote.reads, [])
+
+  remote.entries = remote.entries.map((entry) =>
+    entry.path === 'Notes/A.md' ? { ...entry, revision: 'a-2' } : entry)
+  const changed = await service.download(remote)
+  assert.equal(changed.downloaded, 1)
+  assert.deepEqual(remote.reads, ['Notes/A.md'])
+})
+
+test('sync download preserves first-contact local conflicts', async () => {
+  const vault = new TestOpfsVault({ 'same.md': '# Local' })
+  const remote = new MemoryRemote({
+    'same.md': { content: '# Remote', revision: 'remote-1' },
+  })
+  const service = new SyncDownloadService(vault)
+
+  const first = await service.download(remote)
+  assert.deepEqual(first.conflicts, ['same.md'])
+  assert.equal(await vault.read('same.md'), '# Local')
+  assert.deepEqual(remote.reads, [])
+})
+
+test('sync download preserves local edits when the remote revision also changed', async () => {
+  const vault = new TestOpfsVault()
+  const remote = new MemoryRemote({
+    'same.md': { content: '# Remote 1', revision: 'remote-1' },
+  })
+  const service = new SyncDownloadService(vault)
+  await service.download(remote)
+  await vault.write('same.md', '# Local edit')
+  const changedBytes = new TextEncoder().encode('# Remote 2')
+  remote.files.set('same.md', changedBytes)
+  remote.entries = [{
+    path: 'same.md',
+    size: changedBytes.byteLength,
+    revision: 'remote-2',
+  }]
+  remote.reads.length = 0
+
+  const result = await service.download(remote)
+  assert.deepEqual(result.conflicts, ['same.md'])
+  assert.equal(await vault.read('same.md'), '# Local edit')
+  assert.deepEqual(remote.reads, [])
+})
+
+test('GitHub provider lists a configured repository subtree and downloads raw bytes', async () => {
+  const requests: string[] = []
+  const provider = createRemoteProvider({
+    provider: 'github',
+    owner: 'owner',
+    repository: 'notes',
+    branch: 'main',
+    rootPath: 'vault',
+    token: 'secret',
+  }, async (input) => {
+    const url = String(input)
+    requests.push(url)
+    if (url.includes('/git/trees/')) {
+      return new Response(JSON.stringify({
+        truncated: false,
+        tree: [
+          { path: 'outside.md', type: 'blob', size: 1, sha: 'outside' },
+          { path: 'vault/A.md', type: 'blob', size: 3, sha: 'sha-a' },
+        ],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+    return new Response(new TextEncoder().encode('# A'), { status: 200 })
+  })
+
+  assert.deepEqual(await provider.listFiles(), [{
+    path: 'A.md',
+    size: 3,
+    revision: 'sha-a',
+  }])
+  assert.equal(new TextDecoder().decode(await provider.readFile('A.md')), '# A')
+  assert.match(requests[1], /\/contents\/vault\/A\.md\?ref=main$/)
+})

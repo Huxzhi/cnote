@@ -21,6 +21,7 @@ type CoreSection = 'appearance' | 'editor' | 'files' | 'hotkeys' | 'plugins'
 type SectionId = CoreSection | `plugin:${string}`
 
 export interface FileSettingsController {
+  exportDatabase(): Promise<void>
   isBackgroundFileScanningEnabled(): boolean
   setBackgroundFileScanning(enabled: boolean): void
   getIndexExcludePatterns(): readonly string[]
@@ -296,6 +297,24 @@ export class SettingsModal extends Modal {
 
   private renderFiles(): void {
     this.addHeading('文件', '控制当前浏览器设备如何维护文件索引和元数据。')
+    new Setting(this.contentEl_)
+      .setName('导出数据库')
+      .setDesc(
+        '将 path 与 metadata 数据增量导出到当前 Vault 的 .cnote/index/database。',
+      )
+      .addButton((button) =>
+        button
+          .setButtonText('导出到 .cnote')
+          .setCta()
+          .onClick(async () => {
+            button.setDisabled(true).setButtonText('正在导出…')
+            try {
+              await this.fileSettings.exportDatabase()
+            } finally {
+              button.setDisabled(false).setButtonText('导出到 .cnote')
+            }
+          }),
+      )
     new Setting(this.contentEl_)
       .setName('后台文件扫描')
       .setDesc(

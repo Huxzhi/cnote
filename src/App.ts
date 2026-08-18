@@ -1,9 +1,11 @@
-import { Settings } from 'lucide'
+import { Download, Settings } from 'lucide'
 import { CommandManager } from './commands.ts'
 import { EditableFileView } from './components/FileView.ts'
+import { Notice } from './components/Notice.ts'
+import { DragManager } from './drag/DragManager.ts'
 import { Events } from './events.ts'
 import { FileManager } from './fileManager.ts'
-import { DragManager } from './drag/DragManager.ts'
+import { DatabaseArchive } from './lib/db/index.ts'
 import { MetadataCache } from './metadata/metadataCache.ts'
 import { CalendarPlugin } from './plugins/calendar/calendar.ts'
 import { BacklinksPlugin } from './plugins/core/backlinks/backlinks.ts'
@@ -14,20 +16,20 @@ import { FileExplorerPlugin } from './plugins/core/file-explorer/fileExplorer.ts
 import { ImageViewerPlugin } from './plugins/core/image-viewer/imageViewerPlugin.ts'
 import { PdfViewerPlugin } from './plugins/core/pdf-viewer/pdfViewerPlugin.ts'
 import { SearchPlugin } from './plugins/core/search/search.ts'
+import { SyncPlugin } from './plugins/core/sync/syncPlugin.ts'
 import { TagsPlugin } from './plugins/core/tags/tags.ts'
 import { TemplatesPlugin } from './plugins/core/templates/templates.ts'
-import { SyncPlugin } from './plugins/core/sync/syncPlugin.ts'
 import { ExcalidrawPlugin } from './plugins/excalidraw/excalidrawPlugin.ts'
 import { FolderOverviewPlugin } from './plugins/folder-overview/folderOverviewPlugin.ts'
+import { GlobalGraphPlugin } from './plugins/global-graph/globalGraphPlugin.ts'
 import { PluginManager } from './plugins/plugins.ts'
 import { RecentFilesPlugin } from './plugins/recent-files/recentFiles.ts'
-import { GlobalGraphPlugin } from './plugins/global-graph/globalGraphPlugin.ts'
-import { openSettingsModal, SettingsRegistry } from './settings/index.ts'
 import {
-  readDeviceSettings,
   type DeviceSettings,
+  readDeviceSettings,
   writeDeviceSettings,
 } from './settings/deviceSettings.ts'
+import { openSettingsModal, SettingsRegistry } from './settings/index.ts'
 import {
   DEFAULT_VAULT_SETTINGS,
   readVaultSettings,
@@ -35,19 +37,18 @@ import {
   writeVaultSettings,
 } from './settings/vaultSettings.ts'
 import { applyAppearance, readAppearance } from './theme.ts'
-import { VaultConfigStore, type PluginDataStore } from './vault/config.ts'
-import { DatabaseArchive } from './lib/db/index.ts'
-import { normalizeIndexExcludePatterns } from './vault/index/filters.ts'
 import { OpfsVault } from './vault/adapters/opfs.ts'
-import type { Vault } from './vault/vault.ts'
+import { type PluginDataStore, VaultConfigStore } from './vault/config.ts'
+import { normalizeIndexExcludePatterns } from './vault/index/filters.ts'
 import { VaultIndex } from './vault/index/VaultIndex.ts'
+import type { Vault } from './vault/vault.ts'
+import { mountWorkspace } from './workspace/layout.ts'
+import type { WorkspaceLeaf } from './workspace/runtime.ts'
 import {
   createWorkspace,
   type FileOpenTarget,
   Workspace,
 } from './workspace/workspace.ts'
-import { mountWorkspace } from './workspace/layout.ts'
-import type { WorkspaceLeaf } from './workspace/runtime.ts'
 
 export type AppEvents = {
   'vault-switch-request': (kind: 'local' | 'opfs') => void
@@ -62,6 +63,7 @@ export class App extends Events<AppEvents> {
   private readonly container: HTMLElement | null
   private readonly vaultInstance: Vault
   private databaseArchiveInstance: DatabaseArchive | null = null
+  private databaseExportPromise: Promise<void> | null = null
   private workspaceInstance: Workspace | null = null
   private metadataCacheInstance: MetadataCache | null = null
   private vaultIndexInstance: VaultIndex | null = null
@@ -75,9 +77,7 @@ export class App extends Events<AppEvents> {
   private unmountWorkspace: (() => void) | null = null
   private deviceSettings: DeviceSettings = readDeviceSettings()
   private vaultSettings: VaultSettings = {
-    indexExcludePatterns: [
-      ...DEFAULT_VAULT_SETTINGS.indexExcludePatterns,
-    ],
+    indexExcludePatterns: [...DEFAULT_VAULT_SETTINGS.indexExcludePatterns],
   }
   private fileMaintenanceTimer: ReturnType<typeof setInterval> | null = null
   private fileMaintenancePromise: Promise<void> | null = null
@@ -125,10 +125,7 @@ export class App extends Events<AppEvents> {
       this.dragManager = new DragManager(target.ownerDocument)
       window.addEventListener('beforeunload', this.handleBeforeUnload)
       window.addEventListener('pagehide', this.handlePageHide)
-      document.addEventListener(
-        'visibilitychange',
-        this.handleVisibilityChange,
-      )
+      document.addEventListener('visibilitychange', this.handleVisibilityChange)
     }
   }
 
@@ -304,7 +301,8 @@ export class App extends Events<AppEvents> {
         (pattern, index) =>
           pattern === this.vaultSettings.indexExcludePatterns[index],
       )
-    ) return
+    )
+      return
     this.vaultSettings = {
       indexExcludePatterns: normalized,
     }
@@ -319,6 +317,26 @@ export class App extends Events<AppEvents> {
       .catch((error) => {
         console.error('Applying index exclude patterns failed:', error)
       })
+  }
+
+  exportDatabase(): Promise<void> {
+    if (this.databaseExportPromise) return this.databaseExportPromise
+    const pending = this.databaseArchive
+      .exportDatabase()
+      .then(({ generation }) => {
+        new Notice(`数据库已导出到 .cnote（第 ${generation} 代）`)
+      })
+      .catch((error) => {
+        const detail = error instanceof Error ? error.message : String(error)
+        console.error('Database export failed:', error)
+        new Notice(`数据库导出失败：${detail}`)
+      })
+      .finally(() => {
+        if (this.databaseExportPromise === pending)
+          this.databaseExportPromise = null
+      })
+    this.databaseExportPromise = pending
+    return pending
   }
 
   isDefaultBacklinksAtBottomEnabled(): boolean {
@@ -396,6 +414,13 @@ export class App extends Events<AppEvents> {
       this.vaultIndexInstance,
       this.metadataCacheInstance,
     )
+    workspace.addRibbonAction({
+      id: 'export-database',
+      title: '导出数据库到 .cnote',
+      icon: Download,
+      position: 'bottom',
+      onClick: () => void this.exportDatabase(),
+    })
     this.fileManagerInstance = new FileManager(
       workspace,
       this.vaultIndexInstance,

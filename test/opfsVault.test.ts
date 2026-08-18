@@ -4,8 +4,36 @@ import {
   readDeviceOperationIntents,
   writeDeviceOperationIntent,
 } from '../src/lib/db/index.ts'
-import { OpfsVault } from '../src/vault/adapters/opfs.ts'
+import {
+  createManagedVaultIn,
+  listManagedVaultsIn,
+  managedVaultCacheKey,
+  OpfsVault,
+} from '../src/vault/adapters/opfs.ts'
 import { FakeDirectoryHandle } from './support/opfs.ts'
+
+test('browser managed Vaults use named OPFS roots and isolated cache keys', async () => {
+  const root = new FakeDirectoryHandle('opfs')
+  const first = await createManagedVaultIn(
+    root as unknown as FileSystemDirectoryHandle,
+    '工作',
+  )
+  const second = await createManagedVaultIn(
+    root as unknown as FileSystemDirectoryHandle,
+    '私人',
+  )
+
+  assert.equal(first.cacheKey, managedVaultCacheKey('工作'))
+  assert.equal(second.cacheKey, managedVaultCacheKey('私人'))
+  assert.deepEqual(
+    (await listManagedVaultsIn(
+      root as unknown as FileSystemDirectoryHandle,
+    )).map((vault) => vault.name).sort(),
+    ['工作', '私人'].sort(),
+  )
+  await first.write('only-first.md', '# First')
+  assert.equal(await second.stat('only-first.md'), null)
+})
 
 test('OpfsVault supports managed working-copy mutations without sync state', async () => {
   const root = new FakeDirectoryHandle('root')
