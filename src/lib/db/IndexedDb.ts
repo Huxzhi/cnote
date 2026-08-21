@@ -50,6 +50,14 @@ interface OperationIntentRecord {
 interface DeviceVaultStateRecord {
   vaultKey: string
   value: unknown
+  nextRevision?: number
+}
+
+export interface DeviceDatabaseCapture {
+  valid: boolean
+  collections: Map<string, Map<string, unknown>>
+  changes: DeviceEntryChange[]
+  state: unknown | null
 }
 
 export interface DeviceEntryWriteOptions {
@@ -69,6 +77,7 @@ const memoryEntryChanges = new Map<
 >()
 const memoryOperationIntents = new Map<string, Map<string, unknown>>()
 const memoryVaultStates = new Map<string, unknown>()
+const memoryVaultRevisions = new Map<string, number>()
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -191,6 +200,280 @@ export class IndexedEntryDatabase {
   }
 }
 
+/** Captures selected named Maps, their pending changes and archive state atomically. */
+export async function captureDeviceDatabase(
+  vaultKey: string,
+  collectionNames: readonly string[],
+): Promise<DeviceDatabaseCapture> {
+  const selected = new Set(collectionNames)
+  for (const name of selected) assertCollectionName(name)
+  if (!hasIndexedDb()) return captureMemoryDatabase(vaultKey, selected)
+  const database = await openDatabase()
+  try {
+    return await new Promise<DeviceDatabaseCapture>((resolve, reject) => {
+      const transaction = database.transaction(
+        ['database-entries', 'database-changes', 'vault-state'],
+        'readonly',
+      )
+      const entryRequest = transaction
+        .objectStore('database-entries')
+        .index('vaultKey')
+        .getAll(vaultKey)
+      const changeRequest = transaction
+        .objectStore('database-changes')
+        .index('vaultKey')
+        .getAll(vaultKey)
+      const stateRequest = transaction.objectStore('vault-state').get(vaultKey)
+      let result: DeviceDatabaseCapture | null = null
+      const collect = () => {
+        if (
+          entryRequest.readyState !== 'done' ||
+          changeRequest.readyState !== 'done' ||
+          stateRequest.readyState !== 'done'
+        ) return
+        const collections = emptyCollections(selected)
+        for (const record of entryRequest.result as DeviceEntryRecord[]) {
+          if (!selected.has(record.collection)) continue
+          collections.get(record.collection)!.set(record.key, record.value)
+        }
+        const rawChanges = changeRequest.result as unknown[]
+        result = {
+          valid: rawChanges.every(isDeviceEntryChange),
+          collections,
+          changes: sortEntryChanges(
+            rawChanges
+              .filter(isDeviceEntryChange)
+              .filter((change) => selected.has(change.collection)),
+          ),
+          state: (stateRequest.result as DeviceVaultStateRecord | undefined)
+            ?.value ?? null,
+        }
+      }
+      entryRequest.onsuccess = collect
+      changeRequest.onsuccess = collect
+      stateRequest.onsuccess = collect
+      transaction.oncomplete = () => {
+        database.close()
+        resolve(result ?? captureMemoryDatabase(vaultKey, selected))
+      }
+      transaction.onerror = () => {
+        database.close()
+        reject(transaction.error)
+      }
+      transaction.onabort = () => {
+        database.close()
+        reject(transaction.error)
+      }
+    })
+  } catch (error) {
+    database.close()
+    throw error
+  }
+}
+
+/**
+ * Replaces selected Maps with an imported archive, then replays unacknowledged
+ * local changes and records the imported archive base in one transaction.
+ */
+export async function mergeDeviceDatabase(
+  vaultKey: string,
+  imported: ReadonlyMap<string, ReadonlyMap<string, unknown>>,
+  state: unknown,
+): Promise<void> {
+  const selected = new Set(imported.keys())
+  for (const [name, values] of imported) {
+    assertCollectionName(name)
+    for (const key of values.keys()) assertEntryKey(key)
+  }
+  mergeMemoryDatabase(vaultKey, imported, selected, state)
+  if (!hasIndexedDb()) return
+  const database = await openDatabase()
+  await new Promise<void>((resolve, reject) => {
+    const transaction = database.transaction(
+      ['database-entries', 'database-changes', 'vault-state'],
+      'readwrite',
+    )
+    const entries = transaction.objectStore('database-entries')
+    const changes = transaction.objectStore('database-changes')
+    const states = transaction.objectStore('vault-state')
+    const entryRequest = entries.index('vaultKey').getAll(vaultKey)
+    const changeRequest = changes.index('vaultKey').getAll(vaultKey)
+    const stateRequest = states.get(vaultKey)
+    const apply = () => {
+      if (
+        entryRequest.readyState !== 'done' ||
+        changeRequest.readyState !== 'done' ||
+        stateRequest.readyState !== 'done'
+      ) return
+      const local = emptyCollections(selected)
+      for (const record of entryRequest.result as DeviceEntryRecord[]) {
+        if (selected.has(record.collection))
+          local.get(record.collection)!.set(record.key, record.value)
+      }
+      const merged = cloneCollections(imported)
+      replayChanges(
+        merged,
+        local,
+        (changeRequest.result as DeviceEntryChange[])
+          .filter((change) => selected.has(change.collection)),
+      )
+      for (const record of entryRequest.result as DeviceEntryRecord[]) {
+        if (selected.has(record.collection))
+          entries.delete([vaultKey, record.collection, record.key])
+      }
+      for (const [collection, values] of merged) {
+        for (const [key, value] of values) {
+          entries.put({
+            vaultKey,
+            collection,
+            key,
+            value,
+          } satisfies DeviceEntryRecord)
+        }
+      }
+      const previous = stateRequest.result as DeviceVaultStateRecord | undefined
+      states.put({
+        vaultKey,
+        value: state,
+        nextRevision: previous?.nextRevision,
+      } satisfies DeviceVaultStateRecord)
+    }
+    entryRequest.onsuccess = apply
+    changeRequest.onsuccess = apply
+    stateRequest.onsuccess = apply
+    transaction.oncomplete = () => {
+      database.close()
+      resolve()
+    }
+    transaction.onerror = () => {
+      database.close()
+      reject(transaction.error)
+    }
+    transaction.onabort = () => {
+      database.close()
+      reject(transaction.error)
+    }
+  })
+}
+
+/** Acknowledges exactly the captured revisions and advances the archive base atomically. */
+export async function acknowledgeDeviceDatabase(
+  vaultKey: string,
+  published: readonly Pick<
+    DeviceEntryChange,
+    'collection' | 'key' | 'localRevision'
+  >[],
+  state: unknown,
+): Promise<void> {
+  const memory = memoryEntryChanges.get(vaultKey)
+  if (memory) {
+    for (const record of published) {
+      const key = archiveChangeKey(record.collection, record.key)
+      if (memory.get(key)?.localRevision === record.localRevision)
+        memory.delete(key)
+    }
+  }
+  memoryVaultStates.set(vaultKey, state)
+  if (!hasIndexedDb()) return
+  const database = await openDatabase()
+  await new Promise<void>((resolve, reject) => {
+    const transaction = database.transaction(
+      ['database-changes', 'vault-state'],
+      'readwrite',
+    )
+    const changes = transaction.objectStore('database-changes')
+    for (const record of published) {
+      const key = [vaultKey, record.collection, record.key]
+      const request = changes.get(key)
+      request.onsuccess = () => {
+        if (
+          isDeviceEntryChange(request.result) &&
+          request.result.localRevision === record.localRevision
+        ) changes.delete(key)
+      }
+    }
+    const states = transaction.objectStore('vault-state')
+    const stateRequest = states.get(vaultKey)
+    stateRequest.onsuccess = () => {
+      const previous = stateRequest.result as DeviceVaultStateRecord | undefined
+      states.put({
+        vaultKey,
+        value: state,
+        nextRevision: previous?.nextRevision,
+      } satisfies DeviceVaultStateRecord)
+    }
+    transaction.oncomplete = () => {
+      database.close()
+      resolve()
+    }
+    transaction.onerror = () => {
+      database.close()
+      reject(transaction.error)
+    }
+    transaction.onabort = () => {
+      database.close()
+      reject(transaction.error)
+    }
+  })
+}
+
+/** Drops disposable named Maps, their journal and archive base for one namespace. */
+export async function clearDeviceDatabase(
+  vaultKey: string,
+  collectionNames: readonly string[],
+): Promise<void> {
+  const selected = new Set(collectionNames)
+  for (const name of selected) assertCollectionName(name)
+  for (const name of selected)
+    setMemoryCollection(vaultKey, name, new Map())
+  const memoryChanges = memoryEntryChanges.get(vaultKey)
+  if (memoryChanges) {
+    for (const [id, change] of memoryChanges) {
+      if (selected.has(change.collection)) memoryChanges.delete(id)
+    }
+  }
+  memoryVaultStates.delete(vaultKey)
+  if (!hasIndexedDb()) return
+  const database = await openDatabase()
+  await new Promise<void>((resolve, reject) => {
+    const transaction = database.transaction(
+      ['database-entries', 'database-changes', 'vault-state'],
+      'readwrite',
+    )
+    const entries = transaction.objectStore('database-entries')
+    const changes = transaction.objectStore('database-changes')
+    const entryRequest = entries.index('vaultKey').openCursor(vaultKey)
+    entryRequest.onsuccess = () => {
+      const cursor = entryRequest.result
+      if (!cursor) return
+      const record = cursor.value as DeviceEntryRecord
+      if (selected.has(record.collection)) cursor.delete()
+      cursor.continue()
+    }
+    const changeRequest = changes.index('vaultKey').openCursor(vaultKey)
+    changeRequest.onsuccess = () => {
+      const cursor = changeRequest.result
+      if (!cursor) return
+      const record = cursor.value as DeviceEntryChange
+      if (selected.has(record.collection)) cursor.delete()
+      cursor.continue()
+    }
+    transaction.objectStore('vault-state').delete(vaultKey)
+    transaction.oncomplete = () => {
+      database.close()
+      resolve()
+    }
+    transaction.onerror = () => {
+      database.close()
+      reject(transaction.error)
+    }
+    transaction.onabort = () => {
+      database.close()
+      reject(transaction.error)
+    }
+  })
+}
+
 /** Reads one named dataset as a key/value map. */
 export async function readDeviceEntries<T = unknown>(
   vaultKey: string,
@@ -235,11 +518,11 @@ export async function replaceDeviceEntries<T>(
   if (journal) {
     for (const key of previousMemory.keys()) {
       if (!next.has(key))
-        upsertMemoryArchiveChange(vaultKey, collection, key, 'remove')
+        putMemoryArchiveChange(vaultKey, collection, key, 'remove')
     }
     for (const [key, value] of next) {
       if (!equalValue(previousMemory.get(key), value))
-        upsertMemoryArchiveChange(vaultKey, collection, key, 'set')
+        putMemoryArchiveChange(vaultKey, collection, key, 'set')
     }
   }
   setMemoryCollection(vaultKey, collection, next)
@@ -250,24 +533,43 @@ export async function replaceDeviceEntries<T>(
     await new Promise<void>((resolve, reject) => {
       const stores: StoreName[] = ['database-entries']
       if (journal) stores.push('database-changes')
-      if (options.state !== undefined) stores.push('vault-state')
+      if (journal || options.state !== undefined) stores.push('vault-state')
       const transaction = database.transaction(stores, 'readwrite')
       const store = transaction.objectStore('database-entries')
       const changes = journal
         ? transaction.objectStore('database-changes')
         : null
       const request = store.index('vaultKey').getAll(vaultKey)
-      request.onsuccess = () => {
+      const stateStore = journal || options.state !== undefined
+        ? transaction.objectStore('vault-state')
+        : null
+      const stateRequest = stateStore?.get(vaultKey) ?? null
+      const apply = () => {
+        if (
+          request.readyState !== 'done' ||
+          (stateRequest && stateRequest.readyState !== 'done')
+        ) return
         const existing = new Map(
           (request.result as DeviceEntryRecord[])
             .filter((record) => record.collection === collection)
             .map((record) => [record.key, record.value]),
         )
+        const previousState = stateRequest?.result as
+          | DeviceVaultStateRecord
+          | undefined
+        let nextRevision = Math.max(1, previousState?.nextRevision ?? 1)
         for (const key of existing.keys()) {
           if (!next.has(key)) {
             store.delete([vaultKey, collection, key])
             if (changes)
-              upsertArchiveChange(changes, vaultKey, collection, key, 'remove')
+              putArchiveChange(
+                changes,
+                vaultKey,
+                collection,
+                key,
+                'remove',
+                nextRevision++,
+              )
           }
         }
         for (const [key, value] of next) {
@@ -279,14 +581,26 @@ export async function replaceDeviceEntries<T>(
             value,
           } satisfies DeviceEntryRecord)
           if (changes)
-            upsertArchiveChange(changes, vaultKey, collection, key, 'set')
+            putArchiveChange(
+              changes,
+              vaultKey,
+              collection,
+              key,
+              'set',
+              nextRevision++,
+            )
         }
-        if (options.state !== undefined)
-          transaction.objectStore('vault-state').put({
+        if (stateStore)
+          stateStore.put({
             vaultKey,
-            value: options.state,
+            value: options.state !== undefined
+              ? options.state
+              : previousState?.value ?? null,
+            nextRevision,
           } satisfies DeviceVaultStateRecord)
       }
+      request.onsuccess = apply
+      if (stateRequest) stateRequest.onsuccess = apply
       transaction.oncomplete = () => {
         database.close()
         resolve()
@@ -676,8 +990,16 @@ export async function writeDeviceVaultState(
   memoryVaultStates.set(vaultKey, state)
   if (!hasIndexedDb()) return
   await withStore<void>('vault-state', 'readwrite', (store, resolve) => {
-    store.put({ vaultKey, value: state } satisfies DeviceVaultStateRecord)
-    resolve()
+    const request = store.get(vaultKey)
+    request.onsuccess = () => {
+      const previous = request.result as DeviceVaultStateRecord | undefined
+      store.put({
+        vaultKey,
+        value: state,
+        nextRevision: previous?.nextRevision,
+      } satisfies DeviceVaultStateRecord)
+      resolve()
+    }
   })
 }
 
@@ -726,7 +1048,7 @@ function sortEntryChanges(values: DeviceEntryChange[]): DeviceEntryChange[] {
   )
 }
 
-function upsertMemoryArchiveChange(
+function putMemoryArchiveChange(
   vaultKey: string,
   collection: string,
   key: string,
@@ -734,39 +1056,35 @@ function upsertMemoryArchiveChange(
 ): void {
   const records = memoryEntryChanges.get(vaultKey) ?? new Map()
   const memoryKey = archiveChangeKey(collection, key)
-  const previous = records.get(memoryKey)
+  const revision = memoryVaultRevisions.get(vaultKey) ?? 1
+  memoryVaultRevisions.set(vaultKey, revision + 1)
   records.set(memoryKey, {
     vaultKey,
     collection,
     key,
     operation,
-    localRevision: (previous?.localRevision ?? 0) + 1,
+    localRevision: revision,
     changedAt: Date.now(),
   })
   memoryEntryChanges.set(vaultKey, records)
 }
 
-function upsertArchiveChange(
+function putArchiveChange(
   store: IDBObjectStore,
   vaultKey: string,
   collection: string,
   key: string,
   operation: DeviceEntryChange['operation'],
+  localRevision: number,
 ): void {
-  const request = store.get([vaultKey, collection, key])
-  request.onsuccess = () => {
-    const previous = isDeviceEntryChange(request.result)
-      ? request.result
-      : null
-    store.put({
-      vaultKey,
-      collection,
-      key,
-      operation,
-      localRevision: (previous?.localRevision ?? 0) + 1,
-      changedAt: Date.now(),
-    } satisfies DeviceEntryChange)
-  }
+  store.put({
+    vaultKey,
+    collection,
+    key,
+    operation,
+    localRevision,
+    changedAt: Date.now(),
+  } satisfies DeviceEntryChange)
 }
 
 function memoryCollection(
@@ -784,6 +1102,74 @@ function setMemoryCollection(
   const collections = memoryEntries.get(vaultKey) ?? new Map()
   collections.set(collection, values)
   memoryEntries.set(vaultKey, collections)
+}
+
+function emptyCollections(
+  names: ReadonlySet<string>,
+): Map<string, Map<string, unknown>> {
+  return new Map([...names].map((name) => [name, new Map()]))
+}
+
+function cloneCollections(
+  source: ReadonlyMap<string, ReadonlyMap<string, unknown>>,
+): Map<string, Map<string, unknown>> {
+  return new Map(
+    [...source].map(([name, values]) => [name, new Map(values)]),
+  )
+}
+
+function captureMemoryDatabase(
+  vaultKey: string,
+  selected: ReadonlySet<string>,
+): DeviceDatabaseCapture {
+  const collections = emptyCollections(selected)
+  for (const name of selected)
+    collections.set(name, new Map(memoryCollection(vaultKey, name)))
+  return {
+    valid: true,
+    collections,
+    changes: sortEntryChanges([
+      ...(memoryEntryChanges.get(vaultKey)?.values() ?? []),
+    ].filter((change) => selected.has(change.collection))),
+    state: memoryVaultStates.get(vaultKey) ?? null,
+  }
+}
+
+function mergeMemoryDatabase(
+  vaultKey: string,
+  imported: ReadonlyMap<string, ReadonlyMap<string, unknown>>,
+  selected: ReadonlySet<string>,
+  state: unknown,
+): void {
+  const local = emptyCollections(selected)
+  for (const name of selected)
+    local.set(name, new Map(memoryCollection(vaultKey, name)))
+  const merged = cloneCollections(imported)
+  replayChanges(
+    merged,
+    local,
+    [...(memoryEntryChanges.get(vaultKey)?.values() ?? [])]
+      .filter((change) => selected.has(change.collection)),
+  )
+  for (const [name, values] of merged)
+    setMemoryCollection(vaultKey, name, values)
+  memoryVaultStates.set(vaultKey, state)
+}
+
+function replayChanges(
+  target: Map<string, Map<string, unknown>>,
+  local: ReadonlyMap<string, ReadonlyMap<string, unknown>>,
+  changes: readonly DeviceEntryChange[],
+): void {
+  for (const change of changes) {
+    const values = target.get(change.collection)
+    if (!values) continue
+    if (change.operation === 'remove') values.delete(change.key)
+    else {
+      const value = local.get(change.collection)?.get(change.key)
+      if (value !== undefined) values.set(change.key, value)
+    }
+  }
 }
 
 function assertCollectionName(value: string): void {

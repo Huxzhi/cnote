@@ -8,8 +8,10 @@ import './plugins/folder-overview/folderOverview.css'
 import './plugins/global-graph/globalGraph.css'
 import './settings/settings.css'
 import {
-  openVaultViaPicker,
+  getLastVaultKind,
+  reopenStoredVault,
 } from './vault/adapters/local.ts'
+import { reopenManagedVault } from './vault/adapters/opfs.ts'
 import type { Vault } from './vault/vault.ts'
 import { renderVaultGate } from './vaultGate.ts'
 import './workspace/layout.css'
@@ -50,20 +52,11 @@ function queueSession(vault: Vault): Promise<void> {
   return sessionTransition
 }
 
-async function requestVaultSwitch(kind: 'local' | 'opfs'): Promise<void> {
-  if (kind === 'opfs') {
-    await activeApp?.close()
-    activeApp = null
-    exposeApp(null)
-    showVaultGate()
-    return
-  }
-  try {
-    const vault = await openVaultViaPicker()
-    await queueSession(vault)
-  } catch {
-    // 本地 picker 取消或后端不可用时保留当前 Session。
-  }
+async function requestVaultSwitch(_kind: 'local' | 'opfs'): Promise<void> {
+  await activeApp?.close()
+  activeApp = null
+  exposeApp(null)
+  showVaultGate()
 }
 
 function showVaultGate(): void {
@@ -71,6 +64,20 @@ function showVaultGate(): void {
 }
 
 async function bootstrap(): Promise<void> {
+  try {
+    const lastKind = await getLastVaultKind()
+    const vault = lastKind === 'local'
+      ? await reopenStoredVault()
+      : lastKind === 'opfs'
+        ? await reopenManagedVault()
+        : null
+    if (vault) {
+      await queueSession(vault)
+      return
+    }
+  } catch {
+    // Permission changes or a removed OPFS root fall through to Vault Gate.
+  }
   showVaultGate()
 }
 

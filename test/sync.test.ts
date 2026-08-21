@@ -4,6 +4,7 @@ import {
   acknowledgeDeviceEntryChanges,
   acknowledgeDeviceSyncOutbox,
   IndexedEntryDatabase,
+  MapDatabase,
   readDeviceEntries,
   readDeviceEntryChanges,
   readDeviceSyncOutbox,
@@ -11,8 +12,10 @@ import {
   upsertDeviceSyncOutbox,
 } from '../src/lib/db/index.ts'
 import { DatabaseArchive } from '../src/lib/db/DatabaseArchive.ts'
-import { getPathEntryStore } from '../src/lib/db/PathEntryStore.ts'
-import { MetadataCache } from '../src/metadata/metadataCache.ts'
+import {
+  isCachedContentMetadata,
+  MetadataCache,
+} from '../src/metadata/metadataCache.ts'
 import { SyncDownloadService } from '../src/plugins/core/sync/pullService.ts'
 import type {
   RemoteFileEntry,
@@ -23,6 +26,8 @@ import {
   validateSyncConfig,
 } from '../src/plugins/core/sync/syncConfig.ts'
 import { VaultIndex } from '../src/vault/index/VaultIndex.ts'
+import { VaultArchiveStore } from '../src/vault/archive/VaultArchiveStore.ts'
+import { isCachedVaultIndexEntry } from '../src/vault/index/VaultIndexCache.ts'
 import { TestOpfsVault } from './support/opfs.ts'
 
 const HASH_A = 'a'.repeat(64)
@@ -164,7 +169,21 @@ test('Vault exports IndexedDB path and metadata through its database archive', a
   index.setVault(vault)
   vault.attachIndex(index)
   metadata.setVault(vault)
-  const archive = new DatabaseArchive(vault, index, metadata)
+  const database = new MapDatabase(vault.cacheKey, {
+    path: {
+      validate: (key, value) =>
+        isCachedVaultIndexEntry(value) && value.path === key,
+    },
+    metadata: {
+      validate: (key, value) =>
+        isCachedContentMetadata(value) && value.contentHash === key,
+    },
+  })
+  const archive = new DatabaseArchive(
+    new VaultArchiveStore(vault),
+    database,
+  )
+  await database.initialize()
   await index.whenSettled()
   await metadata.rebuild()
 
@@ -175,10 +194,10 @@ test('Vault exports IndexedDB path and metadata through its database archive', a
     '.cnote/index/database/HEAD.json',
   ))
   const checkpoint = JSON.parse(await vault.read(
-    `.cnote/index/database/checkpoints/${head.checkpoint}.json`,
+    `.cnote/index/database/checkpoints/${head.checkpointHash}.json`,
   ))
-  const deviceRecord = (await getPathEntryStore(vault.cacheKey).load())
-    .records.find((entry) => entry.path === 'A.md')
+  const deviceRecord = (await readDeviceEntries(vault.cacheKey, 'path'))
+    .get('A.md')
   assert.ok(deviceRecord)
   assert.equal((await readDeviceEntries(vault.cacheKey, 'metadata')).size, 1)
   assert.ok(checkpoint.entries.some((entry) =>

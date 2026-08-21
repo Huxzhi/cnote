@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   IncrementalArchive,
+  type ArchiveBaseState,
   type ArchiveCapture,
   type ArchiveDatabaseAdapter,
   type ArchiveDocumentInput,
@@ -14,6 +15,7 @@ class TestDatabase implements ArchiveDatabaseAdapter {
   entries: ArchiveEntry[]
   pending: ArchivePendingChange[]
   acknowledged: ArchivePendingChange[] = []
+  base: ArchiveBaseState | null = null
 
   constructor(
     entries: ArchiveEntry[] = [],
@@ -24,17 +26,30 @@ class TestDatabase implements ArchiveDatabaseAdapter {
   }
 
   async capture(): Promise<ArchiveCapture> {
+    const collections = new Set([
+      ...this.entries.map((entry) => entry.collection),
+      ...this.pending.map((change) => change.collection),
+    ])
     return {
+      collections: [...collections].sort(),
       entries: structuredClone(this.entries),
       pending: structuredClone(this.pending),
+      base: structuredClone(this.base),
     }
   }
 
-  async importSnapshot(entries: readonly ArchiveEntry[]): Promise<void> {
+  async importSnapshot(
+    entries: readonly ArchiveEntry[],
+    base: ArchiveBaseState,
+  ): Promise<void> {
     this.entries = structuredClone(entries)
+    this.base = structuredClone(base)
   }
 
-  async acknowledge(changes: readonly ArchivePendingChange[]): Promise<void> {
+  async acknowledge(
+    changes: readonly ArchivePendingChange[],
+    base: ArchiveBaseState,
+  ): Promise<void> {
     this.acknowledged.push(...structuredClone(changes))
     const revisions = new Map(changes.map((change) => [
       `${change.collection}\0${change.key}`,
@@ -43,6 +58,7 @@ class TestDatabase implements ArchiveDatabaseAdapter {
     this.pending = this.pending.filter((change) =>
       revisions.get(`${change.collection}\0${change.key}`) !==
         change.localRevision)
+    this.base = structuredClone(base)
   }
 }
 
@@ -107,11 +123,13 @@ test('IncrementalArchive converts arbitrary database entries to documents', asyn
       localRevision: 2,
     },
   ]
-  const delta = await archive.prepareExport(documents.input(archive))
+  // Once the imported/published base is recorded, an incremental export only
+  // needs HEAD plus the device change journal, not checkpoint/delta contents.
+  const delta = await archive.prepareExport({ head: documents.head! })
   documents.publish(delta)
   await archive.acknowledgeExport(delta.token)
   assert.equal(delta.snapshot.head.generation, 2)
-  assert.equal(delta.snapshot.head.deltas.length, 1)
+  assert.equal(delta.snapshot.head.deltaHashes.length, 1)
 
   const restoredDatabase = new TestDatabase()
   const restored = new IncrementalArchive(restoredDatabase)

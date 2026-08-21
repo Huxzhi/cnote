@@ -665,7 +665,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   }
 }
 
-function isCachedContentMetadata(
+export function isCachedContentMetadata(
   value: unknown,
 ): value is CachedContentMetadata {
   return (

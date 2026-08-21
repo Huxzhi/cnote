@@ -5,8 +5,12 @@ import { Notice } from './components/Notice.ts'
 import { DragManager } from './drag/DragManager.ts'
 import { Events } from './events.ts'
 import { FileManager } from './fileManager.ts'
-import { DatabaseArchive } from './lib/db/index.ts'
-import { MetadataCache } from './metadata/metadataCache.ts'
+import { DatabaseArchive, MapDatabase } from './lib/db/index.ts'
+import {
+  type CachedContentMetadata,
+  isCachedContentMetadata,
+  MetadataCache,
+} from './metadata/metadataCache.ts'
 import { CalendarPlugin } from './plugins/calendar/calendar.ts'
 import { BacklinksPlugin } from './plugins/core/backlinks/backlinks.ts'
 import { BasesPlugin } from './plugins/core/bases/bases.ts'
@@ -38,9 +42,14 @@ import {
 } from './settings/vaultSettings.ts'
 import { applyAppearance, readAppearance } from './theme.ts'
 import { OpfsVault } from './vault/adapters/opfs.ts'
+import { VaultArchiveStore } from './vault/archive/VaultArchiveStore.ts'
 import { type PluginDataStore, VaultConfigStore } from './vault/config.ts'
 import { normalizeIndexExcludePatterns } from './vault/index/filters.ts'
 import { VaultIndex } from './vault/index/VaultIndex.ts'
+import {
+  type CachedVaultIndexEntry,
+  isCachedVaultIndexEntry,
+} from './vault/index/VaultIndexCache.ts'
 import type { Vault } from './vault/vault.ts'
 import { mountWorkspace } from './workspace/layout.ts'
 import type { WorkspaceLeaf } from './workspace/runtime.ts'
@@ -52,6 +61,11 @@ import {
 
 export type AppEvents = {
   'vault-switch-request': (kind: 'local' | 'opfs') => void
+}
+
+interface CnoteDatabaseSchema {
+  path: CachedVaultIndexEntry
+  metadata: CachedContentMetadata
 }
 
 const FILE_POLL_INTERVAL = 5 * 60_000
@@ -177,6 +191,7 @@ export class App extends Events<AppEvents> {
     workspace.setStatusBar('left', 'cnote workspace')
     this.createSessionRuntime(workspace, config)
     this.config = config
+    await this.databaseArchive.initialize()
     this.bindVault()
 
     // 3. 插件加载完成后再挂载工作区，避免用户看到半初始化界面。
@@ -409,10 +424,22 @@ export class App extends Events<AppEvents> {
       this.deviceSettings.backgroundFileScanning,
     )
     this.metadataCacheInstance = new MetadataCache(this.vaultIndexInstance)
+    const database = new MapDatabase<CnoteDatabaseSchema>(
+      this.vault.cacheKey,
+      {
+        path: {
+          validate: (key, value): value is CachedVaultIndexEntry =>
+            isCachedVaultIndexEntry(value) && value.path === key,
+        },
+        metadata: {
+          validate: (key, value): value is CachedContentMetadata =>
+            isCachedContentMetadata(value) && value.contentHash === key,
+        },
+      },
+    )
     this.databaseArchiveInstance = new DatabaseArchive(
-      this.vault,
-      this.vaultIndexInstance,
-      this.metadataCacheInstance,
+      new VaultArchiveStore(this.vault),
+      database,
     )
     workspace.addRibbonAction({
       id: 'export-database',
@@ -462,9 +489,6 @@ export class App extends Events<AppEvents> {
     this.vaultIndex.setVault(this.vault)
     this.vault.attachIndex(this.vaultIndex)
     this.metadataCache.setVault(this.vault)
-    void this.databaseArchive.importDatabase().catch((error) => {
-      console.error('Index archive import failed:', error)
-    })
     this.fileManager.setVault(this.vault)
     this.stopVaultWatching?.()
     this.stopVaultWatching = this.vault.startWatching()

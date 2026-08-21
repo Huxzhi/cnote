@@ -1,5 +1,5 @@
 import {
-  getStoredVaultInfo,
+  listStoredVaults,
   openVaultViaPicker,
   reopenStoredVault,
 } from './vault/adapters/local.ts'
@@ -11,7 +11,7 @@ import {
 } from './vault/adapters/opfs.ts'
 import type { Vault } from './vault/vault.ts'
 
-// 启动门控：本地文件夹直接访问；浏览器托管库使用 OPFS 工作副本。
+// 首次启动或主动切换时展示两种并列的 Vault 来源及其历史记录。
 export function renderVaultGate(
   root: HTMLElement,
   onOpen: (vault: Vault) => void,
@@ -24,65 +24,66 @@ export function renderVaultGate(
   title.textContent = 'cnote'
   const hint = document.createElement('div')
   hint.className = 'vault-gate__hint'
-  hint.textContent =
-    '选择直接访问本地文件夹，或使用支持离线与远程同步的浏览器托管库'
+  hint.textContent = '选择本地文件夹，或打开浏览器中保存的 OPFS Vault'
+  const choices = document.createElement('div')
+  choices.className = 'vault-gate__choices'
 
-  const managed = document.createElement('section')
-  managed.className = 'vault-gate__managed'
-  const managedTitle = document.createElement('div')
-  managedTitle.className = 'vault-gate__section-title'
-  managedTitle.textContent = '浏览器 Vault'
-  const managedList = document.createElement('div')
-  managedList.className = 'vault-gate__vaults'
-  managedList.textContent = '正在读取…'
+  const local = createColumn('本地文件', '直接读写设备上的文件夹')
+  const pick = document.createElement('button')
+  pick.type = 'button'
+  pick.className = 'vault-gate__btn'
+  pick.textContent = '选择新的本地文件夹'
+  const localHistoryTitle = createHistoryTitle('之前打开的本地 Vault')
+  const localList = document.createElement('div')
+  localList.className = 'vault-gate__vaults'
+  localList.textContent = '正在读取…'
+  const localError = createError()
+  local.body.append(pick, localHistoryTitle, localList, localError)
+
+  const managed = createColumn('OPFS', '文件只保存在当前浏览器，可选配置远程同步')
   const createRow = document.createElement('form')
   createRow.className = 'vault-gate__create'
   const nameInput = document.createElement('input')
   nameInput.className = 'vault-gate__input'
-  nameInput.placeholder = '新 Vault 名称'
+  nameInput.placeholder = '不重复的 Vault 名称'
   nameInput.autocomplete = 'off'
   const createButton = document.createElement('button')
   createButton.type = 'submit'
   createButton.className = 'vault-gate__btn'
   createButton.textContent = '新建'
-  const managedError = document.createElement('div')
-  managedError.className = 'vault-gate__error'
-  managedError.hidden = true
   createRow.append(nameInput, createButton)
-  managed.append(managedTitle, managedList, createRow, managedError)
+  const managedHistoryTitle = createHistoryTitle('浏览器中的 OPFS Vault')
+  const managedList = document.createElement('div')
+  managedList.className = 'vault-gate__vaults'
+  managedList.textContent = '正在读取…'
+  const managedError = createError()
+  managed.body.append(
+    createRow,
+    managedHistoryTitle,
+    managedList,
+    managedError,
+  )
 
-  const showManagedError = (error: unknown) => {
-    managedError.textContent = error instanceof Error
-      ? error.message
-      : String(error)
-    managedError.hidden = false
+  choices.append(local.section, managed.section)
+  gate.append(title, hint, choices)
+  root.appendChild(gate)
+
+  const showError = (element: HTMLElement, error: unknown) => {
+    element.textContent = error instanceof Error ? error.message : String(error)
+    element.hidden = false
   }
 
-  const renderManagedVaults = async () => {
-    const vaults = await listManagedVaults()
-    managedList.replaceChildren()
-    if (vaults.length === 0) {
-      const empty = document.createElement('div')
-      empty.className = 'vault-gate__empty'
-      empty.textContent = '还没有浏览器 Vault，请先新建一个。'
-      managedList.appendChild(empty)
-      return
-    }
-    for (const vault of vaults) {
-      const open = document.createElement('button')
-      open.type = 'button'
-      open.className = 'vault-gate__vault'
-      open.textContent = vault.name
-      open.addEventListener('click', () => {
-        open.disabled = true
-        void openManagedVault(vault.name).then(onOpen).catch((error) => {
-          open.disabled = false
-          showManagedError(error)
-        })
+  pick.addEventListener('click', () => {
+    pick.disabled = true
+    localError.hidden = true
+    void openVaultViaPicker()
+      .then(onOpen)
+      .catch((error) => {
+        pick.disabled = false
+        if (error instanceof DOMException && error.name === 'AbortError') return
+        showError(localError, error)
       })
-      managedList.appendChild(open)
-    }
-  }
+  })
 
   createRow.addEventListener('submit', (event) => {
     event.preventDefault()
@@ -92,48 +93,134 @@ export function renderVaultGate(
       .then(onOpen)
       .catch((error) => {
         createButton.disabled = false
-        showManagedError(error)
+        showError(managedError, error)
       })
   })
 
-  const pick = document.createElement('button')
-  pick.type = 'button'
-  pick.className = 'vault-gate__btn'
-  pick.textContent = '直接打开本地文件夹'
-  pick.addEventListener('click', () => {
-    void openVaultViaPicker()
-      .then(onOpen)
-      .catch(() => {}) // 用户取消
-  })
-  gate.append(title, hint, managed, pick)
+  void listStoredVaults()
+    .then((vaults) => {
+      localList.replaceChildren()
+      if (vaults.length === 0) {
+        localList.appendChild(createEmpty('还没有本地 Vault 记录。'))
+        return
+      }
+      for (const vault of vaults) {
+        const open = createVaultButton(
+          vault.name,
+          permissionText(vault.permission),
+        )
+        open.addEventListener('click', () => {
+          open.disabled = true
+          localError.hidden = true
+          void reopenStoredVault({ request: true, id: vault.id })
+            .then((result) => {
+              if (result) onOpen(result)
+              else throw new Error(`无法获得“${vault.name}”的访问权限`)
+            })
+            .catch((error) => {
+              open.disabled = false
+              showError(localError, error)
+            })
+        })
+        localList.appendChild(open)
+      }
+    })
+    .catch((error) => {
+      localList.replaceChildren()
+      showError(localError, error)
+    })
 
-  void Promise.all([getStoredVaultInfo(), getManagedStorageStatus()])
-    .then(([localInfo, managedInfo]) => {
-      if (!managedInfo.available) {
+  void getManagedStorageStatus()
+    .then(async (status) => {
+      if (!status.available) {
         createButton.disabled = true
         nameInput.disabled = true
         managedList.textContent = '当前浏览器不支持 OPFS'
-      } else {
-        if (!managedInfo.persisted)
-          managedTitle.textContent = '浏览器 Vault（建议允许持久存储）'
-        void renderManagedVaults().catch(showManagedError)
+        return
       }
-
-      if (!localInfo) return
-      const reopen = document.createElement('button')
-      reopen.type = 'button'
-      reopen.className = 'vault-gate__btn'
-      reopen.textContent = `重新打开本地文件夹 "${localInfo.name}"`
-      reopen.addEventListener('click', () => {
-        void reopenStoredVault({ request: true })
-          .then((vault) => {
-            if (vault) onOpen(vault)
+      if (!status.persisted)
+        managed.subtitle.textContent += '；建议允许持久存储'
+      const vaults = await listManagedVaults()
+      managedList.replaceChildren()
+      if (vaults.length === 0) {
+        managedList.appendChild(createEmpty('还没有 OPFS Vault。'))
+        return
+      }
+      for (const vault of vaults) {
+        const open = createVaultButton(vault.name, '浏览器存储')
+        open.addEventListener('click', () => {
+          open.disabled = true
+          managedError.hidden = true
+          void openManagedVault(vault.name).then(onOpen).catch((error) => {
+            open.disabled = false
+            showError(managedError, error)
           })
-          .catch(() => {})
-      })
-      gate.insertBefore(reopen, managed)
+        })
+        managedList.appendChild(open)
+      }
     })
-    .catch(() => {})
+    .catch((error) => {
+      managedList.replaceChildren()
+      showError(managedError, error)
+    })
+}
 
-  root.appendChild(gate)
+function createColumn(title: string, description: string): {
+  section: HTMLElement
+  body: HTMLElement
+  subtitle: HTMLElement
+} {
+  const section = document.createElement('section')
+  section.className = 'vault-gate__column'
+  const heading = document.createElement('h2')
+  heading.className = 'vault-gate__section-title'
+  heading.textContent = title
+  const subtitle = document.createElement('div')
+  subtitle.className = 'vault-gate__section-desc'
+  subtitle.textContent = description
+  const body = document.createElement('div')
+  body.className = 'vault-gate__column-body'
+  section.append(heading, subtitle, body)
+  return { section, body, subtitle }
+}
+
+function createHistoryTitle(text: string): HTMLElement {
+  const title = document.createElement('div')
+  title.className = 'vault-gate__history-title'
+  title.textContent = text
+  return title
+}
+
+function createVaultButton(name: string, detail: string): HTMLButtonElement {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'vault-gate__vault'
+  const nameElement = document.createElement('span')
+  nameElement.className = 'vault-gate__vault-name'
+  nameElement.textContent = name
+  const detailElement = document.createElement('span')
+  detailElement.className = 'vault-gate__vault-detail'
+  detailElement.textContent = detail
+  button.append(nameElement, detailElement)
+  return button
+}
+
+function createEmpty(text: string): HTMLElement {
+  const element = document.createElement('div')
+  element.className = 'vault-gate__empty'
+  element.textContent = text
+  return element
+}
+
+function createError(): HTMLElement {
+  const element = document.createElement('div')
+  element.className = 'vault-gate__error'
+  element.hidden = true
+  return element
+}
+
+function permissionText(permission: PermissionState): string {
+  if (permission === 'granted') return '已授权'
+  if (permission === 'prompt') return '打开时需要授权'
+  return '需要重新授权'
 }

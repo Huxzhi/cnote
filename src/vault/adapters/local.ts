@@ -28,6 +28,7 @@ declare global {
 const DB_NAME = 'cnote';
 const STORE = 'handles';
 const VAULT_KEY = 'vault-dir';
+const VAULTS_KEY = 'vault-dirs';
 const LAST_VAULT_KIND_KEY = 'last-vault-kind';
 const LAST_MANAGED_VAULT_KEY = 'last-managed-vault';
 
@@ -36,6 +37,12 @@ export type LastVaultKind = 'local' | 'opfs';
 interface StoredVaultRecord {
   handle: FileSystemDirectoryHandle
   id: string
+}
+
+export interface StoredVaultInfo {
+  id: string
+  name: string
+  permission: PermissionState
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -73,6 +80,49 @@ async function storedVault(): Promise<StoredVaultRecord | null> {
   } catch {
     return null;
   }
+}
+
+async function storedVaults(): Promise<StoredVaultRecord[]> {
+  try {
+    const value = await idbGet(VAULTS_KEY)
+    const values = Array.isArray(value)
+      ? value.filter(isStoredVaultRecord)
+      : []
+    const last = await storedVault()
+    if (last && !values.some((record) => record.id === last.id))
+      values.unshift(last)
+    return values
+  } catch {
+    const last = await storedVault()
+    return last ? [last] : []
+  }
+}
+
+async function rememberStoredVault(
+  handle: FileSystemDirectoryHandle,
+): Promise<StoredVaultRecord> {
+  const previous = await storedVaults()
+  let existing: StoredVaultRecord | null = null
+  for (const record of previous) {
+    try {
+      if (await handle.isSameEntry(record.handle)) {
+        existing = record
+        break
+      }
+    } catch {
+      // Ignore stale handles and retain them in the history list.
+    }
+  }
+  const current = existing ?? { handle, id: crypto.randomUUID() }
+  const values = [
+    current,
+    ...previous.filter((record) => record.id !== current.id),
+  ]
+  await Promise.all([
+    idbSet(VAULT_KEY, current),
+    idbSet(VAULTS_KEY, values),
+  ]).catch(() => {})
+  return current
 }
 
 export async function getLastVaultKind(): Promise<LastVaultKind | null> {
@@ -348,12 +398,7 @@ async function mapLimit<T, R>(
 
 export async function openVaultViaPicker(): Promise<Vault> {
   const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
-  const previous = await storedVault()
-  const id = previous && await handle.isSameEntry(previous.handle)
-    ? previous.id
-    : crypto.randomUUID()
-  const stored = { handle, id }
-  await idbSet(VAULT_KEY, stored).catch(() => {});
+  const stored = await rememberStoredVault(handle)
   await setLastVaultKind('local')
   return new FsAccessVault(handle, stored.id);
 }
@@ -365,16 +410,33 @@ export async function getStoredVaultInfo(): Promise<{ name: string; permission: 
   return { name: stored.handle.name, permission };
 }
 
+export async function listStoredVaults(): Promise<StoredVaultInfo[]> {
+  const values = await storedVaults()
+  return Promise.all(values.map(async (stored) => ({
+    id: stored.id,
+    name: stored.handle.name,
+    permission: await stored.handle
+      .queryPermission({ mode: 'readwrite' })
+      .catch(() => 'denied' as PermissionState),
+  })))
+}
+
 /** 已授权时静默重开；options.request=true 时（需用户手势）弹出权限请求 */
-export async function reopenStoredVault(options?: { request?: boolean }): Promise<Vault | null> {
-  const stored = await storedVault();
+export async function reopenStoredVault(options?: {
+  request?: boolean
+  id?: string
+}): Promise<Vault | null> {
+  const stored = options?.id
+    ? (await storedVaults()).find((record) => record.id === options.id) ?? null
+    : await storedVault();
   if (!stored) return null;
   let permission = await stored.handle.queryPermission({ mode: 'readwrite' });
   if (permission !== 'granted' && options?.request) {
     permission = await stored.handle.requestPermission({ mode: 'readwrite' });
   }
   if (permission !== 'granted') return null
-  if (options?.request) await setLastVaultKind('local')
+  await rememberStoredVault(stored.handle)
+  await setLastVaultKind('local')
   return new FsAccessVault(stored.handle, stored.id)
 }
 

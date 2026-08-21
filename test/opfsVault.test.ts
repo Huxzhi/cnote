@@ -33,6 +33,13 @@ test('browser managed Vaults use named OPFS roots and isolated cache keys', asyn
   )
   await first.write('only-first.md', '# First')
   assert.equal(await second.stat('only-first.md'), null)
+  await assert.rejects(
+    () => createManagedVaultIn(
+      root as unknown as FileSystemDirectoryHandle,
+      '工作',
+    ),
+    /已存在/,
+  )
 })
 
 test('OpfsVault supports managed working-copy mutations without sync state', async () => {

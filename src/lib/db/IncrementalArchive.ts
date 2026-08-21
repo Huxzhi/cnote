@@ -11,18 +11,31 @@ export interface ArchivePendingChange {
   localRevision: number
 }
 
-export interface ArchiveCapture {
-  entries: ArchiveEntry[]
-  pending: ArchivePendingChange[]
+/** Exact archive version on which the device-local Maps are based. */
+export interface ArchiveBaseState {
+  headHash: string
+  tipHash: string
+  checkpointHash: string
+  generation: number
 }
 
-/** IndexedDB integration used by the archive engine. */
+export interface ArchiveCapture {
+  collections: string[]
+  entries: ArchiveEntry[]
+  pending: ArchivePendingChange[]
+  base: ArchiveBaseState | null
+}
+
+/** Generic named-Map integration used by the archive engine. */
 export interface ArchiveDatabaseAdapter {
   capture(): Promise<ArchiveCapture>
-  importSnapshot(entries: readonly ArchiveEntry[], headHash: string): Promise<void>
+  importSnapshot(
+    entries: readonly ArchiveEntry[],
+    base: ArchiveBaseState,
+  ): Promise<void>
   acknowledge(
     changes: readonly ArchivePendingChange[],
-    headHash: string,
+    base: ArchiveBaseState,
   ): Promise<void>
 }
 
@@ -33,12 +46,18 @@ export interface IncrementalArchiveConfig {
   validateEntry?: (entry: ArchiveEntry) => boolean
 }
 
+export interface ArchiveCollectionState {
+  rootHash: string
+  count: number
+}
+
 export interface IncrementalArchiveHead {
   version: number
   generation: number
-  head: string
-  checkpoint: string
-  deltas: string[]
+  tipHash: string
+  checkpointHash: string
+  deltaHashes: string[]
+  collections: Record<string, ArchiveCollectionState>
 }
 
 export interface IncrementalArchiveSnapshot {
@@ -47,11 +66,11 @@ export interface IncrementalArchiveSnapshot {
   entries: ArchiveEntry[]
 }
 
-/** Serialized documents read by Vault from any backing file system. */
+/** Export only needs HEAD; import also needs all referenced immutable objects. */
 export interface ArchiveDocumentInput {
   head: string
-  checkpoint: string
-  deltas: string[]
+  checkpoint?: string
+  deltas?: string[]
 }
 
 export interface ArchiveDocumentReference {
@@ -66,10 +85,10 @@ export interface ArchiveDocumentReferences {
 
 export interface ArchiveExportToken {
   changes: ArchivePendingChange[]
-  headHash: string
+  base: ArchiveBaseState
 }
 
-/** Serialized documents for Vault to persist before publishing HEAD. */
+/** Immutable objects must be persisted before the mutable HEAD is published. */
 export interface ArchiveDocumentOutput {
   expectedHeadHash: string | null
   head: ArchiveDocumentReference
@@ -94,13 +113,13 @@ interface DeltaDocument {
   version: number
   kind: 'delta'
   generation: number
-  parent: string
+  parentTipHash: string
   changes: ArchiveChange[]
 }
 
 /**
- * Generic IndexedDB-entry archive codec. It only accepts and returns serialized
- * HEAD/checkpoint/delta documents; file placement belongs to the caller.
+ * Content-addressed codec for arbitrary named Maps. It has no Vault, index or
+ * metadata dependency; callers own immutable object placement and HEAD CAS.
  */
 export class IncrementalArchive {
   private readonly database: ArchiveDatabaseAdapter
@@ -114,16 +133,28 @@ export class IncrementalArchive {
     config: IncrementalArchiveConfig = {},
   ) {
     this.database = database
-    this.version = config.formatVersion ?? 1
+    this.version = config.formatVersion ?? 2
     this.maxDeltas = config.maxDeltas ?? 64
     this.checkpointChangeRatio = config.checkpointChangeRatio ?? 0.3
     this.validateDomainEntry = config.validateEntry ?? (() => true)
   }
 
-  /** Parses HEAD so Vault can locate the remaining documents. */
   inspectHead(serializedHead: string): ArchiveDocumentReferences {
     const head = parseHead(parseJson(serializedHead, 'HEAD'), this.version)
-    return { checkpoint: head.checkpoint, deltas: [...head.deltas] }
+    return {
+      checkpoint: head.checkpointHash,
+      deltas: [...head.deltaHashes],
+    }
+  }
+
+  async inspectBase(serializedHead: string): Promise<ArchiveBaseState> {
+    const head = parseHead(parseJson(serializedHead, 'HEAD'), this.version)
+    return {
+      headHash: await hashText(serializedHead),
+      tipHash: head.tipHash,
+      checkpointHash: head.checkpointHash,
+      generation: head.generation,
+    }
   }
 
   async loadDocuments(
@@ -132,6 +163,12 @@ export class IncrementalArchive {
     const head = parseHead(parseJson(input.head, 'HEAD'), this.version)
     const headHash = await hashText(input.head)
     const entries = await this.loadChain(head, input)
+    const collections = await collectionStates(
+      entries,
+      Object.keys(head.collections),
+    )
+    if (!equalValue(collections, head.collections))
+      throw new ArchiveFormatError('Archive collection root mismatch')
     return { head, headHash, entries }
   }
 
@@ -139,14 +176,10 @@ export class IncrementalArchive {
     input: ArchiveDocumentInput,
   ): Promise<IncrementalArchiveSnapshot> {
     const snapshot = await this.loadDocuments(input)
-    await this.database.importSnapshot(snapshot.entries, snapshot.headHash)
+    await this.database.importSnapshot(snapshot.entries, baseOf(snapshot))
     return snapshot
   }
 
-  /**
-   * Builds immutable data documents plus the HEAD publication document. The
-   * returned token must only be acknowledged after Vault has published HEAD.
-   */
   async prepareExport(
     input: ArchiveDocumentInput | null,
   ): Promise<ArchiveDocumentOutput> {
@@ -160,7 +193,7 @@ export class IncrementalArchive {
   }
 
   acknowledgeExport(token: ArchiveExportToken): Promise<void> {
-    return this.database.acknowledge(token.changes, token.headHash)
+    return this.database.acknowledge(token.changes, token.base)
   }
 
   private async prepare(
@@ -171,31 +204,25 @@ export class IncrementalArchive {
       await this.database.capture(),
       this.validateDomainEntry,
     )
-    const previous = input ? await this.loadDocuments(input) : null
-    const entriesById = new Map(
-      (previous?.entries ?? []).map((entry) => [entryId(entry), entry]),
-    )
+    const previous = input
+      ? await this.readExportBase(input.head, capture.base)
+      : null
     const currentById = new Map(
       capture.entries.map((entry) => [entryId(entry), entry]),
     )
-    const effective: ArchiveChange[] = []
+    const changes: ArchiveChange[] = []
     for (const pending of capture.pending) {
-      const id = entryId(pending)
       if (pending.operation === 'remove') {
-        if (entriesById.delete(id)) {
-          effective.push({
-            type: 'remove',
-            collection: pending.collection,
-            key: pending.key,
-          })
-        }
+        changes.push({
+          type: 'remove',
+          collection: pending.collection,
+          key: pending.key,
+        })
         continue
       }
-      const current = currentById.get(id)
-      if (!current || equalValue(entriesById.get(id)?.value, current.value))
-        continue
-      entriesById.set(id, current)
-      effective.push({
+      const current = currentById.get(entryId(pending))
+      if (!current) continue
+      changes.push({
         type: 'set',
         collection: current.collection,
         key: current.key,
@@ -203,77 +230,102 @@ export class IncrementalArchive {
       })
     }
 
-    if (previous && effective.length === 0 && !forceCheckpoint) {
+    if (previous && changes.length === 0 && !forceCheckpoint) {
+      const snapshot = {
+        head: previous.head,
+        headHash: previous.headHash,
+        entries: capture.entries,
+      }
       return {
         expectedHeadHash: previous.headHash,
         head: { hash: previous.headHash, content: input!.head },
-        token: { changes: capture.pending, headHash: previous.headHash },
-        snapshot: previous,
+        token: { changes: capture.pending, base: baseOf(snapshot) },
+        snapshot,
       }
     }
 
-    const entries = previous
-      ? sortEntries([...entriesById.values()])
-      : capture.entries
     const generation = (previous?.head.generation ?? 0) + 1
     const shouldCheckpoint = forceCheckpoint || !previous ||
-      previous.head.deltas.length >= this.maxDeltas ||
-      effective.length > Math.max(
+      previous.head.deltaHashes.length >= this.maxDeltas ||
+      changes.length > Math.max(
         32,
-        Math.ceil(entries.length * this.checkpointChangeRatio),
+        Math.ceil(capture.entries.length * this.checkpointChangeRatio),
       )
-
     let head: IncrementalArchiveHead
     let checkpoint: ArchiveDocumentReference | undefined
     let delta: ArchiveDocumentReference | undefined
+    const collections = await collectionStates(
+      capture.entries,
+      capture.collections,
+    )
     if (shouldCheckpoint) {
       checkpoint = await serializeDocument({
         version: this.version,
         kind: 'checkpoint',
         generation,
-        entries,
+        entries: capture.entries,
       } satisfies CheckpointDocument)
       head = {
         version: this.version,
         generation,
-        head: checkpoint.hash,
-        checkpoint: checkpoint.hash,
-        deltas: [],
+        tipHash: checkpoint.hash,
+        checkpointHash: checkpoint.hash,
+        deltaHashes: [],
+        collections,
       }
     } else {
       delta = await serializeDocument({
         version: this.version,
         kind: 'delta',
         generation,
-        parent: previous.head.head,
-        changes: sortChanges(effective),
+        parentTipHash: previous.head.tipHash,
+        changes: sortChanges(changes),
       } satisfies DeltaDocument)
       head = {
         version: this.version,
         generation,
-        head: delta.hash,
-        checkpoint: previous.head.checkpoint,
-        deltas: [...previous.head.deltas, delta.hash],
+        tipHash: delta.hash,
+        checkpointHash: previous.head.checkpointHash,
+        deltaHashes: [...previous.head.deltaHashes, delta.hash],
+        collections,
       }
     }
     const serializedHead = stableStringify(head)
     const headHash = await hashText(serializedHead)
-    const snapshot = { head, headHash, entries }
+    const snapshot = { head, headHash, entries: capture.entries }
     return {
       expectedHeadHash: previous?.headHash ?? null,
       head: { hash: headHash, content: serializedHead },
       ...(checkpoint ? { checkpoint } : {}),
       ...(delta ? { delta } : {}),
-      token: { changes: capture.pending, headHash },
+      token: { changes: capture.pending, base: baseOf(snapshot) },
       snapshot,
     }
+  }
+
+  private async readExportBase(
+    serializedHead: string,
+    localBase: ArchiveBaseState | null,
+  ): Promise<{ head: IncrementalArchiveHead; headHash: string }> {
+    const head = parseHead(parseJson(serializedHead, 'HEAD'), this.version)
+    const headHash = await hashText(serializedHead)
+    if (
+      !localBase ||
+      localBase.headHash !== headHash ||
+      localBase.tipHash !== head.tipHash ||
+      localBase.checkpointHash !== head.checkpointHash ||
+      localBase.generation !== head.generation
+    ) throw new ArchiveBaseMismatchError()
+    return { head, headHash }
   }
 
   private async loadChain(
     head: IncrementalArchiveHead,
     input: ArchiveDocumentInput,
   ): Promise<ArchiveEntry[]> {
-    if (await hashText(input.checkpoint) !== head.checkpoint)
+    if (typeof input.checkpoint !== 'string' || !Array.isArray(input.deltas))
+      throw new ArchiveFormatError('Incomplete archive documents')
+    if (await hashText(input.checkpoint) !== head.checkpointHash)
       throw new ArchiveFormatError('Archive checkpoint checksum mismatch')
     const checkpoint = parseJson(
       input.checkpoint,
@@ -292,13 +344,12 @@ export class IncrementalArchive {
         throw new ArchiveFormatError('Invalid archive checkpoint entry')
       entries.set(entryId(entry), entry)
     }
-
-    if (input.deltas.length !== head.deltas.length)
+    if (input.deltas.length !== head.deltaHashes.length)
       throw new ArchiveFormatError('Incomplete archive delta chain')
-    let parent = head.checkpoint
+    let parent = head.checkpointHash
     let generation = checkpoint.generation
-    for (let index = 0; index < head.deltas.length; index++) {
-      const hash = head.deltas[index]
+    for (let index = 0; index < head.deltaHashes.length; index++) {
+      const hash = head.deltaHashes[index]
       const serialized = input.deltas[index]
       if (await hashText(serialized) !== hash)
         throw new ArchiveFormatError('Archive delta checksum mismatch')
@@ -306,7 +357,7 @@ export class IncrementalArchive {
       if (
         delta.version !== this.version ||
         delta.kind !== 'delta' ||
-        delta.parent !== parent ||
+        delta.parentTipHash !== parent ||
         !Number.isInteger(delta.generation) ||
         delta.generation <= generation ||
         !Array.isArray(delta.changes)
@@ -330,13 +381,25 @@ export class IncrementalArchive {
       parent = hash
       generation = delta.generation
     }
-    if (parent !== head.head || generation !== head.generation)
+    if (parent !== head.tipHash || generation !== head.generation)
       throw new ArchiveFormatError('Broken archive chain')
     return sortEntries([...entries.values()])
   }
 }
 
 export class ArchiveFormatError extends Error {}
+export class ArchiveBaseMismatchError extends Error {}
+
+function baseOf(
+  snapshot: Pick<IncrementalArchiveSnapshot, 'head' | 'headHash'>,
+): ArchiveBaseState {
+  return {
+    headHash: snapshot.headHash,
+    tipHash: snapshot.head.tipHash,
+    checkpointHash: snapshot.head.checkpointHash,
+    generation: snapshot.head.generation,
+  }
+}
 
 function normalizeCapture(
   capture: ArchiveCapture,
@@ -356,7 +419,19 @@ function normalizeCapture(
     if (!isPendingChange(change))
       throw new ArchiveFormatError('Invalid database archive change')
   }
-  return { entries, pending }
+  if (capture.base && !isArchiveBaseState(capture.base))
+    throw new ArchiveFormatError('Invalid database archive state')
+  const collections = [...new Set(capture.collections)].sort()
+  if (
+    collections.length !== capture.collections.length ||
+    collections.some((name) => !name)
+  ) throw new ArchiveFormatError('Invalid database archive collections')
+  const known = new Set(collections)
+  if (
+    entries.some((entry) => !known.has(entry.collection)) ||
+    pending.some((change) => !known.has(change.collection))
+  ) throw new ArchiveFormatError('Archive entry uses an unknown collection')
+  return { collections, entries, pending, base: capture.base }
 }
 
 function parseHead(value: unknown, version: number): IncrementalArchiveHead {
@@ -364,17 +439,19 @@ function parseHead(value: unknown, version: number): IncrementalArchiveHead {
     !isRecord(value) ||
     value.version !== version ||
     !Number.isInteger(value.generation) ||
-    !isHash(value.head) ||
-    !isHash(value.checkpoint) ||
-    !Array.isArray(value.deltas) ||
-    !value.deltas.every(isHash)
+    !isHash(value.tipHash) ||
+    !isHash(value.checkpointHash) ||
+    !Array.isArray(value.deltaHashes) ||
+    !value.deltaHashes.every(isHash) ||
+    !isCollectionStates(value.collections)
   ) throw new ArchiveFormatError('Invalid archive HEAD')
   return {
     version,
     generation: value.generation as number,
-    head: value.head,
-    checkpoint: value.checkpoint,
-    deltas: value.deltas,
+    tipHash: value.tipHash,
+    checkpointHash: value.checkpointHash,
+    deltaHashes: value.deltaHashes,
+    collections: value.collections,
   }
 }
 
@@ -409,6 +486,47 @@ function isPendingChange(value: unknown): value is ArchivePendingChange {
     (value.localRevision as number) > 0
 }
 
+export function isArchiveBaseState(value: unknown): value is ArchiveBaseState {
+  return isRecord(value) &&
+    isHash(value.headHash) &&
+    isHash(value.tipHash) &&
+    isHash(value.checkpointHash) &&
+    Number.isInteger(value.generation) &&
+    (value.generation as number) > 0
+}
+
+function isCollectionStates(
+  value: unknown,
+): value is Record<string, ArchiveCollectionState> {
+  return isRecord(value) && Object.entries(value).every(([name, state]) =>
+    name !== '' && isRecord(state) && isHash(state.rootHash) &&
+    Number.isInteger(state.count) && (state.count as number) >= 0
+  )
+}
+
+async function collectionStates(
+  entries: readonly ArchiveEntry[],
+  collectionNames: readonly string[],
+): Promise<Record<string, ArchiveCollectionState>> {
+  const grouped = new Map<string, ArchiveEntry[]>(
+    collectionNames.map((name) => [name, []]),
+  )
+  for (const entry of entries) {
+    const values = grouped.get(entry.collection) ?? []
+    values.push(entry)
+    grouped.set(entry.collection, values)
+  }
+  const result: Record<string, ArchiveCollectionState> = {}
+  for (const name of [...grouped.keys()].sort()) {
+    const values = sortEntries(grouped.get(name)!)
+    result[name] = {
+      rootHash: await hashText(stableStringify(values)),
+      count: values.length,
+    }
+  }
+  return result
+}
+
 function entryId(value: { collection: string; key: string }): string {
   return `${value.collection}\0${value.key}`
 }
@@ -430,7 +548,6 @@ function compareIdentity(
 }
 
 function equalValue(left: unknown, right: unknown): boolean {
-  if (left === undefined || right === undefined) return left === right
   return stableStringify(left) === stableStringify(right)
 }
 

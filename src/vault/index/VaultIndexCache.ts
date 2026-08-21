@@ -76,7 +76,7 @@ export class VaultIndexCache {
   }
 }
 
-function isCachedVaultIndexEntry(
+export function isCachedVaultIndexEntry(
   value: unknown,
 ): value is CachedVaultIndexEntry {
   if (!isRecord(value)) return false

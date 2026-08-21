@@ -469,12 +469,11 @@ export async function createManagedVaultIn(
 ): Promise<OpfsVault> {
   const name = normalizeManagedVaultName(value)
   const managed = await root.getDirectoryHandle(MANAGED_ROOT, { create: true })
-  try {
-    await managed.getDirectoryHandle(name)
-    throw new Error(`Vault “${name}” 已存在`)
-  } catch (error) {
-    if (error instanceof Error && error.message === `Vault “${name}” 已存在`)
-      throw error
+  for await (const [existingName, handle] of managed.entries()) {
+    if (
+      handle.kind === 'directory' &&
+      existingName.localeCompare(name, undefined, { sensitivity: 'base' }) === 0
+    ) throw new Error(`Vault “${existingName}” 已存在，请使用其他名称`)
   }
   const handle = await managed.getDirectoryHandle(name, { create: true })
   return prepareManagedVault(handle, name)
