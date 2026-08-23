@@ -26,13 +26,13 @@ import {
 } from './settings/vaultSettings.ts'
 import { applyAppearance, readAppearance } from './theme.ts'
 import { OpfsVault } from './vault/adapters/opfs.ts'
+import { VaultAdapter } from './vault/adapters/VaultAdapter.ts'
 import {
   normalizeFileExcludePatterns,
   type PluginDataStore,
   VaultConfigStore,
 } from './vault/config.ts'
-import { Vault } from './vault/VaultRuntime.ts'
-import { VaultAdapter } from './vault/adapters/VaultAdapter.ts'
+import { Vault } from './vault/vault.ts'
 import { mountWorkspace } from './workspace/layout.ts'
 import type { WorkspaceLeaf } from './workspace/runtime.ts'
 import {

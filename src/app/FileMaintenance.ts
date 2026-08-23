@@ -1,5 +1,5 @@
 import type { MetadataCache } from '../metadata/metadataCache.ts'
-import type { Vault } from '../vault/VaultRuntime.ts'
+import type { Vault } from '../vault/vault.ts'
 import type { Workspace } from '../workspace/workspace.ts'
 
 const FILE_POLL_INTERVAL = 5 * 60_000

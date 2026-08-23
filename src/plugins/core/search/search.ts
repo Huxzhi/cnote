@@ -1,6 +1,6 @@
 import { ItemView } from '../../../components/ItemView.ts'
 import type { CachedMarkdown } from '../../../metadata/metadataCache.ts'
-import type { Vault } from '../../../vault/VaultRuntime.ts'
+import type { Vault } from '../../../vault/vault.ts'
 import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
 import { Plugin } from '../../plugins.ts'
 

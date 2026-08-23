@@ -4,9 +4,9 @@ import {
   createMarkdownParser,
   type MarkdownParser,
 } from '../lib/cm6/parseMarkdown.ts'
-import type { Vault } from '../vault/VaultRuntime.ts'
 import type { FileStat } from '../vault/adapters/VaultAdapter.ts'
 import { basename } from '../vault/adapters/VaultAdapter.ts'
+import type { Vault } from '../vault/vault.ts'
 import {
   MetadataIndexArchive,
   type MetadataIndexArchiveResult,

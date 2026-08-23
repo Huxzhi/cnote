@@ -1,9 +1,6 @@
 import type { StorageLike } from '../workspace/model.ts'
-import type { Vault } from './VaultRuntime.ts'
-import {
-  isVaultInternalPath,
-  splitPath,
-} from './adapters/VaultAdapter.ts'
+import { isVaultInternalPath, splitPath } from './adapters/VaultAdapter.ts'
+import type { Vault } from './vault.ts'
 
 export const DEFAULT_FILE_EXCLUDE_PATTERNS = [
   'node_modules',
@@ -33,7 +30,8 @@ export function normalizeFileExcludePatterns(
       pattern.includes('/') ||
       pattern.includes('\\') ||
       seen.has(key)
-    ) continue
+    )
+      continue
     seen.add(key)
     result.push(pattern)
   }
@@ -43,23 +41,20 @@ export function normalizeFileExcludePatterns(
 export function createVaultPathFilter(
   patterns: readonly string[],
 ): (path: string) => boolean {
-  const matchers = normalizeFileExcludePatterns(patterns).map(
-    createNameMatcher,
-  )
+  const matchers = normalizeFileExcludePatterns(patterns).map(createNameMatcher)
   return (path) => {
     if (!isVaultPathStructurallyValid(path)) return false
     if (path === '') return true
-    return !path.split('/').some((segment) =>
-      matchers.some((matches) => matches(segment)))
+    return !path
+      .split('/')
+      .some((segment) => matchers.some((matches) => matches(segment)))
   }
 }
 
 export function isVaultPathStructurallyValid(path: string): boolean {
   if (path === '') return true
   if (isVaultInternalPath(path)) return false
-  return path.split('/').every(
-    (segment) => segment !== '' && segment !== '..',
-  )
+  return path.split('/').every((segment) => segment !== '' && segment !== '..')
 }
 
 function createNameMatcher(pattern: string): (name: string) => boolean {
@@ -123,9 +118,13 @@ export class VaultConfigStore implements StorageLike, PluginDataStore {
     if (!(await this.vault.stat(settingsPath)))
       await this.vault.write(
         settingsPath,
-        JSON.stringify({
-          fileExcludePatterns: [...DEFAULT_FILE_EXCLUDE_PATTERNS],
-        }, null, 2),
+        JSON.stringify(
+          {
+            fileExcludePatterns: [...DEFAULT_FILE_EXCLUDE_PATTERNS],
+          },
+          null,
+          2,
+        ),
       )
 
     this.snapshot.clear()

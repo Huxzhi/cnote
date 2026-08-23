@@ -12,7 +12,7 @@ import {
   type DecorationSet,
 } from '@codemirror/view'
 import type { LinkResolution } from '../../../../metadata/metadataCache.ts'
-import type { Vault } from '../../../../vault/VaultRuntime.ts'
+import type { Vault } from '../../../../vault/vault.ts'
 
 export const IMAGE_EXTS = new Set([
   '.png',

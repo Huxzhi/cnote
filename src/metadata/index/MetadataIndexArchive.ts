@@ -1,4 +1,4 @@
-import type { Vault } from '../../vault/VaultRuntime.ts'
+import type { Vault } from '../../vault/vault.ts'
 import {
   ArchiveBaseMismatchError,
   ArchiveFormatError,

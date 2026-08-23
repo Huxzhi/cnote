@@ -1,6 +1,6 @@
 import { PluginSettingTab, Setting } from '../../../settings/index.ts'
-import type { Vault } from '../../../vault/VaultRuntime.ts'
 import { basename, joinPath } from '../../../vault/adapters/VaultAdapter.ts'
+import type { Vault } from '../../../vault/vault.ts'
 import { Plugin } from '../../plugins.ts'
 
 const DEFAULT_TEMPLATE_FOLDER = 'Templates'

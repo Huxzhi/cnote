@@ -1,8 +1,8 @@
 import { Component } from './components/Component.ts'
 import type { ViewState } from './components/View.ts'
-import type { Vault } from './vault/VaultRuntime.ts'
 import type { VaultEntry } from './vault/adapters/VaultAdapter.ts'
 import { basename, dirname, joinPath } from './vault/adapters/VaultAdapter.ts'
+import type { Vault } from './vault/vault.ts'
 import { PLACEHOLDER_VIEW_TYPE } from './workspace/model.ts'
 import type { Workspace } from './workspace/workspace.ts'
 

@@ -1,13 +1,13 @@
 import { NotebookPen } from 'lucide'
 import { Notice } from '../../../components/Notice.ts'
 import { PluginSettingTab, Setting } from '../../../settings/index.ts'
-import type { Vault } from '../../../vault/VaultRuntime.ts'
 import {
   basename,
   dirname,
   joinPath,
   splitPath,
 } from '../../../vault/adapters/VaultAdapter.ts'
+import type { Vault } from '../../../vault/vault.ts'
 import { Plugin } from '../../plugins.ts'
 import type { TemplatesApi } from '../templates/templates.ts'
 
