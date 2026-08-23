@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Vault } from '../src/vault/VaultRuntime.ts'
+import { Vault } from '../src/vault/vault.ts'
 import { VaultAdapter } from '../src/vault/adapters/VaultAdapter.ts'
 import { TestOpfsVault } from './support/opfs.ts'
 

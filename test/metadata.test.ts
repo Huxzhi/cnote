@@ -114,7 +114,7 @@ test('metadata cache updates after vault modify and delete events', async () => 
   assert.equal(app.metadataCache.getFile('A.md'), null);
 });
 
-test('metadata cache does not survive the App without an archive load', async () => {
+test('App close exports metadata for the next App instance', async () => {
   const vault = new CountingOpfsVault({
     'A.md': '#tag [[B]]',
     'B.md': '# B',
@@ -123,11 +123,12 @@ test('metadata cache does not survive the App without an archive load', async ()
   const first = await indexVault(vault);
   assert.equal(vault.markdownReads, 2);
   first.manager.disposeAll();
-  first.app.dispose();
+  await first.app.close();
 
   vault.markdownReads = 0;
   const second = await indexVault(vault);
-  assert.equal(vault.markdownReads, 2);
+  assert.equal(vault.markdownReads, 0);
+  assert.ok(await vault.stat('.cnote/metadataCache/HEAD.json'));
   assert.equal(await vault.stat('.cnote/cache'), null);
   assert.deepEqual(second.app.metadataCache.getFileCache('A.md')?.tags, ['tag']);
   assert.equal(

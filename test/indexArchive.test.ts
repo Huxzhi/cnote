@@ -36,7 +36,7 @@ test('MetadataIndexArchive exports Maps and then a HEAD-based delta', async () =
   const first = await archive.exportIndex()
   assert.equal(first.generation, 1)
   const firstHead = JSON.parse(await vault.read(
-    '.cnote/index/HEAD.json',
+    '.cnote/metadataCache/HEAD.json',
   ))
   assert.deepEqual(Object.keys(firstHead.collections), ['metadata', 'path'])
   assert.deepEqual(firstHead.deltaHashes, [])
@@ -47,7 +47,7 @@ test('MetadataIndexArchive exports Maps and then a HEAD-based delta', async () =
   const second = await archive.exportIndex()
   assert.equal(second.generation, 2)
   const secondHead = JSON.parse(await vault.read(
-    '.cnote/index/HEAD.json',
+    '.cnote/metadataCache/HEAD.json',
   ))
   assert.equal(secondHead.checkpointHash, firstHead.checkpointHash)
   assert.equal(secondHead.deltaHashes.length, 1)
@@ -62,7 +62,7 @@ test('MetadataIndexArchive exports Maps and then a HEAD-based delta', async () =
 
 test('MetadataIndexArchive clears an unsupported archive and runtime Maps', async () => {
   const vault = new TestOpfsVault({
-    '.cnote/index/HEAD.json': JSON.stringify({ version: 1 }),
+    '.cnote/metadataCache/HEAD.json': JSON.stringify({ version: 1 }),
   })
   const state = new MetadataIndexState<Schema>(definitions)
   state.replace('path', new Map([
@@ -71,7 +71,7 @@ test('MetadataIndexArchive clears an unsupported archive and runtime Maps', asyn
   const archive = new MetadataIndexArchive(vault, state)
 
   assert.equal(await archive.initialize(), null)
-  assert.equal(await vault.stat('.cnote/index'), null)
+  assert.equal(await vault.stat('.cnote/metadataCache'), null)
   assert.deepEqual(state.read('path'), new Map())
   assert.deepEqual(state.read('metadata'), new Map())
 })

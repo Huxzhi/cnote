@@ -19,7 +19,7 @@ import {
   SyncConfigStore,
   validateSyncConfig,
 } from '../src/plugins/core/sync/syncConfig.ts'
-import { Vault } from '../src/vault/VaultRuntime.ts'
+import { Vault } from '../src/vault/vault.ts'
 import { TestOpfsVault } from './support/opfs.ts'
 
 test('device outbox coalesces paths and only acknowledges the published revision', async () => {
@@ -150,10 +150,10 @@ test('MetadataCache exports its runtime Maps through Vault files', async () => {
   assert.equal(first.generation, 1)
   assert.ok(metadata.fileCache.get('A.md')?.contentHash)
   const head = JSON.parse(await vault.read(
-    '.cnote/index/HEAD.json',
+    '.cnote/metadataCache/HEAD.json',
   ))
   const checkpoint = JSON.parse(await vault.read(
-    `.cnote/index/checkpoints/${head.checkpointHash}.json`,
+    `.cnote/metadataCache/checkpoints/${head.checkpointHash}.json`,
   ))
   const storedPath = checkpoint.entries.find((entry) =>
     entry.collection === 'path' && entry.key === 'A.md')?.value
@@ -174,7 +174,9 @@ test('MetadataCache exports its runtime Maps through Vault files', async () => {
   assert.equal(second.generation, 2)
   const changedHash = metadata.fileCache.get('A.md')?.contentHash
   assert.ok(changedHash)
-  const secondHead = JSON.parse(await vault.read('.cnote/index/HEAD.json'))
+  const secondHead = JSON.parse(
+    await vault.read('.cnote/metadataCache/HEAD.json'),
+  )
   assert.equal(secondHead.deltaHashes.length, 1)
 
   metadata.dispose()

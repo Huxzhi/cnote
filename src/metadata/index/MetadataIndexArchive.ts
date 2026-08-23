@@ -26,7 +26,7 @@ interface ArchiveDocumentStore {
   withLock<T>(run: () => Promise<T>): Promise<T>
 }
 
-const ARCHIVE_ROOT = '.cnote/index'
+const ARCHIVE_ROOT = '.cnote/metadataCache'
 
 /** Reads and publishes metadata index documents through the active Vault. */
 class VaultMetadataIndexDocuments implements ArchiveDocumentStore {

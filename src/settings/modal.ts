@@ -300,7 +300,7 @@ export class SettingsModal extends Modal {
     new Setting(this.contentEl_)
       .setName('导出索引')
       .setDesc(
-        '将 path 与 metadata 数据增量导出到当前 Vault 的 .cnote/index。',
+        '将 path 与 metadata 数据增量导出到当前 Vault 的 .cnote/metadataCache。',
       )
       .addButton((button) =>
         button

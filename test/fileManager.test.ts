@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { FileManager } from '../src/fileManager.ts'
 import { TestOpfsVault } from './support/opfs.ts'
-import { Vault } from '../src/vault/VaultRuntime.ts'
+import { Vault } from '../src/vault/vault.ts'
 import { Workspace } from '../src/workspace/workspace.ts'
 
 class MemoryStorage {

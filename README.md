@@ -35,7 +35,7 @@ flowchart TD
   Plugins --> Vault
   Plugins --> Metadata
 
-  Metadata <--> Cnote[(Vault/.cnote/index<br/>HEAD + checkpoint + delta)]
+  Metadata <--> Cnote[(Vault/.cnote/metadataCache<br/>HEAD + checkpoint + delta)]
   Plugins --> Remote[GitHub / WebDAV<br/>远程文件源]
   Remote --> Adapter
   Plugins --> IDB[(IndexedDB<br/>凭据 + base/local/remote revision)]
@@ -50,7 +50,7 @@ flowchart TD
 - 所有文件操作统一走 `Vault` 抽象，功能代码不应直接操作本地目录句柄或 OPFS 句柄。
 - `Vault` 是 App 持有的文件整体，组合底层 adapter，并负责规范化 `fileMap`、`root` 与查询接口。
 - `MetadataCache` 同时拥有 path→hash 的 `fileCache` 语义和 hash→metadata 的内容缓存；反链、已解析链接和标签汇总只在本次启动内计算。
-- path 和 metadata 索引只在当前 App 的 Map 中运行；`.cnote/index` 是它们唯一的持久化与同步格式。
+- path 和 metadata 索引只在当前 App 的 Map 中运行；`.cnote/metadataCache` 是它们唯一的持久化与同步格式。
 - IndexedDB 只保存同步凭据、远程目录、`base/local/remote` revision、操作意图、Vault 历史等设备侧数据，不保存 path 或 metadata 索引。
 - 插件通过公开注册接口扩展功能，并将清理函数交给插件生命周期管理。
 
@@ -88,7 +88,7 @@ navigator.storage.getDirectory()
 1. 用 main 传入的 adapter 创建 `Vault`；此时不创建 MetadataCache、Workspace 或插件。
 2. 通过 Vault 创建并完整读取 `.cnote` 配置，在 UI 出现前应用主题、Vault 设置和扫描规则。
 3. `Vault.initialize()` 读取当前所有用户文件，建立唯一的 `fileMap`、`root` 和父子引用，同时把扫描条目暴露到 `adapter.files`。
-4. 调用 `MetadataCache.create(vault)` 创建本 App 独占的 path/metadata Map、变更日志和归档基线；工厂方法内部自动从 `.cnote/index` 导入 checkpoint 与 delta，调用方不负责启动导入。
+4. 调用 `MetadataCache.create(vault)` 创建本 App 独占的 path/metadata Map、变更日志和归档基线；工厂方法内部自动从 `.cnote/metadataCache` 导入 checkpoint 与 delta，调用方不负责启动导入。
 5. `MetadataCache` 把导入记录与实际文件 stat 合并，解析需要更新的 Markdown，并在内存中重建反链、链接解析和标签汇总；格式错误时直接清理并根据本地文件重建。
 6. 创建 Workspace、FileManager、命令与设置服务，再加载插件。
 7. 插件加载完成后挂载 Workspace DOM，并启动原生文件观察或周期校验。
@@ -108,7 +108,7 @@ navigator.storage.getDirectory()
 
 ### 关闭 App
 
-`App.close()` 会保存所有可编辑 View，刷新 `.cnote` 配置，将 MetadataCache 的 path/metadata 变更导出为索引归档，然后按顺序卸载插件、文件观察器、Workspace、Vault 文件树及其余服务。它也能安全清理尚未完成的启动过程；重复调用会复用同一个关闭 Promise。新增长期监听、定时器或 DOM 挂载点时，必须接入相应组件的 dispose/unload 生命周期。
+`App.close()` 是 App 唯一的终止入口。调用方必须 `await` 它保存所有可编辑 View、刷新 `.cnote` 配置，并将 MetadataCache 的 path/metadata 变更导出为索引归档；落盘完成后，它再按顺序卸载插件、文件观察器、Workspace、Vault 文件树及其余服务。重复调用会复用同一个关闭 Promise。App 不提供同步 `dispose()`，避免调用方在索引尚未写完时就切换 Vault；子服务仍通过各自的同步 dispose/unload 清理监听、定时器和 DOM 挂载点。
 
 ## 组件分工
 
@@ -122,10 +122,10 @@ navigator.storage.getDirectory()
 | 本地适配器 | `src/vault/adapters/local.ts` | File System Access I/O、目录句柄历史、权限恢复、文件观察 | OPFS 命名空间和远程同步 |
 | OPFS 适配器 | `src/vault/adapters/opfs.ts` | 命名 Vault、OPFS I/O、操作意图、远程清单、按需下载和本地修改 outbox | WebDAV/GitHub 协议与凭据 |
 | OPFS 远程源接口 | `src/vault/adapters/opfs/RemoteFileSource.ts` | 定义 OPFS 所需的远程 list/read/revision 能力 | 配置界面、协议认证或 Vault 文件树 |
-| Vault | `src/vault/VaultRuntime.ts` | 组合 adapter，拥有 `fileMap`、`root`、规范化父子引用和文件树更新 | 持久化 Markdown metadata |
+| Vault | `src/vault/vault.ts` | 组合 adapter，拥有 `fileMap`、`root`、规范化父子引用和文件树更新 | 持久化 Markdown metadata |
 | 文件树扫描 | `src/vault/scanFileTree.ts` | 通过 adapter 扫描目录并生成文件树批次 | metadata 解析或保存 path→hash 索引 |
 | Vault 配置 | `src/vault/config.ts` | `.cnote` 配置快照、文件排除规则的解析和路径过滤 | Markdown metadata 或远程协议 |
-| MetadataCache | `src/metadata/` | path→hash、hash→metadata、运行时派生索引、本次启动的变更日志，以及通过 Vault 导入/导出 `.cnote/index` | 物理文件树真相或设备凭据 |
+| MetadataCache | `src/metadata/` | path→hash、hash→metadata、运行时派生索引、本次启动的变更日志，以及通过 Vault 导入/导出 `.cnote/metadataCache` | 物理文件树真相或设备凭据 |
 | Metadata 索引归档 | `src/metadata/index/` | 计算 checkpoint/delta、维护 HEAD 基线和校验 hash 链；文件读写统一委托给 Vault | IndexedDB 持久化或文件树扫描 |
 | Workspace | `src/workspace/` | 左/中/右区域、Split/Tabs/Leaf 布局、View 生命周期、导航与布局持久化 | 直接读写浏览器文件系统 |
 | View 组件 | `src/components/` | 文件 View、可编辑 View、Modal、Menu、Notice 等 UI 基类 | 全局 App 管理 |
@@ -183,13 +183,13 @@ MetadataCache 把本次 App 启动后的 Map 修改记录到按 `collection + ke
 归档使用 HEAD、checkpoint 和 delta 文档，并通过内容哈希和发布确认避免部分写入成为有效版本。HEAD 同时记录两个 collection 的 root hash 和记录数：
 
 ```text
-.cnote/index/
+.cnote/metadataCache/
 ├── HEAD.json
 ├── checkpoints/<hash>.json
 └── deltas/<hash>.json
 ```
 
-`MetadataCache.create(vault)` 在创建服务时自动完成启动恢复，`App.start()` 不调用任何索引导入方法。公开的 `importIndex()` 只用于同步插件下载了新归档后的运行期重新导入。导入时会保留并重放当前 App 尚未发布的本地变化。`path` 和 `metadata` 都属于可重建索引，不提供旧格式迁移；记录、HEAD 或 hash 链格式不合法时，通过 Vault 清理两个 Map、journal 和 `.cnote/index`，再从本地文件重新扫描生成。归档是索引传输机制，不取代对本地文件身份的校验。
+`MetadataCache.create(vault)` 在创建服务时自动完成启动恢复，`App.start()` 不调用任何索引导入方法。公开的 `importIndex()` 只用于同步插件下载了新归档后的运行期重新导入。导入时会保留并重放当前 App 尚未发布的本地变化。`path` 和 `metadata` 都属于可重建索引，不提供旧格式迁移；记录、HEAD 或 hash 链格式不合法时，通过 Vault 清理两个 Map、journal 和 `.cnote/metadataCache`，再从本地文件重新扫描生成。归档是索引传输机制，不取代对本地文件身份的校验。
 
 ## 配置和数据存放位置
 
@@ -203,7 +203,7 @@ MetadataCache 把本次 App 启动后的 Map 修改记录到按 `collection + ke
 | Vault 设置 | `.cnote/settings.json` | 是 | 当前包含文件排除规则 |
 | 插件数据 | `.cnote/plugins/<plugin-id>/data.json` | 是 | 通过 `Plugin.loadData/saveData` 访问 |
 | path/metadata 运行索引 | 当前 App 的 Map | 否 | 按 App/Vault 隔离，关闭 App 后释放 |
-| path/metadata 归档 | `.cnote/index/` | 是 | 唯一持久化格式；启动恢复、增量导出和跨设备同步 |
+| path/metadata 归档 | `.cnote/metadataCache/` | 是 | 唯一持久化格式；启动恢复、增量导出和跨设备同步 |
 | 同步配置、Token 和密码 | IndexedDB 的 `device-sync-config` | 否 | 只属于当前浏览器，禁止写入 `.cnote` |
 | 同步三方状态 | IndexedDB 的 `device-sync-revisions` | 否 | 每个路径保存 `base/local/remote revision`，用于变更判断和冲突保护 |
 | 本地修改 outbox | IndexedDB 的 `sync-outbox` | 否 | OPFS 本地 set/remove 的合并日志；远程下载不会写入 |

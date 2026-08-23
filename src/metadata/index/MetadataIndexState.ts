@@ -34,7 +34,7 @@ interface PendingRecord extends ArchivePendingChange {}
 
 /**
  * App-owned runtime index. The Maps, export journal and archive base live only
- * for the lifetime of the App; .cnote/index is the persistence and
+ * for the lifetime of the App; .cnote/metadataCache is the persistence and
  * synchronization format.
  */
 export class MetadataIndexState<Schema extends object = Record<string, unknown>>

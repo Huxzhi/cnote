@@ -25,7 +25,7 @@
     "@excalidraw/excalidraw": "^0.18.1",
     "@lezer/common": "^1.5.2",
     "@lezer/highlight": "^1.2.3",
-    "@lezer/markdown": "^1.7.0",
+    "@lezer/markdown": "1.7.2",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "codemirror": "^6.0.2",

@@ -277,10 +277,6 @@ export class App extends Events<AppEvents> {
     return this.closePromise
   }
 
-  dispose(): void {
-    void this.close()
-  }
-
   /** 文件路径打开门面；具体 Leaf 选择和页面导航统一交给 Workspace。 */
   openFile(
     path: string,
