@@ -1,36 +1,26 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  acknowledgeDeviceEntryChanges,
   acknowledgeDeviceSyncOutbox,
-  IndexedEntryDatabase,
-  MapDatabase,
-  readDeviceEntries,
-  readDeviceEntryChanges,
+  DeviceMapStore,
   readDeviceSyncOutbox,
-  replaceDeviceEntries,
   upsertDeviceSyncOutbox,
-} from '../src/lib/db/index.ts'
-import { DatabaseArchive } from '../src/lib/db/DatabaseArchive.ts'
+} from '../src/storage/IndexedDb.ts'
+import { MetadataCache } from '../src/metadata/metadataCache.ts'
 import {
-  isCachedContentMetadata,
-  MetadataCache,
-} from '../src/metadata/metadataCache.ts'
-import { SyncDownloadService } from '../src/plugins/core/sync/pullService.ts'
+  SyncDownloadService,
+  SyncRevisionStore,
+} from '../src/plugins/core/sync/pullService.ts'
 import type {
   RemoteFileEntry,
-  RemoteFileProvider,
+  RemoteFileSource,
 } from '../src/plugins/core/sync/remoteProvider.ts'
 import {
   SyncConfigStore,
   validateSyncConfig,
 } from '../src/plugins/core/sync/syncConfig.ts'
-import { VaultIndex } from '../src/vault/index/VaultIndex.ts'
-import { VaultArchiveStore } from '../src/vault/archive/VaultArchiveStore.ts'
-import { isCachedVaultIndexEntry } from '../src/vault/index/VaultIndexCache.ts'
+import { Vault } from '../src/vault/VaultRuntime.ts'
 import { TestOpfsVault } from './support/opfs.ts'
-
-const HASH_A = 'a'.repeat(64)
 
 test('device outbox coalesces paths and only acknowledges the published revision', async () => {
   const vaultKey = `test-outbox-${Date.now()}-${Math.random()}`
@@ -57,36 +47,15 @@ test('device outbox coalesces paths and only acknowledges the published revision
   )
 })
 
-test('metadata changes use an archive journal independent from sync settings', async () => {
-  const vaultKey = `test-archive-metadata-${Date.now()}-${Math.random()}`
-  const value = {
-    contentHash: HASH_A,
-    frontmatter: {},
-    aliases: [],
-    links: [],
-    tags: ['first'],
-    lists: [],
-  }
-  await replaceDeviceEntries(vaultKey, 'metadata', new Map([[HASH_A, value]]))
-  const first = await readDeviceEntryChanges(vaultKey)
-  assert.deepEqual(
-    first.map((record) => [record.collection, record.key, record.operation]),
-    [['metadata', HASH_A, 'set']],
-  )
-  await acknowledgeDeviceEntryChanges(vaultKey, first)
-  await replaceDeviceEntries(vaultKey, 'metadata', new Map([[HASH_A, value]]))
-  assert.deepEqual(await readDeviceEntryChanges(vaultKey), [])
-})
-
-test('named database collections are isolated maps', async () => {
+test('named IndexedDB collections isolate device-only sync data', async () => {
   const vaultKey = `test-named-entries-${Date.now()}-${Math.random()}`
-  const database = new IndexedEntryDatabase(vaultKey)
-  const paths = new Map([['A.md', { name: 'A.md' }]])
-  const metadata = new Map([[HASH_A, { tags: ['one'] }]])
-  await database.save('path', paths)
-  await database.save('metadata', metadata)
-  assert.deepEqual(await database.read('path'), paths)
-  assert.deepEqual(await database.read('metadata'), metadata)
+  const storage = new DeviceMapStore(vaultKey)
+  const config = new Map([['settings', { provider: 'none' }]])
+  const revisions = new Map([['A.md', { base: null, local: 'one', remote: null }]])
+  await storage.save('device-sync-config', config, { journal: false })
+  await storage.save('device-sync-revisions', revisions, { journal: false })
+  assert.deepEqual(await storage.read('device-sync-config'), config)
+  assert.deepEqual(await storage.read('device-sync-revisions'), revisions)
 })
 
 test('sync credentials are device-local and isolated by OPFS Vault cache key', async () => {
@@ -108,8 +77,9 @@ test('sync credentials are device-local and isolated by OPFS Vault cache key', a
   )
 })
 
-class MemoryRemote implements RemoteFileProvider {
+class MemoryRemote implements RemoteFileSource {
   readonly id = 'memory:remote'
+  readonly readOnly = true
   reads: string[] = []
   entries: RemoteFileEntry[]
   files: Map<string, Uint8Array>
@@ -148,6 +118,13 @@ test('new sync service downloads changed remote files without deleting local-onl
   assert.equal(first.downloaded, 2)
   assert.equal(await vault.read('Notes/A.md'), '# A')
   assert.equal(await vault.read('local.md'), '# Local')
+  assert.deepEqual(await readDeviceSyncOutbox(vault.cacheKey), [])
+  const state = (await new SyncRevisionStore(vault.cacheKey).read()).get(
+    'Notes/A.md',
+  )
+  assert.equal(state?.remote, 'a-1')
+  assert.equal(state?.base?.remote, 'a-1')
+  assert.equal(state?.base?.local, state?.local)
 
   remote.reads.length = 0
   const unchanged = await service.download(remote)
@@ -162,50 +139,57 @@ test('new sync service downloads changed remote files without deleting local-onl
   assert.deepEqual(remote.reads, ['Notes/A.md'])
 })
 
-test('Vault exports IndexedDB path and metadata through its database archive', async () => {
-  const vault = new TestOpfsVault({ 'A.md': '# A', 'asset.bin': 'first' })
-  const index = new VaultIndex()
-  const metadata = new MetadataCache(index)
-  index.setVault(vault)
-  vault.attachIndex(index)
-  metadata.setVault(vault)
-  const database = new MapDatabase(vault.cacheKey, {
-    path: {
-      validate: (key, value) =>
-        isCachedVaultIndexEntry(value) && value.path === key,
-    },
-    metadata: {
-      validate: (key, value) =>
-        isCachedContentMetadata(value) && value.contentHash === key,
-    },
-  })
-  const archive = new DatabaseArchive(
-    new VaultArchiveStore(vault),
-    database,
-  )
-  await database.initialize()
-  await index.whenSettled()
+test('MetadataCache exports its runtime Maps through Vault files', async () => {
+  const adapter = new TestOpfsVault({ 'A.md': '# A', 'asset.bin': 'first' })
+  const vault = new Vault(adapter)
+  await vault.initialize()
+  const metadata = await MetadataCache.create(vault)
   await metadata.rebuild()
 
-  const first = await archive.exportDatabase()
+  const first = await metadata.flushIndex()
   assert.equal(first.generation, 1)
-  assert.ok(index.getContentHash('A.md'))
+  assert.ok(metadata.fileCache.get('A.md')?.contentHash)
   const head = JSON.parse(await vault.read(
-    '.cnote/index/database/HEAD.json',
+    '.cnote/index/HEAD.json',
   ))
   const checkpoint = JSON.parse(await vault.read(
-    `.cnote/index/database/checkpoints/${head.checkpointHash}.json`,
+    `.cnote/index/checkpoints/${head.checkpointHash}.json`,
   ))
-  const deviceRecord = (await readDeviceEntries(vault.cacheKey, 'path'))
-    .get('A.md')
-  assert.ok(deviceRecord)
-  assert.equal((await readDeviceEntries(vault.cacheKey, 'metadata')).size, 1)
+  const storedPath = checkpoint.entries.find((entry) =>
+    entry.collection === 'path' && entry.key === 'A.md')?.value
+  assert.ok(storedPath)
+  assert.deepEqual(Object.keys(storedPath).sort(), [
+    'hash',
+    'mtime',
+    'path',
+    'size',
+  ])
+  assert.equal(metadata.metadata.size, 1)
   assert.ok(checkpoint.entries.some((entry) =>
     entry.collection === 'path' && entry.key === 'A.md'))
 
-  vault.detachIndex()
+  await vault.write('A.md', '# Changed')
+  await metadata.whenIdle()
+  const second = await metadata.flushIndex()
+  assert.equal(second.generation, 2)
+  const changedHash = metadata.fileCache.get('A.md')?.contentHash
+  assert.ok(changedHash)
+  const secondHead = JSON.parse(await vault.read('.cnote/index/HEAD.json'))
+  assert.equal(secondHead.deltaHashes.length, 1)
+
   metadata.dispose()
-  index.dispose()
+  vault.dispose()
+
+  const restoredVault = new Vault(adapter)
+  await restoredVault.initialize()
+  const restoredMetadata = await MetadataCache.create(restoredVault)
+  assert.equal(
+    restoredMetadata.fileCache.get('A.md')?.contentHash,
+    changedHash,
+  )
+  assert.equal(restoredMetadata.metadata.size, 1)
+  restoredMetadata.dispose()
+  restoredVault.dispose()
 })
 
 test('OpfsVault binary writes preserve bytes and report byte size', async () => {

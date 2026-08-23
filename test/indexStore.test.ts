@@ -2,9 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   type ArchiveBaseState,
-  IndexedEntryDatabase,
-  MapDatabase,
-} from '../src/lib/db/index.ts'
+} from '../src/metadata/index/IncrementalIndexArchive.ts'
+import { MetadataIndexState } from '../src/metadata/index/MetadataIndexState.ts'
 
 interface TestValue {
   id: string
@@ -28,26 +27,21 @@ const BASE: ArchiveBaseState = {
   generation: 3,
 }
 
-test('MapDatabase isolates namespaces and path/metadata Maps', async () => {
-  const firstKey = uniqueKey('first')
-  const secondKey = uniqueKey('second')
-  const firstRaw = new IndexedEntryDatabase(firstKey)
-  const secondRaw = new IndexedEntryDatabase(secondKey)
-  await firstRaw.save('path', new Map([
+test('MetadataIndexState isolates path and metadata Maps per App', async () => {
+  const first = new MetadataIndexState<TestSchema>(definitions)
+  const second = new MetadataIndexState<TestSchema>(definitions)
+  first.replace('path', new Map([
     ['same', { id: 'same', value: 'first path' }],
   ]))
-  await firstRaw.save('metadata', new Map([
+  first.replace('metadata', new Map([
     ['same', { id: 'same', value: 'first metadata' }],
   ]))
-  await secondRaw.save('path', new Map([
+  second.replace('path', new Map([
     ['same', { id: 'same', value: 'second path' }],
   ]))
 
-  const first = new MapDatabase<TestSchema>(firstKey, definitions)
-  const second = new MapDatabase<TestSchema>(secondKey, definitions)
   const firstCapture = await first.capture()
   const secondCapture = await second.capture()
-
   assert.deepEqual(firstCapture.entries.map((entry) => [
     entry.collection,
     entry.key,
@@ -63,15 +57,12 @@ test('MapDatabase isolates namespaces and path/metadata Maps', async () => {
   ]), [['path', 'same', 'second path']])
 })
 
-test('MapDatabase import records the complete base and replays local changes', async () => {
-  const key = uniqueKey('merge')
-  const raw = new IndexedEntryDatabase(key)
-  await raw.save('path', new Map([
+test('MetadataIndexState imports a base and replays local changes', async () => {
+  const store = new MetadataIndexState<TestSchema>(definitions)
+  store.replace('path', new Map([
     ['local', { id: 'local', value: 'local edit' }],
   ]))
-  const database = new MapDatabase<TestSchema>(key, definitions)
-
-  await database.importSnapshot([
+  await store.importSnapshot([
     {
       collection: 'path',
       key: 'remote',
@@ -84,7 +75,7 @@ test('MapDatabase import records the complete base and replays local changes', a
     },
   ], BASE)
 
-  const capture = await database.capture()
+  const capture = await store.capture()
   assert.deepEqual(capture.base, BASE)
   assert.ok(capture.entries.some((entry) => entry.key === 'remote'))
   assert.ok(capture.entries.some((entry) => entry.key === 'local'))
@@ -92,21 +83,18 @@ test('MapDatabase import records the complete base and replays local changes', a
   assert.equal(capture.pending.length, 1)
 })
 
-test('acknowledging an export does not erase a newer change to the same key', async () => {
-  const key = uniqueKey('ack')
-  const raw = new IndexedEntryDatabase(key)
-  await raw.save('path', new Map([
+test('MetadataIndexState acknowledgement preserves a newer change', async () => {
+  const store = new MetadataIndexState<TestSchema>(definitions)
+  store.replace('path', new Map([
     ['note', { id: 'note', value: 'first' }],
   ]))
-  const database = new MapDatabase<TestSchema>(key, definitions)
-  const exported = await database.capture()
-
-  await raw.save('path', new Map([
+  const exported = await store.capture()
+  store.replace('path', new Map([
     ['note', { id: 'note', value: 'second' }],
   ]))
-  await database.acknowledge(exported.pending, BASE)
+  await store.acknowledge(exported.pending, BASE)
 
-  const after = await database.capture()
+  const after = await store.capture()
   assert.equal(after.pending.length, 1)
   assert.ok(after.pending[0].localRevision > exported.pending[0].localRevision)
   assert.equal(
@@ -116,30 +104,23 @@ test('acknowledging an export does not erase a newer change to the same key', as
   )
 })
 
-test('invalid disposable collection data clears both Maps and archive state', async () => {
-  const key = uniqueKey('invalid')
-  const raw = new IndexedEntryDatabase(key)
-  await raw.save('path', new Map([['bad', { wrong: true }]]), {
-    journal: false,
-  })
-  await raw.save('metadata', new Map([
-    ['meta', { id: 'meta', value: 'valid but disposable' }],
-  ]), { journal: false, state: { legacyCheckpointHash: 'old' } })
-  const database = new MapDatabase<TestSchema>(key, definitions)
-
-  await database.initialize()
-
-  assert.deepEqual(await raw.read('path'), new Map())
-  assert.deepEqual(await raw.read('metadata'), new Map())
-  assert.equal(await raw.readState(), null)
+test('MetadataIndexState rejects malformed values and clears as one unit', () => {
+  const store = new MetadataIndexState<TestSchema>(definitions)
+  assert.throws(() => store.replace(
+    'path',
+    new Map([['bad', { wrong: true } as never]]),
+  ))
+  store.replace('metadata', new Map([
+    ['meta', { id: 'meta', value: 'valid' }],
+  ]))
+  store.clear()
+  assert.deepEqual(store.read('path'), new Map())
+  assert.deepEqual(store.read('metadata'), new Map())
+  assert.equal(store.readBase(), null)
 })
 
 function isTestValue(_key: string, value: unknown): value is TestValue {
   return typeof value === 'object' && value !== null &&
     typeof (value as TestValue).id === 'string' &&
     typeof (value as TestValue).value === 'string'
-}
-
-function uniqueKey(label: string): string {
-  return `map-database:${label}:${Date.now()}:${Math.random()}`
 }

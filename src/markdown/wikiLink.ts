@@ -1,4 +1,4 @@
-import { basename } from '../vault/vault.ts'
+import { basename } from '../vault/adapters/VaultAdapter.ts'
 
 interface LinkLookup {
   kind: string

@@ -7,12 +7,12 @@ import {
 } from '@codemirror/state'
 import {
   Decoration,
-  type DecorationSet,
   EditorView,
   WidgetType,
+  type DecorationSet,
 } from '@codemirror/view'
 import type { LinkResolution } from '../../../../metadata/metadataCache.ts'
-import type { Vault } from '../../../../vault/vault.ts'
+import type { Vault } from '../../../../vault/VaultRuntime.ts'
 
 export const IMAGE_EXTS = new Set([
   '.png',
@@ -37,9 +37,7 @@ export interface EmbedPreviewContext {
   getSourcePath?(): string | undefined
   getRevision?(path: string): string | number | undefined
   openLink?(path: string): void | Promise<void>
-  createMarkdownExtensions?(
-    context: MarkdownEmbedExtensionContext,
-  ): Extension
+  createMarkdownExtensions?(context: MarkdownEmbedExtensionContext): Extension
   embedStack?: readonly string[]
   maxDepth?: number
 }
@@ -78,10 +76,7 @@ class ImageEmbedWidget extends WidgetType {
   private readonly getVault: () => Vault | null
   private readonly embed: ImageEmbed
 
-  constructor(
-    getVault: () => Vault | null,
-    embed: ImageEmbed,
-  ) {
+  constructor(getVault: () => Vault | null, embed: ImageEmbed) {
     super()
     this.getVault = getVault
     this.embed = embed
@@ -115,20 +110,19 @@ class ImageEmbedWidget extends WidgetType {
       return el
     }
 
-    void vault.readBinary(this.embed.path)
+    void vault
+      .readBinary(this.embed.path)
       .then((bytes) => {
         if (!state.alive) return
         state.objectUrl = URL.createObjectURL(
-          new Blob(
-            [toArrayBuffer(bytes)],
-            { type: mimeTypeForPath(this.embed.path) },
-          ),
+          new Blob([toArrayBuffer(bytes)], {
+            type: mimeTypeForPath(this.embed.path),
+          }),
         )
         img.src = state.objectUrl
       })
       .catch(() => {
-        if (state.alive)
-          el.dataset.message = `无法加载图片：${this.embed.path}`
+        if (state.alive) el.dataset.message = `无法加载图片：${this.embed.path}`
       })
 
     return el
@@ -143,10 +137,7 @@ class MarkdownEmbedWidget extends WidgetType {
   private readonly ctx: EmbedPreviewContext
   private readonly embed: MarkdownEmbed
 
-  constructor(
-    ctx: EmbedPreviewContext,
-    embed: MarkdownEmbed,
-  ) {
+  constructor(ctx: EmbedPreviewContext, embed: MarkdownEmbed) {
     super()
     this.ctx = ctx
     this.embed = embed
@@ -201,13 +192,11 @@ class MarkdownEmbedWidget extends WidgetType {
       return el
     }
 
-    void vault.read(this.embed.path)
+    void vault
+      .read(this.embed.path)
       .then((source) => {
         if (!state.alive) return
-        const extracted = extractMarkdownEmbedContent(
-          source,
-          this.embed.anchor,
-        )
+        const extracted = extractMarkdownEmbedContent(source, this.embed.anchor)
         if (!extracted.found) {
           body.dataset.message = this.embed.anchor
             ? `找不到引用位置：#${this.embed.anchor}`
@@ -273,7 +262,8 @@ export function createEmbedPreviewPlugin(ctx: EmbedPreviewContext) {
       const selectionMoved =
         tr.state.selection.main.head !== tr.startState.selection.main.head
       const metadataChanged = tr.effects.some((effect) =>
-        effect.is(refreshEmbedPreviews))
+        effect.is(refreshEmbedPreviews),
+      )
       if (tr.docChanged || selectionMoved || metadataChanged) {
         return buildEmbedDecorations(tr.state, ctx)
       }
@@ -347,13 +337,8 @@ function buildEmbedDecorations(
           Boolean(sourcePath) &&
           normalizePath(sourcePath ?? '') === normalizePath(resolved.path) &&
           !ctx.embedStack?.length
-        if (
-          !isTopLevelSelfAnchor &&
-          includesPath(ancestors, resolved.path)
-        ) {
-          widget = new EmbedMessageWidget(
-            `已阻止循环嵌入：${resolved.path}`,
-          )
+        if (!isTopLevelSelfAnchor && includesPath(ancestors, resolved.path)) {
+          widget = new EmbedMessageWidget(`已阻止循环嵌入：${resolved.path}`)
         } else if (ancestors.length >= (ctx.maxDepth ?? 4)) {
           widget = new EmbedMessageWidget(
             `嵌入层级已达到上限：${resolved.path}`,
@@ -392,9 +377,8 @@ export function resolveEmbedTarget(
 
   const hash = target.indexOf('#')
   const fileTarget = (hash === -1 ? target : target.slice(0, hash)).trim()
-  const anchor = hash === -1
-    ? undefined
-    : target.slice(hash + 1).trim() || undefined
+  const anchor =
+    hash === -1 ? undefined : target.slice(hash + 1).trim() || undefined
 
   let path: string
   if (!fileTarget && sourcePath) {
@@ -453,12 +437,14 @@ function extractHeading(
 ): ExtractedMarkdownEmbed {
   const headings = collectHeadings(lines)
   const wanted = normalizeAnchor(anchor)
-  const heading = headings.find((entry) =>
-    normalizeAnchor(entry.text) === wanted)
+  const heading = headings.find(
+    (entry) => normalizeAnchor(entry.text) === wanted,
+  )
   if (!heading) return { content: '', found: false }
 
-  const next = headings.find((entry) =>
-    entry.line > heading.line && entry.level <= heading.level)
+  const next = headings.find(
+    (entry) => entry.line > heading.line && entry.level <= heading.level,
+  )
   const content = trimBlankLines(
     lines.slice(heading.line, next?.line ?? lines.length),
   ).join('\n')
@@ -470,9 +456,7 @@ function extractBlock(
   blockId: string,
 ): ExtractedMarkdownEmbed {
   if (!blockId) return { content: '', found: false }
-  const marker = new RegExp(
-    `(?:^|\\s)\\^${escapeRegExp(blockId)}\\s*$`,
-  )
+  const marker = new RegExp(`(?:^|\\s)\\^${escapeRegExp(blockId)}\\s*$`)
   const lineIndex = lines.findIndex((line) => marker.test(line))
   if (lineIndex < 0) return { content: '', found: false }
 
@@ -571,14 +555,12 @@ function includesPath(paths: readonly string[], target: string): boolean {
   return paths.some((path) => normalizePath(path) === normalized)
 }
 
-function samePaths(
-  left: readonly string[],
-  right: readonly string[],
-): boolean {
+function samePaths(left: readonly string[], right: readonly string[]): boolean {
   return (
     left.length === right.length &&
-    left.every((path, index) =>
-      normalizePath(path) === normalizePath(right[index]))
+    left.every(
+      (path, index) => normalizePath(path) === normalizePath(right[index]),
+    )
   )
 }
 

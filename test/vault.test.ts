@@ -7,7 +7,7 @@ import {
   isValidName,
   joinPath,
   splitPath,
-} from '../src/vault/vault.ts'
+} from '../src/vault/adapters/VaultAdapter.ts'
 test('path utils', () => {
   assert.equal(isValidName('a.md'), true)
   assert.equal(isValidName(''), false)

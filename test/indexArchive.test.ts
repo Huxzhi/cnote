@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  DatabaseArchive,
-  IndexedEntryDatabase,
-  MapDatabase,
-} from '../src/lib/db/index.ts'
-import { VaultArchiveStore } from '../src/vault/archive/VaultArchiveStore.ts'
+  MetadataIndexArchive,
+} from '../src/metadata/index/MetadataIndexArchive.ts'
+import { MetadataIndexState } from '../src/metadata/index/MetadataIndexState.ts'
 import { TestOpfsVault } from './support/opfs.ts'
 
 interface Value {
@@ -23,42 +21,38 @@ const definitions = {
   metadata: { validate: isValue },
 }
 
-test('DatabaseArchive exports two isolated Maps and then a HEAD-based delta', async () => {
+test('MetadataIndexArchive exports Maps and then a HEAD-based delta', async () => {
   const vault = new TestOpfsVault()
-  const raw = new IndexedEntryDatabase(vault.cacheKey)
-  const database = new MapDatabase<Schema>(vault.cacheKey, definitions)
-  const archive = new DatabaseArchive(
-    new VaultArchiveStore(vault),
-    database,
-  )
+  const state = new MetadataIndexState<Schema>(definitions)
+  const archive = new MetadataIndexArchive(vault, state)
   await archive.initialize()
-  await raw.save('path', new Map([
+  state.replace('path', new Map([
     ['A.md', { id: 'A.md', text: 'path v1' }],
   ]))
-  await raw.save('metadata', new Map([
+  state.replace('metadata', new Map([
     ['hash-a', { id: 'hash-a', text: 'metadata' }],
   ]))
 
-  const first = await archive.exportDatabase()
+  const first = await archive.exportIndex()
   assert.equal(first.generation, 1)
   const firstHead = JSON.parse(await vault.read(
-    '.cnote/index/database/HEAD.json',
+    '.cnote/index/HEAD.json',
   ))
   assert.deepEqual(Object.keys(firstHead.collections), ['metadata', 'path'])
   assert.deepEqual(firstHead.deltaHashes, [])
 
-  await raw.save('path', new Map([
+  state.replace('path', new Map([
     ['A.md', { id: 'A.md', text: 'path v2' }],
   ]))
-  const second = await archive.exportDatabase()
+  const second = await archive.exportIndex()
   assert.equal(second.generation, 2)
   const secondHead = JSON.parse(await vault.read(
-    '.cnote/index/database/HEAD.json',
+    '.cnote/index/HEAD.json',
   ))
   assert.equal(secondHead.checkpointHash, firstHead.checkpointHash)
   assert.equal(secondHead.deltaHashes.length, 1)
   assert.notEqual(secondHead.tipHash, firstHead.tipHash)
-  assert.deepEqual(await database.readBase(), {
+  assert.deepEqual(state.readBase(), {
     headHash: second.headHash,
     tipHash: secondHead.tipHash,
     checkpointHash: secondHead.checkpointHash,
@@ -66,24 +60,20 @@ test('DatabaseArchive exports two isolated Maps and then a HEAD-based delta', as
   })
 })
 
-test('DatabaseArchive clears an unsupported archive and disposable Maps', async () => {
+test('MetadataIndexArchive clears an unsupported archive and runtime Maps', async () => {
   const vault = new TestOpfsVault({
-    '.cnote/index/database/HEAD.json': JSON.stringify({ version: 1 }),
+    '.cnote/index/HEAD.json': JSON.stringify({ version: 1 }),
   })
-  const raw = new IndexedEntryDatabase(vault.cacheKey)
-  await raw.save('path', new Map([
+  const state = new MetadataIndexState<Schema>(definitions)
+  state.replace('path', new Map([
     ['A.md', { id: 'A.md', text: 'rebuild me' }],
   ]), { journal: false })
-  const database = new MapDatabase<Schema>(vault.cacheKey, definitions)
-  const archive = new DatabaseArchive(
-    new VaultArchiveStore(vault),
-    database,
-  )
+  const archive = new MetadataIndexArchive(vault, state)
 
   assert.equal(await archive.initialize(), null)
-  assert.equal(await vault.stat('.cnote/index/database'), null)
-  assert.deepEqual(await raw.read('path'), new Map())
-  assert.deepEqual(await raw.read('metadata'), new Map())
+  assert.equal(await vault.stat('.cnote/index'), null)
+  assert.deepEqual(state.read('path'), new Map())
+  assert.deepEqual(state.read('metadata'), new Map())
 })
 
 function isValue(_key: string, value: unknown): value is Value {

@@ -1,4 +1,4 @@
-import { basename, dirname, joinPath } from '../../vault/vault.ts'
+import { basename, dirname, joinPath } from '../../vault/adapters/VaultAdapter.ts'
 
 export const DEFAULT_RESOURCE_FOLDER_NAMES = ['library', '资源库', '归档']
 

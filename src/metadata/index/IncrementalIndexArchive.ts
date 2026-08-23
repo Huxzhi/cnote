@@ -27,7 +27,7 @@ export interface ArchiveCapture {
 }
 
 /** Generic named-Map integration used by the archive engine. */
-export interface ArchiveDatabaseAdapter {
+export interface IncrementalIndexStateAdapter {
   capture(): Promise<ArchiveCapture>
   importSnapshot(
     entries: readonly ArchiveEntry[],
@@ -121,18 +121,18 @@ interface DeltaDocument {
  * Content-addressed codec for arbitrary named Maps. It has no Vault, index or
  * metadata dependency; callers own immutable object placement and HEAD CAS.
  */
-export class IncrementalArchive {
-  private readonly database: ArchiveDatabaseAdapter
+export class IncrementalIndexArchive {
+  private readonly state: IncrementalIndexStateAdapter
   private readonly version: number
   private readonly maxDeltas: number
   private readonly checkpointChangeRatio: number
   private readonly validateDomainEntry: (entry: ArchiveEntry) => boolean
 
   constructor(
-    database: ArchiveDatabaseAdapter,
+    state: IncrementalIndexStateAdapter,
     config: IncrementalArchiveConfig = {},
   ) {
-    this.database = database
+    this.state = state
     this.version = config.formatVersion ?? 2
     this.maxDeltas = config.maxDeltas ?? 64
     this.checkpointChangeRatio = config.checkpointChangeRatio ?? 0.3
@@ -176,7 +176,7 @@ export class IncrementalArchive {
     input: ArchiveDocumentInput,
   ): Promise<IncrementalArchiveSnapshot> {
     const snapshot = await this.loadDocuments(input)
-    await this.database.importSnapshot(snapshot.entries, baseOf(snapshot))
+    await this.state.importSnapshot(snapshot.entries, baseOf(snapshot))
     return snapshot
   }
 
@@ -193,7 +193,7 @@ export class IncrementalArchive {
   }
 
   acknowledgeExport(token: ArchiveExportToken): Promise<void> {
-    return this.database.acknowledge(token.changes, token.base)
+    return this.state.acknowledge(token.changes, token.base)
   }
 
   private async prepare(
@@ -201,7 +201,7 @@ export class IncrementalArchive {
     forceCheckpoint: boolean,
   ): Promise<ArchiveDocumentOutput> {
     const capture = normalizeCapture(
-      await this.database.capture(),
+      await this.state.capture(),
       this.validateDomainEntry,
     )
     const previous = input
@@ -409,7 +409,7 @@ function normalizeCapture(
   const ids = new Set<string>()
   for (const entry of entries) {
     if (!isArchiveEntry(entry) || !validate(entry))
-      throw new ArchiveFormatError('Invalid database archive entry')
+      throw new ArchiveFormatError('Invalid index archive entry')
     const id = entryId(entry)
     if (ids.has(id)) throw new ArchiveFormatError(`Duplicate archive entry: ${id}`)
     ids.add(id)
@@ -417,15 +417,15 @@ function normalizeCapture(
   const pending = [...capture.pending].sort(compareIdentity)
   for (const change of pending) {
     if (!isPendingChange(change))
-      throw new ArchiveFormatError('Invalid database archive change')
+      throw new ArchiveFormatError('Invalid index archive change')
   }
   if (capture.base && !isArchiveBaseState(capture.base))
-    throw new ArchiveFormatError('Invalid database archive state')
+    throw new ArchiveFormatError('Invalid index archive state')
   const collections = [...new Set(capture.collections)].sort()
   if (
     collections.length !== capture.collections.length ||
     collections.some((name) => !name)
-  ) throw new ArchiveFormatError('Invalid database archive collections')
+  ) throw new ArchiveFormatError('Invalid index archive collections')
   const known = new Set(collections)
   if (
     entries.some((entry) => !known.has(entry.collection)) ||

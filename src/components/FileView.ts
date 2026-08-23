@@ -16,6 +16,7 @@ export abstract class FileView extends ItemView {
   file: string | null = null
   allowNoFile = false
   private loadVersion = 0
+  private stopWatchingFile: (() => void) | null = null
   private readonly backButton: HTMLButtonElement
   private readonly forwardButton: HTMLButtonElement
   private readonly pathEl: HTMLElement
@@ -59,9 +60,14 @@ export abstract class FileView extends ItemView {
     const previous = this.file
     if (previous !== null) await this.onUnloadFile(previous)
     if (version !== this.loadVersion) return
+    this.stopWatchingFile?.()
+    this.stopWatchingFile = null
     this.file = file
     this.updateNavigationButtons()
-    if (file !== null) await this.onLoadFile(file)
+    if (file !== null) {
+      this.stopWatchingFile = this.app.vault.watchFile(file)
+      await this.onLoadFile(file)
+    }
   }
 
   protected reloadFile(): void {
@@ -79,6 +85,8 @@ export abstract class FileView extends ItemView {
     this.loadVersion++
     const file = this.file
     if (file !== null) void this.onUnloadFile(file)
+    this.stopWatchingFile?.()
+    this.stopWatchingFile = null
     this.file = null
   }
 

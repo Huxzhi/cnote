@@ -1,20 +1,14 @@
 import type {
+  RemoteFileEntry,
+  RemoteFileSource,
+} from '../../../vault/adapters/opfs/RemoteFileSource.ts'
+import type {
   GitHubSyncConfig,
   SyncConfig,
   WebDavSyncConfig,
 } from './syncConfig.ts'
 
-export interface RemoteFileEntry {
-  path: string
-  size: number
-  revision?: string
-}
-
-export interface RemoteFileProvider {
-  readonly id: string
-  listFiles(): Promise<RemoteFileEntry[]>
-  readFile(path: string): Promise<Uint8Array>
-}
+export type { RemoteFileEntry, RemoteFileSource }
 
 export type FetchLike = (
   input: RequestInfo | URL,
@@ -24,14 +18,15 @@ export type FetchLike = (
 export function createRemoteProvider(
   config: Exclude<SyncConfig, { provider: 'none' }>,
   fetcher: FetchLike = fetch,
-): RemoteFileProvider {
+): RemoteFileSource {
   return config.provider === 'webdav'
     ? new WebDavProvider(config, fetcher)
     : new GitHubProvider(config, fetcher)
 }
 
-class WebDavProvider implements RemoteFileProvider {
+class WebDavProvider implements RemoteFileSource {
   readonly id: string
+  readonly readOnly = true
   private readonly config: WebDavSyncConfig
   private readonly fetcher: FetchLike
   private readonly root: URL
@@ -51,7 +46,7 @@ class WebDavProvider implements RemoteFileProvider {
         Depth: 'infinity',
         'Content-Type': 'application/xml; charset=utf-8',
       },
-      body: '<?xml version="1.0"?><propfind xmlns="DAV:"><prop><resourcetype/><getcontentlength/><getetag/></prop></propfind>',
+      body: '<?xml version="1.0"?><propfind xmlns="DAV:"><prop><resourcetype/><getcontentlength/><getetag/><getlastmodified/></prop></propfind>',
     })
     if (response.status !== 207)
       throw new Error(`WebDAV 文件列表请求失败（HTTP ${response.status}）`)
@@ -77,8 +72,9 @@ class WebDavProvider implements RemoteFileProvider {
   }
 }
 
-class GitHubProvider implements RemoteFileProvider {
+class GitHubProvider implements RemoteFileSource {
   readonly id: string
+  readonly readOnly = true
   private readonly config: GitHubSyncConfig
   private readonly fetcher: FetchLike
 
@@ -103,7 +99,10 @@ class GitHubProvider implements RemoteFileProvider {
       throw new Error('GitHub 文件树过大，无法安全地完成本次同步')
     const prefix = rootPath ? `${rootPath}/` : ''
     return value.tree.flatMap((item): RemoteFileEntry[] => {
-      if (!isRecord(item) || item.type !== 'blob' || typeof item.path !== 'string')
+      if (
+        !isRecord(item) || item.type !== 'blob' ||
+        typeof item.path !== 'string' || typeof item.sha !== 'string'
+      )
         return []
       if (prefix && !item.path.startsWith(prefix)) return []
       const path = prefix ? item.path.slice(prefix.length) : item.path
@@ -111,7 +110,7 @@ class GitHubProvider implements RemoteFileProvider {
       return [{
         path,
         size: typeof item.size === 'number' ? item.size : 0,
-        ...(typeof item.sha === 'string' ? { revision: item.sha } : {}),
+        revision: item.sha,
       }]
     }).sort((left, right) => left.path.localeCompare(right.path))
   }
@@ -158,11 +157,15 @@ function parseWebDavListing(
     const resourceType = firstByLocalName(response, 'resourcetype')
     if (resourceType && firstByLocalName(resourceType, 'collection')) continue
     const sizeValue = Number(textByLocalName(response, 'getcontentlength') ?? 0)
-    const revision = textByLocalName(response, 'getetag')?.trim()
+    const etag = textByLocalName(response, 'getetag')?.trim()
+    const lastModified = textByLocalName(response, 'getlastmodified')?.trim()
+    const size = Number.isFinite(sizeValue) && sizeValue >= 0 ? sizeValue : 0
     entries.push({
       path,
-      size: Number.isFinite(sizeValue) && sizeValue >= 0 ? sizeValue : 0,
-      ...(revision ? { revision } : {}),
+      size,
+      revision: etag
+        ? `etag:${etag}`
+        : `last-modified:${lastModified ?? 'unknown'}:size:${size}`,
     })
   }
   return entries.sort((left, right) => left.path.localeCompare(right.path))

@@ -1,5 +1,5 @@
 import { ItemView } from '../../components/ItemView.ts'
-import { basename, dirname } from '../../vault/vault.ts'
+import { basename, dirname } from '../../vault/adapters/VaultAdapter.ts'
 import type { WorkspaceLeaf } from '../../workspace/runtime.ts'
 import { Plugin } from '../plugins.ts'
 

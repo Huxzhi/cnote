@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  IncrementalArchive,
+  IncrementalIndexArchive,
   type ArchiveBaseState,
   type ArchiveCapture,
-  type ArchiveDatabaseAdapter,
+  type IncrementalIndexStateAdapter,
   type ArchiveDocumentInput,
   type ArchiveDocumentOutput,
   type ArchiveEntry,
   type ArchivePendingChange,
-} from '../src/lib/db/index.ts'
+} from '../src/metadata/index/IncrementalIndexArchive.ts'
 
-class TestDatabase implements ArchiveDatabaseAdapter {
+class TestIndexState implements IncrementalIndexStateAdapter {
   entries: ArchiveEntry[]
   pending: ArchivePendingChange[]
   acknowledged: ArchivePendingChange[] = []
@@ -74,7 +74,7 @@ class TestDocuments {
     this.head = output.head.content
   }
 
-  input(archive: IncrementalArchive): ArchiveDocumentInput | null {
+  input(archive: IncrementalIndexArchive): ArchiveDocumentInput | null {
     if (!this.head) return null
     const references = archive.inspectHead(this.head)
     return {
@@ -85,9 +85,9 @@ class TestDocuments {
   }
 }
 
-test('IncrementalArchive converts arbitrary database entries to documents', async () => {
+test('incremental index archive converts in-memory Maps to documents', async () => {
   const documents = new TestDocuments()
-  const database = new TestDatabase(
+  const state = new TestIndexState(
     [
       { collection: 'people', key: 'u1', value: { name: 'Ada' } },
       { collection: 'preferences', key: 'theme', value: 'dark' },
@@ -102,19 +102,19 @@ test('IncrementalArchive converts arbitrary database entries to documents', asyn
       },
     ],
   )
-  const archive = new IncrementalArchive(database)
+  const archive = new IncrementalIndexArchive(state)
 
   const checkpoint = await archive.prepareExport(documents.input(archive))
   documents.publish(checkpoint)
   await archive.acknowledgeExport(checkpoint.token)
   assert.equal(checkpoint.snapshot.head.generation, 1)
-  assert.deepEqual(database.pending, [])
+  assert.deepEqual(state.pending, [])
 
-  database.entries = [
+  state.entries = [
     { collection: 'people', key: 'u1', value: { name: 'Ada' } },
     { collection: 'people', key: 'u2', value: { name: 'Lin' } },
   ]
-  database.pending = [
+  state.pending = [
     { collection: 'people', key: 'u2', operation: 'set', localRevision: 1 },
     {
       collection: 'preferences',
@@ -131,10 +131,10 @@ test('IncrementalArchive converts arbitrary database entries to documents', asyn
   assert.equal(delta.snapshot.head.generation, 2)
   assert.equal(delta.snapshot.head.deltaHashes.length, 1)
 
-  const restoredDatabase = new TestDatabase()
-  const restored = new IncrementalArchive(restoredDatabase)
+  const restoredState = new TestIndexState()
+  const restored = new IncrementalIndexArchive(restoredState)
   await restored.importDocuments(documents.input(restored)!)
-  assert.deepEqual(restoredDatabase.entries, [
+  assert.deepEqual(restoredState.entries, [
     { collection: 'people', key: 'u1', value: { name: 'Ada' } },
     { collection: 'people', key: 'u2', value: { name: 'Lin' } },
   ])

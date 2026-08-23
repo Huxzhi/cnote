@@ -34,7 +34,7 @@ test('initialize creates current config dirs and preserves an existing appearanc
   assert.equal(await vault.stat('.cnote/cache'), null);
   assert.equal(JSON.parse(await vault.read('.cnote/appearance.json')).theme, 'dark');
   assert.deepEqual(
-    JSON.parse(await vault.read('.cnote/settings.json')).indexExcludePatterns,
+    JSON.parse(await vault.read('.cnote/settings.json')).fileExcludePatterns,
     ['node_modules', '.npm', 'npm-cache', '.DS_Store', '._*', '.*'],
   );
   await vault.write('.cnote/appearance.json', '{"theme":"light"}');
@@ -45,17 +45,17 @@ test('initialize creates current config dirs and preserves an existing appearanc
 test('initialize preserves and loads cross-device Vault settings', async () => {
   const vault = new TestOpfsVault({
     '.cnote/settings.json': JSON.stringify({
-      indexExcludePatterns: ['node_modules', 'dist', '*.tmp'],
+      fileExcludePatterns: ['node_modules', 'dist', '*.tmp'],
     }),
   });
   const store = new VaultConfigStore(vault);
   await store.initialize();
 
   assert.deepEqual(readVaultSettings(store), {
-    indexExcludePatterns: ['node_modules', 'dist', '*.tmp'],
+    fileExcludePatterns: ['node_modules', 'dist', '*.tmp'],
   });
   assert.deepEqual(JSON.parse(await vault.read('.cnote/settings.json')), {
-    indexExcludePatterns: ['node_modules', 'dist', '*.tmp'],
+    fileExcludePatterns: ['node_modules', 'dist', '*.tmp'],
   });
 });
 

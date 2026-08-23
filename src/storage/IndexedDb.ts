@@ -1,4 +1,4 @@
-// Central IndexedDB store for database entries and their export journal.
+// Browser-only device storage. Vault index persistence lives in MetadataCache.
 const DB_NAME = 'cnote-device-cache'
 const DB_VERSION = 11
 
@@ -153,12 +153,12 @@ async function withStore<T>(
   })
 }
 
-/** Generic named-Map database used by Vault-owned collection adapters. */
-export class IndexedEntryDatabase {
+/** Named Maps for device-only sync settings and remote catalogs. */
+export class DeviceMapStore {
   readonly key: string
 
   constructor(key: string) {
-    if (!key) throw new Error('Database key must be a non-empty string')
+    if (!key) throw new Error('Device storage key must be a non-empty string')
     this.key = key
   }
 

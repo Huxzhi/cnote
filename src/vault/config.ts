@@ -1,7 +1,75 @@
 import type { StorageLike } from '../workspace/model.ts'
-import type { Vault } from './vault.ts'
-import { splitPath } from './vault.ts'
-import { DEFAULT_VAULT_SETTINGS } from '../settings/vaultSettings.ts'
+import type { Vault } from './VaultRuntime.ts'
+import {
+  isVaultInternalPath,
+  splitPath,
+} from './adapters/VaultAdapter.ts'
+
+export const DEFAULT_FILE_EXCLUDE_PATTERNS = [
+  'node_modules',
+  '.npm',
+  'npm-cache',
+  '.DS_Store',
+  '._*',
+  '.*',
+] as const
+
+export function parseFileExcludePatterns(value: string): string[] {
+  return normalizeFileExcludePatterns(value.split(/[\n,，]/))
+}
+
+export function normalizeFileExcludePatterns(
+  patterns: readonly string[],
+): string[] {
+  const result: string[] = []
+  const seen = new Set<string>()
+  for (const value of patterns) {
+    const pattern = value.trim()
+    const key = pattern.toLocaleLowerCase()
+    if (
+      !pattern ||
+      pattern === '.' ||
+      pattern === '..' ||
+      pattern.includes('/') ||
+      pattern.includes('\\') ||
+      seen.has(key)
+    ) continue
+    seen.add(key)
+    result.push(pattern)
+  }
+  return result
+}
+
+export function createVaultPathFilter(
+  patterns: readonly string[],
+): (path: string) => boolean {
+  const matchers = normalizeFileExcludePatterns(patterns).map(
+    createNameMatcher,
+  )
+  return (path) => {
+    if (!isVaultPathStructurallyValid(path)) return false
+    if (path === '') return true
+    return !path.split('/').some((segment) =>
+      matchers.some((matches) => matches(segment)))
+  }
+}
+
+export function isVaultPathStructurallyValid(path: string): boolean {
+  if (path === '') return true
+  if (isVaultInternalPath(path)) return false
+  return path.split('/').every(
+    (segment) => segment !== '' && segment !== '..',
+  )
+}
+
+function createNameMatcher(pattern: string): (name: string) => boolean {
+  const source = pattern
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replaceAll('*', '.*')
+    .replaceAll('?', '.')
+  const expression = new RegExp(`^${source}$`, 'i')
+  return (name) => expression.test(name)
+}
 
 export interface PluginDataStore {
   readPluginData(id: string): Promise<unknown | null>
@@ -9,7 +77,12 @@ export interface PluginDataStore {
 }
 
 // 预加载进内存快照的配置文件名（key 'cnote:<name>' ↔ '.cnote/<name>.json'）
-const CONFIG_NAMES = ['workspace', 'appearance', 'community-plugins', 'settings']
+const CONFIG_NAMES = [
+  'workspace',
+  'appearance',
+  'community-plugins',
+  'settings',
+]
 const FLUSH_DELAY = 300
 const KEY_PREFIX = 'cnote:'
 
@@ -50,7 +123,9 @@ export class VaultConfigStore implements StorageLike, PluginDataStore {
     if (!(await this.vault.stat(settingsPath)))
       await this.vault.write(
         settingsPath,
-        JSON.stringify(DEFAULT_VAULT_SETTINGS, null, 2),
+        JSON.stringify({
+          fileExcludePatterns: [...DEFAULT_FILE_EXCLUDE_PATTERNS],
+        }, null, 2),
       )
 
     this.snapshot.clear()

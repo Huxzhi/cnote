@@ -1,5 +1,5 @@
 import { Modal } from '../../../components/Modal.ts'
-import { basename } from '../../../vault/vault.ts'
+import { basename } from '../../../vault/adapters/VaultAdapter.ts'
 import {
   collectTaggedFiles,
   normalizeTag,

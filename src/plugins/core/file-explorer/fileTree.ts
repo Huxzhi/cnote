@@ -14,8 +14,8 @@ import {
 import { ItemView } from '../../../components/ItemView.ts'
 import { Menu } from '../../../components/Menu.ts'
 import { canMoveEntry } from '../../../fileManager.ts'
-import type { VaultEntry } from '../../../vault/vault.ts'
-import { dirname, isValidName, joinPath } from '../../../vault/vault.ts'
+import type { VaultEntry } from '../../../vault/adapters/VaultAdapter.ts'
+import { dirname, isValidName, joinPath } from '../../../vault/adapters/VaultAdapter.ts'
 import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
 import {
   setDraggedVaultEntry,
@@ -33,7 +33,7 @@ function icon(node: IconNode): SVGElement {
   return el
 }
 
-// 文件树视图：VaultIndex 是唯一目录数据源；这里只保留展开、选中、编辑等 UI 状态。
+// 文件树视图直接读取 Vault 的 fileMap；这里只保留展开、选中、编辑等 UI 状态。
 export class FileTreeView extends ItemView {
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
@@ -65,7 +65,7 @@ export class FileTreeView extends ItemView {
     async function listDir(dir: string): Promise<void> {
       const vault = app.vault
       await vault.whenReady()
-      // Reading the directory is deliberately side-effect free: VaultIndex owns it.
+      // Reading the directory is deliberately side-effect free: Vault owns it.
       vault.getChildren(dir)
     }
 

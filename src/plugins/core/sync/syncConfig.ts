@@ -1,4 +1,4 @@
-import { IndexedEntryDatabase } from '../../../lib/db/index.ts'
+import { DeviceMapStore } from '../../../storage/IndexedDb.ts'
 
 const CONFIG_COLLECTION = 'device-sync-config'
 const CONFIG_KEY = 'settings'
@@ -38,19 +38,19 @@ export const DEFAULT_SYNC_CONFIG: Readonly<DisabledSyncConfig> = {
 
 /** Device-only credentials. This collection is never exported to .cnote. */
 export class SyncConfigStore {
-  private readonly database: IndexedEntryDatabase
+  private readonly storage: DeviceMapStore
 
   constructor(vaultKey: string) {
-    this.database = new IndexedEntryDatabase(vaultKey)
+    this.storage = new DeviceMapStore(vaultKey)
   }
 
   async load(): Promise<SyncConfig> {
-    const values = await this.database.read(CONFIG_COLLECTION)
+    const values = await this.storage.read(CONFIG_COLLECTION)
     return parseSyncConfig(values.get(CONFIG_KEY))
   }
 
   async save(config: SyncConfig): Promise<void> {
-    await this.database.save(
+    await this.storage.save(
       CONFIG_COLLECTION,
       new Map([[CONFIG_KEY, normalizeSyncConfig(config)]]),
       { journal: false },

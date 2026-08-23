@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { Vault } from '../src/vault/VaultRuntime.ts'
+import { VaultAdapter } from '../src/vault/adapters/VaultAdapter.ts'
+import { TestOpfsVault } from './support/opfs.ts'
+
+test('Vault builds one canonical node graph from adapter files', async () => {
+  const adapter = new TestOpfsVault({
+    'notes/a.md': '# A',
+    'notes/nested/b.md': '# B',
+    'top.md': '# Top',
+  })
+  const vault = new Vault(adapter)
+  assert.equal(vault instanceof VaultAdapter, false)
+  assert.equal(vault.adapter, adapter)
+  await vault.initialize()
+
+  const notes = vault.fileMap.get('notes')
+  const nested = vault.fileMap.get('notes/nested')
+  const file = vault.fileMap.get('notes/nested/b.md')
+  assert.ok(notes?.kind === 'folder')
+  assert.ok(nested?.kind === 'folder')
+  assert.ok(file?.kind === 'file')
+  assert.equal(vault.fileMap.get(''), vault.root)
+  assert.ok(vault.root.children.includes(notes))
+  assert.ok(notes.children.includes(nested))
+  assert.ok(nested.children.includes(file))
+  assert.equal(nested.parent, notes)
+  assert.equal(file.parent, nested)
+  assert.deepEqual(
+    [...adapter.files.keys()].sort(),
+    [...vault.fileMap.keys()].filter(Boolean).sort(),
+  )
+
+  vault.dispose()
+})
+
+test('adapter watchers count every open view for the same file', async () => {
+  const adapter = new TestOpfsVault({ 'a.md': '# A' })
+  const vault = new Vault(adapter)
+  await vault.initialize()
+
+  const stopFirst = vault.watchFile('a.md')
+  const stopSecond = vault.watchFile('a.md')
+  assert.equal(adapter.watchers.get('a.md'), 2)
+  stopFirst()
+  assert.equal(adapter.watchers.get('a.md'), 1)
+  stopFirst()
+  assert.equal(adapter.watchers.get('a.md'), 1)
+  stopSecond()
+  assert.equal(adapter.watchers.has('a.md'), false)
+
+  vault.dispose()
+})
+
+test('Vault refreshes its own fileMap and applies visible-path rules', async () => {
+  const adapter = new TestOpfsVault({
+    'notes/a.md': '# A',
+    'node_modules/pkg/index.js': 'ignored',
+  })
+  const vault = new Vault(adapter)
+  await vault.initialize()
+
+  assert.equal(vault.getEntry('node_modules'), null)
+  await adapter.write('notes/b.md', '# B')
+  await vault.whenSettled()
+  assert.ok(vault.getEntry('notes/b.md'))
+
+  await adapter.rename('notes/b.md', 'notes/c.md')
+  await vault.whenSettled()
+  assert.equal(vault.getEntry('notes/b.md'), null)
+  assert.ok(vault.getEntry('notes/c.md'))
+
+  vault.setExcludePatterns([])
+  await vault.whenSettled()
+  assert.ok(vault.getEntry('node_modules/pkg/index.js'))
+  vault.dispose()
+})

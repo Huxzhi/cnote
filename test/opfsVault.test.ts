@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   readDeviceOperationIntents,
+  readDeviceSyncOutbox,
   writeDeviceOperationIntent,
-} from '../src/lib/db/index.ts'
+} from '../src/storage/IndexedDb.ts'
 import {
   createManagedVaultIn,
   listManagedVaultsIn,
@@ -42,7 +43,7 @@ test('browser managed Vaults use named OPFS roots and isolated cache keys', asyn
   )
 })
 
-test('OpfsVault supports managed working-copy mutations without sync state', async () => {
+test('OpfsVault records file-level local mutations for sync', async () => {
   const root = new FakeDirectoryHandle('root')
   const cacheKey = `test-opfs-${Date.now()}-${Math.random()}`
   const vault = new OpfsVault(
@@ -62,6 +63,16 @@ test('OpfsVault supports managed working-copy mutations without sync state', asy
     new Uint8Array([0, 255, 1]),
   )
   assert.equal(await vault.stat('note.md'), null)
+  assert.deepEqual(
+    (await readDeviceSyncOutbox(cacheKey))
+      .map((record) => [record.path, record.operation])
+      .sort((left, right) => String(left[0]).localeCompare(String(right[0]))),
+    [
+      ['archive/data.bin', 'set'],
+      ['docs/data.bin', 'remove'],
+      ['note.md', 'remove'],
+    ],
+  )
 })
 
 test('OpfsVault replays an interrupted staged write on reopen', async () => {

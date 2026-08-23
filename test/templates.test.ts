@@ -39,12 +39,13 @@ test('renderTemplate supports Obsidian-style built-ins and custom variables', ()
 
 test('TemplatesPlugin exposes a core API that lists, reads, and renders templates', async () => {
   const storage = new MemoryStorage()
-  const app = new App(new Workspace(storage), new TestOpfsVault({
+  const app = new App(null, new TestOpfsVault({
     'Templates/daily.md': '# {{title}}\n{{date}}',
     'Templates/nested/meeting.md': '{{topic}}',
     'Templates/ignore.txt': 'ignore',
     'Templates/.hidden/secret.md': 'ignore',
   }))
+  await app.start({ workspace: new Workspace(storage) })
   const manager = new PluginManager(app, storage, [], [TemplatesPlugin])
   await manager.loadInitial()
 

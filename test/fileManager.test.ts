@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { FileManager } from '../src/fileManager.ts'
 import { TestOpfsVault } from './support/opfs.ts'
+import { Vault } from '../src/vault/VaultRuntime.ts'
 import { Workspace } from '../src/workspace/workspace.ts'
 
 class MemoryStorage {
@@ -16,18 +17,15 @@ class MemoryStorage {
   }
 }
 
-test('FileManager moves a Vault entry and refreshes affected directories', async () => {
+test('FileManager moves a Vault entry and Vault updates its canonical tree', async () => {
   const workspace = new Workspace(new MemoryStorage())
-  const refreshed: string[][] = []
-  const manager = new FileManager(workspace, {
-    refreshDirs: async (dirs) => {
-      refreshed.push([...dirs])
-    },
-  })
-  const vault = new TestOpfsVault({
+  const manager = new FileManager(workspace)
+  const adapter = new TestOpfsVault({
     'notes/topic.md': '# Topic',
     'archive/.keep': '',
   })
+  const vault = new Vault(adapter)
+  await vault.initialize()
   manager.setVault(vault)
 
   const moved = await manager.moveEntry(
@@ -41,7 +39,10 @@ test('FileManager moves a Vault entry and refreshes affected directories', async
     path: 'archive/topic.md',
   })
   assert.equal(await vault.read('archive/topic.md'), '# Topic')
-  assert.deepEqual(refreshed, [['notes', 'archive']])
+  assert.equal(vault.getEntry('notes/topic.md'), null)
+  assert.equal(vault.getEntry('archive/topic.md')?.parent,
+    vault.getEntry('archive'))
+  vault.dispose()
 })
 
 test('FileManager rejects moves without an open Vault', async () => {
@@ -57,13 +58,10 @@ test('FileManager rejects moves without an open Vault', async () => {
 
 test('FileManager coordinates create, rename, and remove through Vault', async () => {
   const workspace = new Workspace(new MemoryStorage())
-  const refreshed: string[][] = []
-  const manager = new FileManager(workspace, {
-    refreshDirs: async (dirs) => {
-      refreshed.push([...dirs])
-    },
-  })
-  const vault = new TestOpfsVault()
+  const manager = new FileManager(workspace)
+  const adapter = new TestOpfsVault()
+  const vault = new Vault(adapter)
+  await vault.initialize()
   manager.setVault(vault)
 
   const folder = await manager.createFolder('notes')
@@ -78,12 +76,10 @@ test('FileManager coordinates create, rename, and remove through Vault', async (
   })
   assert.equal(await vault.stat('notes/a.md'), null)
   assert.equal(await vault.stat('notes/b.md'), null)
-  assert.deepEqual(refreshed, [
-    ['', 'notes'],
-    ['notes'],
-    ['notes'],
-    ['notes'],
-  ])
+  assert.equal(vault.getEntry('notes'), vault.root.children[0])
+  assert.equal(vault.getEntry('notes/a.md'), null)
+  assert.equal(vault.getEntry('notes/b.md'), null)
+  vault.dispose()
 })
 
 test('Workspace opens a dropped file at an explicit target', async () => {

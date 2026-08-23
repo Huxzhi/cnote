@@ -1,6 +1,6 @@
 import { FolderOpen } from 'lucide'
 import { PluginSettingTab, Setting } from '../../settings/index.ts'
-import { dirname } from '../../vault/vault.ts'
+import { dirname } from '../../vault/adapters/VaultAdapter.ts'
 import { Plugin } from '../plugins.ts'
 import {
   DEFAULT_RESOURCE_FOLDER_NAMES,

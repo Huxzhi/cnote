@@ -1,4 +1,4 @@
-import type { VaultEntry } from '../vault/vault.ts'
+import type { VaultEntry } from '../vault/adapters/VaultAdapter.ts'
 import type { DragManager } from './DragManager.ts'
 
 export const CNOTE_FILE_DRAG_TYPE = 'application/x-cnote-vault-entry'

@@ -1,7 +1,13 @@
-import type { VaultObservedChange } from '../vault.ts'
+import type { VaultObservedChange } from './VaultAdapter.ts'
 
 interface FileSystemChangeRecordLike {
-  type: 'appeared' | 'disappeared' | 'modified' | 'moved' | 'unknown' | 'errored'
+  type:
+    | 'appeared'
+    | 'disappeared'
+    | 'modified'
+    | 'moved'
+    | 'unknown'
+    | 'errored'
   changedHandle: FileSystemHandle | null
   relativePathComponents: readonly string[]
   relativePathMovedFrom?: readonly string[]
@@ -22,9 +28,11 @@ interface FileSystemObserverConstructor {
 }
 
 function observerConstructor(): FileSystemObserverConstructor | null {
-  const value = (globalThis as typeof globalThis & {
-    FileSystemObserver?: FileSystemObserverConstructor
-  }).FileSystemObserver
+  const value = (
+    globalThis as typeof globalThis & {
+      FileSystemObserver?: FileSystemObserverConstructor
+    }
+  ).FileSystemObserver
   return typeof value === 'function' ? value : null
 }
 

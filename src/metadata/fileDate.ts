@@ -1,4 +1,4 @@
-import { basename } from '../vault/vault.ts'
+import { basename } from '../vault/adapters/VaultAdapter.ts'
 
 /** 从文件名前缀提取合法日期，支持 YYYY-MM-DD 和 YYYYMMDD。 */
 export function dateFromFilePrefix(path: string): string | null {

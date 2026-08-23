@@ -30,7 +30,8 @@ test('DailyNotesPlugin creates, reuses, and opens date-based notes', async () =>
   const storage = new MemoryStorage()
   const workspace = new Workspace(storage)
   const vault = new TestOpfsVault()
-  const app = new App(workspace, vault)
+  const app = new App(null, vault)
+  await app.start({ workspace })
   const manager = new PluginManager(
     app,
     storage,

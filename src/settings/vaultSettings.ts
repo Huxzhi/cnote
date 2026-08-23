@@ -1,17 +1,17 @@
 import type { StorageLike } from '../workspace/model.ts'
 import {
-  DEFAULT_INDEX_EXCLUDE_PATTERNS,
-  normalizeIndexExcludePatterns,
-} from '../vault/index/filters.ts'
+  DEFAULT_FILE_EXCLUDE_PATTERNS,
+  normalizeFileExcludePatterns,
+} from '../vault/config.ts'
 
 export const VAULT_SETTINGS_STORAGE_KEY = 'cnote:settings'
 
 export interface VaultSettings {
-  indexExcludePatterns: string[]
+  fileExcludePatterns: string[]
 }
 
 export const DEFAULT_VAULT_SETTINGS: Readonly<VaultSettings> = {
-  indexExcludePatterns: [...DEFAULT_INDEX_EXCLUDE_PATTERNS],
+  fileExcludePatterns: [...DEFAULT_FILE_EXCLUDE_PATTERNS],
 }
 
 export function readVaultSettings(storage: StorageLike): VaultSettings {
@@ -21,13 +21,13 @@ export function readVaultSettings(storage: StorageLike): VaultSettings {
     ) as unknown
     if (!isRecord(value)) return cloneDefaults()
     return {
-      indexExcludePatterns: Array.isArray(value.indexExcludePatterns)
-        ? normalizeIndexExcludePatterns(
-            value.indexExcludePatterns.filter(
+      fileExcludePatterns: Array.isArray(value.fileExcludePatterns)
+        ? normalizeFileExcludePatterns(
+            value.fileExcludePatterns.filter(
               (pattern): pattern is string => typeof pattern === 'string',
             ),
           )
-        : [...DEFAULT_VAULT_SETTINGS.indexExcludePatterns],
+        : [...DEFAULT_VAULT_SETTINGS.fileExcludePatterns],
     }
   } catch {
     return cloneDefaults()
@@ -43,7 +43,7 @@ export function writeVaultSettings(
 
 function cloneDefaults(): VaultSettings {
   return {
-    indexExcludePatterns: [...DEFAULT_VAULT_SETTINGS.indexExcludePatterns],
+    fileExcludePatterns: [...DEFAULT_VAULT_SETTINGS.fileExcludePatterns],
   }
 }
 

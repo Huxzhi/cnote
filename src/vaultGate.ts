@@ -9,12 +9,14 @@ import {
   listManagedVaults,
   openManagedVault,
 } from './vault/adapters/opfs.ts'
-import type { Vault } from './vault/vault.ts'
+import type { VaultAdapter } from './vault/adapters/VaultAdapter.ts'
+
+export type VaultOpenKind = 'local' | 'opfs'
 
 // 首次启动或主动切换时展示两种并列的 Vault 来源及其历史记录。
 export function renderVaultGate(
   root: HTMLElement,
-  onOpen: (vault: Vault) => void,
+  onOpen: (vault: VaultAdapter, kind: VaultOpenKind) => void,
 ): void {
   root.innerHTML = ''
   const gate = document.createElement('div')
@@ -77,7 +79,7 @@ export function renderVaultGate(
     pick.disabled = true
     localError.hidden = true
     void openVaultViaPicker()
-      .then(onOpen)
+      .then((vault) => onOpen(vault, 'local'))
       .catch((error) => {
         pick.disabled = false
         if (error instanceof DOMException && error.name === 'AbortError') return
@@ -90,7 +92,7 @@ export function renderVaultGate(
     createButton.disabled = true
     managedError.hidden = true
     void createManagedVault(nameInput.value)
-      .then(onOpen)
+      .then((vault) => onOpen(vault, 'opfs'))
       .catch((error) => {
         createButton.disabled = false
         showError(managedError, error)
@@ -114,7 +116,7 @@ export function renderVaultGate(
           localError.hidden = true
           void reopenStoredVault({ request: true, id: vault.id })
             .then((result) => {
-              if (result) onOpen(result)
+              if (result) onOpen(result, 'local')
               else throw new Error(`无法获得“${vault.name}”的访问权限`)
             })
             .catch((error) => {
@@ -151,10 +153,12 @@ export function renderVaultGate(
         open.addEventListener('click', () => {
           open.disabled = true
           managedError.hidden = true
-          void openManagedVault(vault.name).then(onOpen).catch((error) => {
-            open.disabled = false
-            showError(managedError, error)
-          })
+          void openManagedVault(vault.name)
+            .then((opened) => onOpen(opened, 'opfs'))
+            .catch((error) => {
+              open.disabled = false
+              showError(managedError, error)
+            })
         })
         managedList.appendChild(open)
       }

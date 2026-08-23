@@ -10,9 +10,11 @@ class MemoryStorage {
   setItem(key, value) { this.store.set(key, value); }
 }
 
-function makeApp(vault = new TestOpfsVault()) {
+async function makeApp(vault = new TestOpfsVault()) {
   const ws = new Workspace(new MemoryStorage());
-  return { ws, app: new App(ws, vault), vault };
+  const app = new App(null, vault);
+  await app.start({ workspace: ws });
+  return { ws, app, vault };
 }
 
 function markdownPaths(ws) {
@@ -22,14 +24,59 @@ function markdownPaths(ws) {
     .map((l) => l.view.state?.path);
 }
 
-test('App is permanently bound to its session Vault', () => {
-  const vault = new TestOpfsVault();
-  const { app } = makeApp(vault);
-  assert.equal(app.vault, vault);
+test('App constructor defers service creation to start()', async () => {
+  const adapter = new TestOpfsVault();
+  const app = new App(null, adapter);
+
+  assert.equal(app.adapter, adapter);
+  assert.equal(app.vault, undefined);
+  assert.equal(app.workspace, undefined);
+  assert.equal(app.metadataCache, undefined);
+
+  const workspace = new Workspace(new MemoryStorage());
+  await app.start({ workspace });
+  assert.equal(app.workspace, workspace);
+  assert.equal(app.vault.adapter, adapter);
+  assert.ok(app.metadataCache);
+  await app.close();
 });
 
-test('App delegates Vault Session switching to the bootstrap layer', () => {
-  const { app } = makeApp();
+test('App start accepts only the local or OPFS storage condition', async () => {
+  const app = new App(null, new TestOpfsVault());
+  await app.start({
+    workspace: new Workspace(new MemoryStorage()),
+    condition: 'opfs',
+  });
+  assert.equal(app.startCondition, 'opfs');
+  await app.close();
+});
+
+test('App is permanently bound to one Vault', async () => {
+  const adapter = new TestOpfsVault();
+  const { app, ws } = await makeApp(adapter);
+  assert.equal(app.adapter, adapter);
+  assert.equal(app.vault.adapter, adapter);
+  assert.equal(app.workspace, ws);
+  assert.ok(app.metadataCache);
+  assert.ok(app.fileManager);
+});
+
+test('switching Vaults closes the old App and creates independent services', async () => {
+  const first = await makeApp(new TestOpfsVault({ 'first.md': 'first' }));
+  const firstVault = first.app.vault;
+  const firstMetadata = first.app.metadataCache;
+  await first.app.close();
+
+  const second = await makeApp(new TestOpfsVault({ 'second.md': 'second' }));
+  assert.notEqual(second.app, first.app);
+  assert.notEqual(second.app.vault, firstVault);
+  assert.notEqual(second.app.metadataCache, firstMetadata);
+  assert.deepEqual([...first.vault.files], []);
+  assert.deepEqual([...first.vault.watchers], []);
+});
+
+test('App delegates Vault switching to the bootstrap layer', async () => {
+  const { app } = await makeApp();
   const requested = [];
   app.on('vault-switch-request', (kind) => requested.push(kind));
   app.requestVaultSwitch('local');
@@ -37,18 +84,18 @@ test('App delegates Vault Session switching to the bootstrap layer', () => {
   assert.deepEqual(requested, ['local', 'opfs']);
 });
 
-test('App exposes database export as a core ribbon action', () => {
-  const { ws } = makeApp();
+test('App exposes index export as a core ribbon action', async () => {
+  const { ws } = await makeApp();
 
   const action = ws
     .getRibbonActions()
-    .find((candidate) => candidate.id === 'export-database');
-  assert.equal(action?.title, '导出数据库到 .cnote');
+    .find((candidate) => candidate.id === 'export-index');
+  assert.equal(action?.title, '导出索引到 .cnote');
   assert.equal(action?.position, 'bottom');
 });
 
-test('Workspace caches runtime leaves and exposes the owning App through them', () => {
-  const { ws, app } = makeApp();
+test('Workspace caches runtime leaves and exposes the owning App through them', async () => {
+  const { ws, app } = await makeApp();
   const id = ws.createLeaf({ type: 'placeholder', title: 'runtime' });
   const first = ws.getOrCreateRuntimeLeaf(id);
   const second = ws.getOrCreateRuntimeLeaf(id);
@@ -57,8 +104,8 @@ test('Workspace caches runtime leaves and exposes the owning App through them', 
   assert.equal(first?.app, app);
 });
 
-test('openFile dedupes; openViewTab dedupes', () => {
-  const { ws, app } = makeApp();
+test('openFile dedupes; openViewTab dedupes', async () => {
+  const { ws, app } = await makeApp();
   app.openFile('a.md');
   app.openFile('a.md');
   assert.deepEqual(markdownPaths(ws), ['a.md']);
@@ -67,8 +114,8 @@ test('openFile dedupes; openViewTab dedupes', () => {
   assert.equal(ws.listLeaves().filter((l) => l.view.type === 'settings').length, 1);
 });
 
-test('openFile routes registered extensions to their view type', () => {
-  const { ws, app } = makeApp();
+test('openFile routes registered extensions to their view type', async () => {
+  const { ws, app } = await makeApp();
   const unregister = app.registerFileViewType('png', 'image');
 
   app.openFile('photo.png');
@@ -83,8 +130,8 @@ test('openFile routes registered extensions to their view type', () => {
   assert.deepEqual(markdownPaths(ws), ['other.png']);
 });
 
-test('openFile routes PDF files to the registered native PDF view', () => {
-  const { ws, app } = makeApp();
+test('openFile routes PDF files to the registered native PDF view', async () => {
+  const { ws, app } = await makeApp();
   app.registerFileViewType('pdf', 'pdf');
 
   app.openFile('documents/report.pdf');
@@ -95,8 +142,8 @@ test('openFile routes PDF files to the registered native PDF view', () => {
   });
 });
 
-test('openFile reuses an unpinned file leaf but preserves pinned leaves', () => {
-  const { ws, app } = makeApp();
+test('openFile reuses an unpinned file leaf but preserves pinned leaves', async () => {
+  const { ws, app } = await makeApp();
 
   app.openFile('first.md');
   const reusable = ws.activeLeaf;
@@ -110,8 +157,8 @@ test('openFile reuses an unpinned file leaf but preserves pinned leaves', () => 
   assert.deepEqual(markdownPaths(ws), ['second.md', 'third.md']);
 });
 
-test('openFile prefers the longest registered compound extension', () => {
-  const { ws, app } = makeApp();
+test('openFile prefers the longest registered compound extension', async () => {
+  const { ws, app } = await makeApp();
   app.registerFileViewType('md', 'markdown');
   app.registerFileViewType('excalidraw.md', 'excalidraw');
 
@@ -121,7 +168,7 @@ test('openFile prefers the longest registered compound extension', () => {
 });
 
 test('WorkspaceLeaf.openFile and Workspace.openFile use the same navigation flow', async () => {
-  const { ws, app } = makeApp();
+  const { ws, app } = await makeApp();
   app.registerFileViewType('png', 'image');
   const opened = [];
   ws.on('file-open', (path, openedLeaf) => opened.push([path, openedLeaf.id]));
@@ -145,7 +192,7 @@ test('WorkspaceLeaf.openFile and Workspace.openFile use the same navigation flow
 
 test('renaming open files updates their leaves in place; deleting closes them', async () => {
   const vault = new TestOpfsVault({ 'a.md': 'A', 'b.md': 'B', 'dir/note.md': 'N' });
-  const { ws, app } = makeApp(vault);
+  const { ws, app } = await makeApp(vault);
   app.openFile('a.md');
   const aLeaf = ws.listLeaves().find((leaf) => leaf.view.state?.path === 'a.md');
   await vault.rename('a.md', 'c.md');

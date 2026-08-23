@@ -47,13 +47,15 @@ class MemoryStorage {
   }
 }
 
-function makeApp(vault = new TestOpfsVault()) {
+async function makeApp(vault = new TestOpfsVault()) {
   const ws = new Workspace(new MemoryStorage())
-  return { ws, app: new App(ws, vault) }
+  const app = new App(null, vault)
+  await app.start({ workspace: ws, condition: 'opfs' })
+  return { ws, app }
 }
 
 test('loadInitial enables by default; disabled state persists across managers', async () => {
-  const { app } = makeApp()
+  const { app } = await makeApp()
   const storage = new MemoryStorage()
   let loads = 0
   let unloads = 0
@@ -84,7 +86,7 @@ test('loadInitial enables by default; disabled state persists across managers', 
 })
 
 test('enable is idempotent; disable cleans registered views and event subscriptions', async () => {
-  const { ws, app } = makeApp()
+  const { ws, app } = await makeApp()
   let layoutEvents = 0
   class P extends Plugin {
     static manifest = { id: 'p', name: 'P', description: '' }
@@ -115,7 +117,7 @@ test('enable is idempotent; disable cleans registered views and event subscripti
 })
 
 test('a throwing onload rolls back to disabled and persists', async () => {
-  const { app } = makeApp()
+  const { app } = await makeApp()
   const storage = new MemoryStorage()
   class Bad extends Plugin {
     static manifest = { id: 'bad', name: 'Bad', description: '' }
@@ -130,7 +132,7 @@ test('a throwing onload rolls back to disabled and persists', async () => {
 })
 
 test('core plugins load unconditionally, stay out of the settings list, ignore stored disable', async () => {
-  const { app } = makeApp()
+  const { app } = await makeApp()
   const storage = new MemoryStorage()
   storage.setItem(PLUGINS_STORAGE_KEY, JSON.stringify({ core: false })) // 即便被记为禁用
   let coreLoads = 0
@@ -156,7 +158,7 @@ test('core plugins load unconditionally, stay out of the settings list, ignore s
 
 test('sync core plugin exposes device configuration and download action', async () => {
   const local = new TestOpfsVault({ 'A.md': '# A' })
-  const { app, ws } = makeApp(local)
+  const { app, ws } = await makeApp(local)
   const manager = new PluginManager(
     app,
     new MemoryStorage(),
@@ -188,7 +190,7 @@ test('sync core plugin exposes device configuration and download action', async 
 })
 
 test('optional plugins can default to disabled until explicitly enabled', async () => {
-  const { app } = makeApp()
+  const { app } = await makeApp()
   const storage = new MemoryStorage()
   class Heavy extends Plugin {
     static manifest = {
@@ -217,7 +219,8 @@ test('Plugin loadData/saveData round-trip through the app plugin-data store', as
     },
   }
   const ws = new Workspace(new MemoryStorage())
-  const app = new App(ws, new TestOpfsVault(), dataStore)
+  const app = new App(null, new TestOpfsVault())
+  await app.start({ workspace: ws, pluginData: dataStore })
   let loaded = 'unset'
   class P extends Plugin {
     static manifest = { id: 'pd', name: 'PD', description: '' }
@@ -233,7 +236,7 @@ test('Plugin loadData/saveData round-trip through the app plugin-data store', as
 })
 
 test('disposeAll unloads active plugins without touching persisted enabled-state', async () => {
-  const { app } = makeApp()
+  const { app } = await makeApp()
   const storage = new MemoryStorage()
   let unloads = 0
   class Core extends Plugin {
@@ -327,7 +330,7 @@ test('wiki links use different classes for resolved and unresolved targets', () 
 })
 
 test('backlinks core plugin registers one default right sidebar view', async () => {
-  const { app, ws } = makeApp()
+  const { app, ws } = await makeApp()
   const manager = new PluginManager(
     app,
     new MemoryStorage(),
@@ -374,7 +377,7 @@ test('tags plugin builds nested tag counts and registers a right sidebar view', 
     { name: 'topic', tag: 'topic', directCount: 1, count: 1, children: [] },
   ])
 
-  const { app, ws } = makeApp()
+  const { app, ws } = await makeApp()
   const manager = new PluginManager(
     app,
     new MemoryStorage(),
@@ -399,7 +402,7 @@ test('tags plugin builds nested tag counts and registers a right sidebar view', 
 })
 
 test('global graph is optional and opens its page from the ribbon', async () => {
-  const { app, ws } = makeApp()
+  const { app, ws } = await makeApp()
   const manager = new PluginManager(
     app,
     new MemoryStorage(),
@@ -462,7 +465,7 @@ test('search plugin searches paths and content without retaining file bodies', a
     'notes/Beta.md',
   ])
 
-  const { app, ws } = makeApp()
+  const { app, ws } = await makeApp()
   const manager = new PluginManager(app, new MemoryStorage(), [], [SearchPlugin])
   await manager.loadInitial()
   const leaves = ws.listLeaves().filter((leaf) => leaf.view.type === 'search')

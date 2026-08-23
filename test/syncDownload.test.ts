@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { SyncDownloadService } from '../src/plugins/core/sync/pullService.ts'
+import { readDeviceSyncOutbox } from '../src/storage/IndexedDb.ts'
+import {
+  SyncDownloadService,
+  SyncRevisionStore,
+} from '../src/plugins/core/sync/pullService.ts'
 import type {
   RemoteFileEntry,
-  RemoteFileProvider,
+  RemoteFileSource,
 } from '../src/plugins/core/sync/remoteProvider.ts'
 import { createRemoteProvider } from '../src/plugins/core/sync/remoteProvider.ts'
 import {
@@ -28,8 +32,9 @@ test('sync credentials are device-local and isolated by OPFS Vault cache key', a
   assert.throws(() => validateSyncConfig({ provider: 'none' }), /尚未配置/)
 })
 
-class MemoryRemote implements RemoteFileProvider {
+class MemoryRemote implements RemoteFileSource {
   readonly id = 'memory:remote'
+  readonly readOnly = true
   reads: string[] = []
   entries: RemoteFileEntry[]
   files: Map<string, Uint8Array>
@@ -116,6 +121,35 @@ test('sync download preserves local edits when the remote revision also changed'
   assert.deepEqual(result.conflicts, ['same.md'])
   assert.equal(await vault.read('same.md'), '# Local edit')
   assert.deepEqual(remote.reads, [])
+  const state = (await new SyncRevisionStore(vault.cacheKey).read()).get(
+    'same.md',
+  )
+  assert.equal(state?.base?.remote, 'remote-1')
+  assert.equal(state?.remote, 'remote-2')
+  assert.notEqual(state?.local, state?.base?.local)
+})
+
+test('OPFS lazily downloads known remote files without creating a local outbox entry', async () => {
+  const vault = new TestOpfsVault()
+  const remote = new MemoryRemote({
+    'lazy.md': { content: '# Lazy', revision: 'lazy-1' },
+  })
+  vault.setRemoteSource(remote)
+  await vault.refreshRemoteFiles()
+
+  assert.equal(await vault.stat('lazy.md'), null)
+  assert.equal(await vault.read('lazy.md'), '# Lazy')
+  assert.deepEqual(remote.reads, ['lazy.md'])
+  assert.deepEqual(await readDeviceSyncOutbox(vault.cacheKey), [])
+
+  await vault.write('lazy.md', '# Edited')
+  assert.deepEqual(
+    (await readDeviceSyncOutbox(vault.cacheKey)).map((record) => [
+      record.path,
+      record.operation,
+    ]),
+    [['lazy.md', 'set']],
+  )
 })
 
 test('GitHub provider lists a configured repository subtree and downloads raw bytes', async () => {

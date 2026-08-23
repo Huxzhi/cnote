@@ -1,6 +1,6 @@
 import { ItemView } from '../../../components/ItemView.ts'
 import type { CachedMarkdown } from '../../../metadata/metadataCache.ts'
-import type { Vault } from '../../../vault/vault.ts'
+import type { Vault } from '../../../vault/VaultRuntime.ts'
 import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
 import { Plugin } from '../../plugins.ts'
 
@@ -130,29 +130,29 @@ export class SearchView extends ItemView {
       this.renderResults(query, results)
     } catch (error) {
       if (controller.signal.aborted) return
-      this.statusEl.textContent = error instanceof Error
-        ? `搜索失败：${error.message}`
-        : '搜索失败'
+      this.statusEl.textContent =
+        error instanceof Error ? `搜索失败：${error.message}` : '搜索失败'
     }
   }
 
   private renderResults(query: string, results: SearchResult[]): void {
     this.resultsEl.innerHTML = ''
-    this.statusEl.textContent = results.length >= MAX_RESULTS
-      ? `显示前 ${MAX_RESULTS} 条结果`
-      : `${results.length} 条结果`
+    this.statusEl.textContent =
+      results.length >= MAX_RESULTS
+        ? `显示前 ${MAX_RESULTS} 条结果`
+        : `${results.length} 条结果`
     for (const result of results) {
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'search-view__result'
-      button.title = result.line === null
-        ? result.path
-        : `${result.path}:${result.line + 1}`
+      button.title =
+        result.line === null ? result.path : `${result.path}:${result.line + 1}`
       const path = document.createElement('span')
       path.className = 'search-view__path'
-      path.textContent = result.line === null
-        ? result.path
-        : `${result.path} · ${result.line + 1}`
+      path.textContent =
+        result.line === null
+          ? result.path
+          : `${result.path} · ${result.line + 1}`
       const text = document.createElement('span')
       text.className = 'search-view__text'
       appendHighlightedText(text, result.text, query)
@@ -181,15 +181,17 @@ export class SearchPlugin extends Plugin {
     })
 
     const workspace = this.app.workspace
-    const existing = workspace.listLeaves().find(
-      (leaf) => leaf.view.type === 'search',
-    )
-    const placeholder = workspace.listLeaves().find(
-      (leaf) =>
-        leaf.region === 'left' &&
-        leaf.view.type === 'placeholder' &&
-        leaf.view.title === 'Search',
-    )
+    const existing = workspace
+      .listLeaves()
+      .find((leaf) => leaf.view.type === 'search')
+    const placeholder = workspace
+      .listLeaves()
+      .find(
+        (leaf) =>
+          leaf.region === 'left' &&
+          leaf.view.type === 'placeholder' &&
+          leaf.view.title === 'Search',
+      )
     if (existing) {
       this.searchLeafId = existing.id
     } else if (placeholder) {
@@ -231,7 +233,9 @@ export class SearchPlugin extends Plugin {
 
 export async function searchMarkdownFiles(
   vault: Vault,
-  files: ReadonlyArray<Pick<CachedMarkdown, 'path'> & { tags?: readonly string[] }>,
+  files: ReadonlyArray<
+    Pick<CachedMarkdown, 'path'> & { tags?: readonly string[] }
+  >,
   query: string,
   signal: AbortSignal,
   maxResults = MAX_RESULTS,
@@ -243,9 +247,11 @@ export async function searchMarkdownFiles(
   const tag = parseTagQuery(query)
   if (tag !== null) {
     return ordered
-      .filter((file) => file.tags?.some(
-        (candidate) => candidate === tag || candidate.startsWith(`${tag}/`),
-      ))
+      .filter((file) =>
+        file.tags?.some(
+          (candidate) => candidate === tag || candidate.startsWith(`${tag}/`),
+        ),
+      )
       .slice(0, maxResults)
       .map((file) => ({
         path: file.path,
@@ -259,25 +265,27 @@ export async function searchMarkdownFiles(
   for (let start = 0; start < ordered.length; start += batchSize) {
     if (signal.aborted || results.length >= maxResults) break
     const batch = ordered.slice(start, start + batchSize)
-    const matches = await Promise.all(batch.map(async (file) => {
-      const fileResults: SearchResult[] = []
-      if (file.path.toLocaleLowerCase().includes(needle)) {
-        fileResults.push({
-          path: file.path,
-          line: null,
-          text: file.path,
-          kind: 'path',
-        })
-      }
-      try {
-        const content = await vault.read(file.path)
-        if (!signal.aborted)
-          fileResults.push(...findContentMatches(file.path, content, needle))
-      } catch {
-        // Metadata 与刚删除的文件短暂不同步时跳过该文件。
-      }
-      return fileResults
-    }))
+    const matches = await Promise.all(
+      batch.map(async (file) => {
+        const fileResults: SearchResult[] = []
+        if (file.path.toLocaleLowerCase().includes(needle)) {
+          fileResults.push({
+            path: file.path,
+            line: null,
+            text: file.path,
+            kind: 'path',
+          })
+        }
+        try {
+          const content = await vault.read(file.path)
+          if (!signal.aborted)
+            fileResults.push(...findContentMatches(file.path, content, needle))
+        } catch {
+          // Metadata 与刚删除的文件短暂不同步时跳过该文件。
+        }
+        return fileResults
+      }),
+    )
     for (const fileResults of matches) {
       results.push(...fileResults.slice(0, maxResults - results.length))
       if (results.length >= maxResults) break

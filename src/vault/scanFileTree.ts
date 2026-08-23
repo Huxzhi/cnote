@@ -1,13 +1,12 @@
 import type {
   ScannedVaultEntry,
-  Vault,
+  VaultAdapter,
   VaultDirectoryBatch,
   VaultEntry,
-} from '../vault.ts'
-import { sortEntries } from './vaultIndexState.ts'
+} from './adapters/VaultAdapter.ts'
 
-export async function scanVault(
-  vault: Vault,
+export async function scanFileTree(
+  adapter: VaultAdapter,
   options: {
     concurrency: number
     include: (entry: VaultEntry) => boolean
@@ -22,7 +21,7 @@ export async function scanVault(
       options.concurrency,
       async (dir) => ({
         dir,
-        entries: (await vault.list(dir)).filter(options.include),
+        entries: (await adapter.list(dir)).filter(options.include),
       }),
     )
     const nextDirectories: string[] = []
@@ -38,7 +37,7 @@ export async function scanVault(
               stat: { kind: 'folder', mtime: 0, size: 0 },
             }
           }
-          const stat = await vault.stat(entry.path)
+          const stat = await adapter.stat(entry.path)
           return stat ? { ...entry, stat } : null
         },
       )
@@ -58,7 +57,14 @@ export async function scanVault(
   return batches
 }
 
-export async function mapWithConcurrency<T, R>(
+function sortEntries(entries: ScannedVaultEntry[]): ScannedVaultEntry[] {
+  return [...entries].sort((left, right) => {
+    if (left.kind !== right.kind) return left.kind === 'folder' ? -1 : 1
+    return left.name.localeCompare(right.name)
+  })
+}
+
+async function mapWithConcurrency<T, R>(
   values: readonly T[],
   limit: number,
   mapper: (value: T, index: number) => Promise<R>,

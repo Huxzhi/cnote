@@ -6,18 +6,18 @@ import {
   Setting,
   SettingNotice,
 } from '../../../settings/index.ts'
-import { OpfsVault } from '../../../vault/adapters/opfs.ts'
 import { Plugin } from '../../plugins.ts'
+import { OpfsVault } from '../../../vault/adapters/opfs.ts'
 import { SyncDownloadService, type SyncDownloadResult } from './pullService.ts'
 import { createRemoteProvider } from './remoteProvider.ts'
 import {
   emptySyncConfig,
   normalizeSyncConfig,
   SyncConfigStore,
+  validateSyncConfig,
   type GitHubSyncConfig,
   type SyncConfig,
   type SyncProvider,
-  validateSyncConfig,
   type WebDavSyncConfig,
 } from './syncConfig.ts'
 
@@ -42,10 +42,7 @@ export interface SyncApi {
   getState(): SyncState
   getConfig(): Readonly<SyncConfig>
   updateConfig(config: SyncConfig): Promise<void>
-  on<K extends keyof SyncEvents>(
-    name: K,
-    listener: SyncEvents[K],
-  ): () => void
+  on<K extends keyof SyncEvents>(name: K, listener: SyncEvents[K]): () => void
 }
 
 export class SyncPlugin extends Plugin {
@@ -62,9 +59,12 @@ export class SyncPlugin extends Plugin {
   private running: Promise<SyncDownloadResult> | null = null
 
   async onload(): Promise<void> {
-    if (!(this.app.vault instanceof OpfsVault))
+    if (
+      this.app.startCondition !== 'opfs' ||
+      !(this.app.adapter instanceof OpfsVault)
+    )
       throw new Error('同步插件只支持浏览器 OPFS Vault')
-    this.store = new SyncConfigStore(this.app.vault.cacheKey)
+    this.store = new SyncConfigStore(this.app.adapter.cacheKey)
     this.config = await this.store.load()
     this.addSettingTab(new SyncSettingTab(this.app, this))
 
@@ -92,6 +92,8 @@ export class SyncPlugin extends Plugin {
 
   onunload(): void {
     this.app.workspace.setStatusBar('right', '')
+    if (this.app.adapter instanceof OpfsVault)
+      this.app.adapter.setRemoteSource(null)
     this.store = null
     this.running = null
   }
@@ -107,6 +109,8 @@ export class SyncPlugin extends Plugin {
   async updateConfig(config: SyncConfig): Promise<void> {
     const normalized = normalizeSyncConfig(config)
     await this.store?.save(normalized)
+    if (this.app.adapter instanceof OpfsVault)
+      this.app.adapter.setRemoteSource(null)
     this.config = normalized
     this.events.emit('config', normalized)
   }
@@ -115,18 +119,21 @@ export class SyncPlugin extends Plugin {
     if (this.running) return this.running
     const run = this.runDownload()
     this.running = run
-    void run.finally(() => {
-      if (this.running === run) this.running = null
-    }).catch(() => {})
+    void run
+      .finally(() => {
+        if (this.running === run) this.running = null
+      })
+      .catch(() => {})
     return run
   }
 
   async downloadWithNotice(): Promise<void> {
     try {
       const result = await this.download()
-      const conflictText = result.conflicts.length > 0
-        ? `，保留 ${result.conflicts.length} 个本地冲突文件`
-        : ''
+      const conflictText =
+        result.conflicts.length > 0
+          ? `，保留 ${result.conflicts.length} 个本地冲突文件`
+          : ''
       const restartText = result.configurationDownloaded
         ? '；远端 .cnote 配置将在下次启动时生效'
         : ''
@@ -145,10 +152,14 @@ export class SyncPlugin extends Plugin {
       if (this.config.provider === 'none') throw new Error('尚未配置同步服务')
       this.setState('downloading')
       const provider = createRemoteProvider(this.config)
-      const result = await new SyncDownloadService(this.app.vault)
-        .download(provider)
-      await this.app.databaseArchive.importDatabase()
+      if (!(this.app.adapter instanceof OpfsVault))
+        throw new Error('同步插件只支持浏览器 OPFS Vault')
+      const result = await new SyncDownloadService(this.app.adapter).download(
+        provider,
+      )
       await this.app.vault.rebuild()
+      await this.app.metadataCache.importIndex()
+      await this.app.metadataCache.rebuild()
       this.setState('completed')
       return result
     } catch (error) {
@@ -235,40 +246,48 @@ class SyncSettingTab extends PluginSettingTab {
     new Setting(this.containerEl)
       .setName('WebDAV 地址')
       .setDesc('例如 https://dav.example.com/remote.php/dav/files/user/')
-      .addText((text) => text
-        .setPlaceholder('https://…')
-        .setValue(config.endpoint)
-        .onChange((endpoint) => update({ endpoint })))
+      .addText((text) =>
+        text
+          .setPlaceholder('https://…')
+          .setValue(config.endpoint)
+          .onChange((endpoint) => update({ endpoint })),
+      )
     new Setting(this.containerEl)
       .setName('远程根目录')
       .setDesc('可留空；路径相对于 WebDAV 地址。')
-      .addText((text) => text
-        .setPlaceholder('cnote/MyVault')
-        .setValue(config.rootPath)
-        .onChange((rootPath) => update({ rootPath })))
-    new Setting(this.containerEl)
-      .setName('认证方式')
-      .addDropdown((dropdown) => dropdown
+      .addText((text) =>
+        text
+          .setPlaceholder('cnote/MyVault')
+          .setValue(config.rootPath)
+          .onChange((rootPath) => update({ rootPath })),
+      )
+    new Setting(this.containerEl).setName('认证方式').addDropdown((dropdown) =>
+      dropdown
         .addOption('basic', '用户名与密码')
         .addOption('bearer', 'Bearer Token')
         .setValue(config.authMode)
         .onChange(async (authMode) => {
           await update({ authMode: authMode as WebDavSyncConfig['authMode'] })
           this.display()
-        }))
+        }),
+    )
     if (config.authMode === 'basic') {
       new Setting(this.containerEl)
         .setName('用户名')
-        .addText((text) => text
-          .setValue(config.username)
-          .onChange((username) => update({ username })))
+        .addText((text) =>
+          text
+            .setValue(config.username)
+            .onChange((username) => update({ username })),
+        )
     }
     new Setting(this.containerEl)
       .setName(config.authMode === 'basic' ? '密码或应用密码' : 'Token')
-      .addText((text) => text
-        .setInputType('password')
-        .setValue(config.secret)
-        .onChange((secret) => update({ secret })))
+      .addText((text) =>
+        text
+          .setInputType('password')
+          .setValue(config.secret)
+          .onChange((secret) => update({ secret })),
+      )
   }
 
   private renderGitHub(config: GitHubSyncConfig): void {
@@ -277,37 +296,41 @@ class SyncSettingTab extends PluginSettingTab {
       draft = { ...draft, ...patch }
       return this.sync.updateConfig(draft)
     }
-    new Setting(this.containerEl)
-      .setName('仓库所有者')
-      .addText((text) => text
+    new Setting(this.containerEl).setName('仓库所有者').addText((text) =>
+      text
         .setPlaceholder('owner')
         .setValue(config.owner)
-        .onChange((owner) => update({ owner })))
-    new Setting(this.containerEl)
-      .setName('仓库名')
-      .addText((text) => text
+        .onChange((owner) => update({ owner })),
+    )
+    new Setting(this.containerEl).setName('仓库名').addText((text) =>
+      text
         .setPlaceholder('notes')
         .setValue(config.repository)
-        .onChange((repository) => update({ repository })))
-    new Setting(this.containerEl)
-      .setName('分支')
-      .addText((text) => text
+        .onChange((repository) => update({ repository })),
+    )
+    new Setting(this.containerEl).setName('分支').addText((text) =>
+      text
         .setPlaceholder('main')
         .setValue(config.branch)
-        .onChange((branch) => update({ branch })))
+        .onChange((branch) => update({ branch })),
+    )
     new Setting(this.containerEl)
       .setName('仓库内根目录')
       .setDesc('可留空。')
-      .addText((text) => text
-        .setPlaceholder('vault')
-        .setValue(config.rootPath)
-        .onChange((rootPath) => update({ rootPath })))
+      .addText((text) =>
+        text
+          .setPlaceholder('vault')
+          .setValue(config.rootPath)
+          .onChange((rootPath) => update({ rootPath })),
+      )
     new Setting(this.containerEl)
       .setName('Personal access token')
       .setDesc('公开仓库可以留空。')
-      .addText((text) => text
-        .setInputType('password')
-        .setValue(config.token)
-        .onChange((token) => update({ token })))
+      .addText((text) =>
+        text
+          .setInputType('password')
+          .setValue(config.token)
+          .onChange((token) => update({ token })),
+      )
   }
 }

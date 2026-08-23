@@ -1,9 +1,8 @@
 import { Component } from './components/Component.ts'
 import type { ViewState } from './components/View.ts'
-import type { Vault } from './vault/vault.ts'
-import type { VaultEntry } from './vault/vault.ts'
-import { basename, dirname, joinPath } from './vault/vault.ts'
-import type { VaultIndex } from './vault/index/VaultIndex.ts'
+import type { Vault } from './vault/VaultRuntime.ts'
+import type { VaultEntry } from './vault/adapters/VaultAdapter.ts'
+import { basename, dirname, joinPath } from './vault/adapters/VaultAdapter.ts'
 import { PLACEHOLDER_VIEW_TYPE } from './workspace/model.ts'
 import type { Workspace } from './workspace/workspace.ts'
 
@@ -16,16 +15,11 @@ import type { Workspace } from './workspace/workspace.ts'
  */
 export class FileManager {
   private readonly workspace: Workspace
-  private readonly vaultIndex: Pick<VaultIndex, 'refreshDirs'> | null
   private readonly vaultSubscriptions = new Component()
   private vault: Vault | null = null
 
-  constructor(
-    workspace: Workspace,
-    vaultIndex: Pick<VaultIndex, 'refreshDirs'> | null = null,
-  ) {
+  constructor(workspace: Workspace) {
     this.workspace = workspace
-    this.vaultIndex = vaultIndex
   }
 
   setVault(vault: Vault | null): void {
@@ -58,31 +52,25 @@ export class FileManager {
   async renameEntry(source: VaultEntry, nextPath: string): Promise<VaultEntry> {
     const vault = this.requireVault()
     if (source.path === nextPath) return source
-    const previousParent = dirname(source.path)
-    const nextParent = dirname(nextPath)
     await vault.rename(source.path, nextPath)
-    await this.vaultIndex?.refreshDirs(new Set([previousParent, nextParent]))
     return { ...source, name: basename(nextPath), path: nextPath }
   }
 
   async createFile(path: string, content = ''): Promise<VaultEntry> {
     const vault = this.requireVault()
     await vault.write(path, content)
-    await this.vaultIndex?.refreshDirs([dirname(path)])
     return { kind: 'file', name: basename(path), path }
   }
 
   async createFolder(path: string): Promise<VaultEntry> {
     const vault = this.requireVault()
     await vault.mkdir(path)
-    await this.vaultIndex?.refreshDirs([dirname(path), path])
     return { kind: 'folder', name: basename(path), path }
   }
 
   async removeEntry(entry: VaultEntry): Promise<void> {
     const vault = this.requireVault()
     await vault.remove(entry.path)
-    await this.vaultIndex?.refreshDirs([dirname(entry.path)])
   }
 
   private requireVault(): Vault {
@@ -119,13 +107,14 @@ export class FileManager {
       }
     }
   }
-
 }
 
 export function canMoveEntry(entry: VaultEntry, targetDir: string): boolean {
   if (dirname(entry.path) === targetDir) return false
-  return entry.kind !== 'folder' ||
+  return (
+    entry.kind !== 'folder' ||
     (targetDir !== entry.path && !targetDir.startsWith(`${entry.path}/`))
+  )
 }
 
 function filePathOf(view: ViewState): string | null {

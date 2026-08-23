@@ -86,18 +86,18 @@ test('missing related-page defaults migrate to enabled', () => {
   })
 })
 
-test('index exclude rules are stored in the Vault settings snapshot', () => {
+test('file exclude rules are stored in the Vault settings snapshot', () => {
   const storage = new MemoryStorage()
   assert.deepEqual(readVaultSettings(storage), DEFAULT_VAULT_SETTINGS)
 
   writeVaultSettings(storage, {
-    indexExcludePatterns: ['node_modules', 'build', '*.tmp'],
+    fileExcludePatterns: ['node_modules', 'build', '*.tmp'],
   })
   assert.deepEqual(readVaultSettings(storage), {
-    indexExcludePatterns: ['node_modules', 'build', '*.tmp'],
+    fileExcludePatterns: ['node_modules', 'build', '*.tmp'],
   })
   assert.deepEqual(
     JSON.parse(storage.getItem(VAULT_SETTINGS_STORAGE_KEY)!),
-    { indexExcludePatterns: ['node_modules', 'build', '*.tmp'] },
+    { fileExcludePatterns: ['node_modules', 'build', '*.tmp'] },
   )
 })

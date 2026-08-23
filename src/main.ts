@@ -12,20 +12,20 @@ import {
   reopenStoredVault,
 } from './vault/adapters/local.ts'
 import { reopenManagedVault } from './vault/adapters/opfs.ts'
-import type { Vault } from './vault/vault.ts'
-import { renderVaultGate } from './vaultGate.ts'
+import type { VaultAdapter } from './vault/adapters/VaultAdapter.ts'
+import { renderVaultGate, type VaultOpenKind } from './vaultGate.ts'
 import './workspace/layout.css'
 
 const appRoot = document.querySelector<HTMLDivElement>('#app')!
 let activeApp: App | null = null
-let sessionTransition: Promise<void> = Promise.resolve()
+let appTransition: Promise<void> = Promise.resolve()
 
 function exposeApp(app: App | null): void {
-  // 仅供本地开发时在浏览器控制台检查运行中的 Vault Session。
+  // 仅供本地开发时在浏览器控制台检查当前 App。
   if (import.meta.env.DEV) Object.assign(window, { cnoteApp: app })
 }
 
-async function replaceSession(vault: Vault): Promise<void> {
+async function replaceApp(vault: VaultAdapter, kind: VaultOpenKind): Promise<void> {
   await activeApp?.close()
   activeApp = null
   exposeApp(null)
@@ -35,7 +35,7 @@ async function replaceSession(vault: Vault): Promise<void> {
   exposeApp(app)
   app.on('vault-switch-request', (kind) => void requestVaultSwitch(kind))
   try {
-    await app.start()
+    await app.start({ condition: kind })
   } catch (error) {
     await app.close()
     if (activeApp === app) activeApp = null
@@ -45,11 +45,11 @@ async function replaceSession(vault: Vault): Promise<void> {
   }
 }
 
-function queueSession(vault: Vault): Promise<void> {
-  sessionTransition = sessionTransition
+function queueApp(vault: VaultAdapter, kind: VaultOpenKind): Promise<void> {
+  appTransition = appTransition
     .catch(() => {})
-    .then(() => replaceSession(vault))
-  return sessionTransition
+    .then(() => replaceApp(vault, kind))
+  return appTransition
 }
 
 async function requestVaultSwitch(_kind: 'local' | 'opfs'): Promise<void> {
@@ -60,7 +60,7 @@ async function requestVaultSwitch(_kind: 'local' | 'opfs'): Promise<void> {
 }
 
 function showVaultGate(): void {
-  renderVaultGate(appRoot, (vault) => void queueSession(vault))
+  renderVaultGate(appRoot, (vault, kind) => void queueApp(vault, kind))
 }
 
 async function bootstrap(): Promise<void> {
@@ -71,8 +71,8 @@ async function bootstrap(): Promise<void> {
       : lastKind === 'opfs'
         ? await reopenManagedVault()
         : null
-    if (vault) {
-      await queueSession(vault)
+    if (vault && lastKind) {
+      await queueApp(vault, lastKind)
       return
     }
   } catch {

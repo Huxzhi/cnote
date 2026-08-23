@@ -13,19 +13,19 @@ import type { StorageLike } from '../workspace/model.ts'
 import { Setting, SettingNotice } from './controls.ts'
 import type { SettingsRegistry, SettingTab } from './registry.ts'
 import {
-  DEFAULT_INDEX_EXCLUDE_PATTERNS,
-  parseIndexExcludePatterns,
-} from '../vault/index/filters.ts'
+  DEFAULT_FILE_EXCLUDE_PATTERNS,
+  parseFileExcludePatterns,
+} from '../vault/config.ts'
 
 type CoreSection = 'appearance' | 'editor' | 'files' | 'hotkeys' | 'plugins'
 type SectionId = CoreSection | `plugin:${string}`
 
 export interface FileSettingsController {
-  exportDatabase(): Promise<void>
+  exportIndex(): Promise<void>
   isBackgroundFileScanningEnabled(): boolean
   setBackgroundFileScanning(enabled: boolean): void
-  getIndexExcludePatterns(): readonly string[]
-  setIndexExcludePatterns(patterns: readonly string[]): void
+  getFileExcludePatterns(): readonly string[]
+  setFileExcludePatterns(patterns: readonly string[]): void
 }
 
 export interface EditorSettingsController {
@@ -298,9 +298,9 @@ export class SettingsModal extends Modal {
   private renderFiles(): void {
     this.addHeading('文件', '控制当前浏览器设备如何维护文件索引和元数据。')
     new Setting(this.contentEl_)
-      .setName('导出数据库')
+      .setName('导出索引')
       .setDesc(
-        '将 path 与 metadata 数据增量导出到当前 Vault 的 .cnote/index/database。',
+        '将 path 与 metadata 数据增量导出到当前 Vault 的 .cnote/index。',
       )
       .addButton((button) =>
         button
@@ -309,7 +309,7 @@ export class SettingsModal extends Modal {
           .onClick(async () => {
             button.setDisabled(true).setButtonText('正在导出…')
             try {
-              await this.fileSettings.exportDatabase()
+              await this.fileSettings.exportIndex()
             } finally {
               button.setDisabled(false).setButtonText('导出到 .cnote')
             }
@@ -332,17 +332,17 @@ export class SettingsModal extends Modal {
       .setMessage(
         '后台扫描开关只保存在当前浏览器，不会写入 Vault 或同步到其他设备。',
       )
-    let excludeDraft = this.fileSettings.getIndexExcludePatterns().join('\n')
+    let excludeDraft = this.fileSettings.getFileExcludePatterns().join('\n')
     let excludeInput: HTMLTextAreaElement | null = null
     new Setting(this.contentEl_)
-      .setName('索引排除规则')
+      .setName('文件排除规则')
       .setDesc(
         '每行填写一个文件或目录名称，支持 * 和 ? 通配符。匹配路径中的任意一级名称后，该项及其后代不会进入文件索引和 metadata。应用后会重新校验索引；.cnote 始终排除。',
       )
       .addTextArea((text) => {
         excludeInput = text.inputEl
         text
-          .setPlaceholder(DEFAULT_INDEX_EXCLUDE_PATTERNS.join('\n'))
+          .setPlaceholder(DEFAULT_FILE_EXCLUDE_PATTERNS.join('\n'))
           .setValue(excludeDraft)
           .onChange((value) => {
             excludeDraft = value
@@ -353,27 +353,27 @@ export class SettingsModal extends Modal {
           .setButtonText('应用')
           .setCta()
           .onClick(() => {
-            const patterns = parseIndexExcludePatterns(excludeDraft)
+            const patterns = parseFileExcludePatterns(excludeDraft)
             excludeDraft = patterns.join('\n')
             if (excludeInput) excludeInput.value = excludeDraft
-            this.fileSettings.setIndexExcludePatterns(patterns)
+            this.fileSettings.setFileExcludePatterns(patterns)
           }),
       )
       .addButton((button) =>
         button
           .setButtonText('恢复默认')
           .onClick(() => {
-            excludeDraft = DEFAULT_INDEX_EXCLUDE_PATTERNS.join('\n')
+            excludeDraft = DEFAULT_FILE_EXCLUDE_PATTERNS.join('\n')
             if (excludeInput) excludeInput.value = excludeDraft
-            this.fileSettings.setIndexExcludePatterns(
-              DEFAULT_INDEX_EXCLUDE_PATTERNS,
+            this.fileSettings.setFileExcludePatterns(
+              DEFAULT_FILE_EXCLUDE_PATTERNS,
             )
           }),
       )
     new SettingNotice(this.contentEl_)
       .setTitle('Vault 基础设置')
       .setMessage(
-        '索引排除规则保存在 .cnote/settings.json，可随 Vault 在设备间共享。启动时会先读取该文件；规则在缓存恢复、完整扫描和增量更新中都会生效。',
+        '文件排除规则保存在 .cnote/settings.json，可随 Vault 在设备间共享。启动时会先读取该文件；规则会用于完整扫描和文件树更新。',
       )
   }
 

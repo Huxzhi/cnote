@@ -135,7 +135,8 @@ test('Plugin registration helper unregisters CM6 extensions on disable', async (
   }
 
   const workspace = new Workspace(new MemoryStorage())
-  const app = new App(workspace, new TestOpfsVault())
+  const app = new App(null, new TestOpfsVault())
+  await app.start({ workspace })
   const manager = new PluginManager(
     app,
     new MemoryStorage(),

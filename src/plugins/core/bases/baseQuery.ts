@@ -4,7 +4,7 @@ import type {
   CachedMarkdown,
   MetadataCache,
 } from '../../../metadata/metadataCache.ts'
-import { dirname } from '../../../vault/vault.ts'
+import { dirname } from '../../../vault/adapters/VaultAdapter.ts'
 
 export type BaseFilter =
   | string

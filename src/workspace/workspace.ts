@@ -4,7 +4,7 @@ import type { Menu } from '../components/Menu.ts'
 import type { ViewCachePolicy, ViewState } from '../components/View.ts'
 import { View } from '../components/View.ts'
 import { Events } from '../events.ts'
-import { basename, type VaultEntry } from '../vault/vault.ts'
+import { basename, type VaultEntry } from '../vault/adapters/VaultAdapter.ts'
 import {
   activateTab,
   activateWorkspaceState,
@@ -108,7 +108,7 @@ export class Workspace extends Events<WorkspaceEvents> {
     return this.appInstance
   }
 
-  /** App session 建立时注入；同一个 Workspace 不可跨 App 复用。 */
+  /** App 创建运行服务时注入；同一个 Workspace 不可跨 App 复用。 */
   attachApp(app: App): void {
     if (this.appInstance && this.appInstance !== app)
       throw new Error('Workspace 已挂载到其他 App')
@@ -378,7 +378,7 @@ export class Workspace extends Events<WorkspaceEvents> {
     this.commit(true, [])
   }
 
-  /** 当前已实例化的视图；用于 session 关闭前完成待处理的持久化工作。 */
+  /** 当前已实例化的视图；用于 App 关闭前完成待处理的持久化工作。 */
   listViewInstances(): View[] {
     return [...this.leaves.values()]
       .map((leaf) => leaf.view)
