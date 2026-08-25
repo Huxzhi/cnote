@@ -25,6 +25,7 @@ import {
   reorderTab,
   resizeSplit,
   saveState,
+  SIDEBAR_COLLAPSE_THRESHOLD,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
   splitTabs,
@@ -360,6 +361,21 @@ test('setActiveLeaf activates the tab, expands a collapsed sidebar, emits', () =
   assert.deepEqual(events, [second.id])
 })
 
+test('revealLeaf shows a sidebar leaf without stealing the active editor', () => {
+  const { ws } = makeWs()
+  const editorId = ws.createLeaf({ type: 'markdown', title: 'note' })
+  const editor = ws.getOrCreateRuntimeLeaf(editorId)
+  const leftTabs = findFirstTabs(ws.getRegionState('left').root)
+  const targetId = leftTabs.children[1].id
+  ws.getRegionState('left').collapsed = true
+
+  ws.revealLeaf(targetId)
+
+  assert.equal(findFirstTabs(ws.getRegionState('left').root).activeId, targetId)
+  assert.equal(ws.getRegionState('left').collapsed, false)
+  assert.equal(ws.activeLeaf, editor)
+})
+
 test('closeLeaf destroys the instance and removes the leaf; last leaf is a no-op', () => {
   const { ws } = makeWs()
   let destroyed = 0
@@ -653,13 +669,17 @@ test('WorkspaceLeaf exposes its view state and title through the tree', () => {
 test('WorkspaceLeaf persists view state without harvesting every view', () => {
   const { ws, storage } = makeWs()
   let leafRef
+  const changes = []
+  ws.on('layout-change', (change) => changes.push(change.parts))
   ws.registerView('markdown', (leaf) => {
     leafRef = leaf
     return makeView(leaf)
   })
   const id = ws.createLeaf({ type: 'markdown', title: 'a', state: { pos: 0 } })
   ws.getOrCreateViewInstance(id)
+  const changesBeforeViewData = changes.length
   leafRef.setViewData({ pos: 42 })
+  assert.equal(changes.length, changesBeforeViewData)
   const reloaded = new Workspace(storage)
   assert.deepEqual(reloaded.getLeafById(id).view.state, { pos: 42 })
 })
@@ -771,10 +791,16 @@ test('resizeSplitIn: persist=false re-renders without saving; persist=true saves
   assert.deepEqual(ws.getRegionState('main').root.sizes, [0.3, 0.7])
 })
 
-test('setSidebarWidth clamps; toggleSidebar flips; setRibbonItemHidden persists; setStatusBar is ephemeral', () => {
+test('setSidebarWidth clamps and collapses below the snap threshold', () => {
   const { ws, storage } = makeWs()
   ws.setSidebarWidth('left', 9999)
   assert.equal(ws.getRegionState('left').width, 600)
+  ws.setSidebarWidth('left', SIDEBAR_COLLAPSE_THRESHOLD)
+  assert.equal(ws.getRegionState('left').collapsed, true)
+  assert.equal(ws.getRegionState('left').width, 600)
+  ws.setSidebarWidth('left', 250)
+  assert.equal(ws.getRegionState('left').collapsed, false)
+  assert.equal(ws.getRegionState('left').width, 250)
   ws.toggleSidebar('right')
   assert.equal(ws.getRegionState('right').collapsed, true)
   ws.setRibbonItemHidden('workspaces', true)

@@ -130,13 +130,15 @@ export const darkTheme = EditorView.theme(
       // measures it via offsetHeight, keeping cursor mapping accurate.
       paddingBottom: '6px',
     },
+    '.cm-frontmatter-block, .cm-add-frontmatter-block': {
+      display: 'block',
+      paddingBottom: '16px',
+    },
     '.cm-frontmatter-widget': {
       background: 'var(--color-surface-raised)',
       border: '1px solid var(--color-border)',
       borderRadius: '6px',
-      // Bottom spacing as inner padding (not margin) so CM6's offsetHeight
-      // measures it, keeping cursor mapping accurate below the block.
-      padding: '10px 16px 16px',
+      padding: '10px 16px',
       display: 'block',
     },
     '.cm-frontmatter-row': {
@@ -203,7 +205,7 @@ export const darkTheme = EditorView.theme(
       color: 'var(--color-accent)',
     },
     '.cm-add-frontmatter-btn': {
-      marginBottom: '8px',
+      marginBottom: '0',
     },
     '.cm-list-bullet': {
       display: 'inline-flex',

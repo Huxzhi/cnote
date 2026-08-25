@@ -16,6 +16,7 @@ import type { Workspace } from './workspace/workspace.ts'
 export class FileManager {
   private readonly workspace: Workspace
   private readonly vaultSubscriptions = new Component()
+  private readonly pendingRenameDeletes = new Set<string>()
   private vault: Vault | null = null
 
   constructor(workspace: Workspace) {
@@ -38,6 +39,7 @@ export class FileManager {
 
   dispose(): void {
     this.vaultSubscriptions.unload()
+    this.pendingRenameDeletes.clear()
     this.vault = null
   }
 
@@ -52,7 +54,12 @@ export class FileManager {
   async renameEntry(source: VaultEntry, nextPath: string): Promise<VaultEntry> {
     const vault = this.requireVault()
     if (source.path === nextPath) return source
-    await vault.rename(source.path, nextPath)
+    this.beginRenameDeleteGuard(source.path)
+    try {
+      await vault.rename(source.path, nextPath)
+    } finally {
+      this.endRenameDeleteGuard(source.path)
+    }
     return { ...source, name: basename(nextPath), path: nextPath }
   }
 
@@ -92,6 +99,12 @@ export class FileManager {
   }
 
   private closeDeletedLeaves(path: string): void {
+    // FileSystemObserver may echo an app-initiated rename as delete(oldPath)
+    // after the canonical rename event. That old-path deletion must not turn
+    // the already migrated leaf into an Untitled placeholder.
+    if ([...this.pendingRenameDeletes].some((oldPath) =>
+      matchesPathOrDescendant(path, oldPath)
+    )) return
     for (const leaf of this.workspace.listLeaves()) {
       const leafPath = filePathOf(leaf.view)
       if (leafPath && matchesPathOrDescendant(leafPath, path)) {
@@ -106,6 +119,14 @@ export class FileManager {
         }
       }
     }
+  }
+
+  private beginRenameDeleteGuard(oldPath: string): void {
+    this.pendingRenameDeletes.add(oldPath)
+  }
+
+  private endRenameDeleteGuard(oldPath: string): void {
+    this.pendingRenameDeletes.delete(oldPath)
   }
 }
 

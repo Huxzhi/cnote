@@ -34,8 +34,11 @@ class FrontmatterWidget extends WidgetType {
   }
 
   toDOM(view: EditorView): HTMLElement {
+    const block = document.createElement('div')
+    block.className = 'cm-frontmatter-block'
     const wrapper = document.createElement('div')
     wrapper.className = 'cm-frontmatter-widget'
+    block.appendChild(wrapper)
 
     const fields: Array<{ keyInput: HTMLInputElement; valueInput: HTMLInputElement; isArray: boolean }> = []
 
@@ -106,7 +109,7 @@ class FrontmatterWidget extends WidgetType {
       )
     }
 
-    return wrapper
+    return block
   }
 }
 
@@ -114,6 +117,8 @@ class AddFrontmatterWidget extends WidgetType {
   eq() { return true }
 
   toDOM(view: EditorView): HTMLElement {
+    const block = document.createElement('div')
+    block.className = 'cm-add-frontmatter-block'
     const btn = document.createElement('button')
     btn.className = 'cm-frontmatter-add-btn cm-add-frontmatter-btn'
     btn.textContent = '+ Add property'
@@ -125,7 +130,8 @@ class AddFrontmatterWidget extends WidgetType {
         selection: EditorSelection.cursor(insert.length),
       })
     })
-    return btn
+    block.appendChild(btn)
+    return block
   }
 }
 

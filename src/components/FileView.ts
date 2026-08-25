@@ -63,6 +63,7 @@ export abstract class FileView extends ItemView {
     this.stopWatchingFile?.()
     this.stopWatchingFile = null
     this.file = file
+    this.onFilePathChanged(file)
     this.updateNavigationButtons()
     if (file !== null) {
       this.stopWatchingFile = this.app.vault.watchFile(file)
@@ -80,6 +81,8 @@ export abstract class FileView extends ItemView {
   protected onUnloadFile(_file: string): void | Promise<void> {}
 
   protected onFileError(_message: string): void {}
+
+  protected onFilePathChanged(_file: string | null): void {}
 
   override onClose(): void {
     this.loadVersion++
@@ -111,9 +114,15 @@ export abstract class FileView extends ItemView {
       }
       current = current === '' ? part : `${current}/${part}`
       if (index === parts.length - 1) {
-        const file = document.createElement('span')
-        file.className = 'file-view-navigation__filename'
+        const file = document.createElement('button')
+        file.type = 'button'
+        file.className =
+          'file-view-navigation__folder file-view-navigation__filename'
         file.textContent = part
+        file.title = `在文件浏览器中显示 ${path}`
+        file.addEventListener('click', () => {
+          this.app.workspace.revealFile(path)
+        })
         this.pathEl.appendChild(file)
         return
       }

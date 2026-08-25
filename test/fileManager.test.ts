@@ -82,6 +82,29 @@ test('FileManager coordinates create, rename, and remove through Vault', async (
   vault.dispose()
 })
 
+test('FileManager ignores an observed old-path delete echoed during rename', async () => {
+  const workspace = new Workspace(new MemoryStorage())
+  const manager = new FileManager(workspace)
+  const adapter = new TestOpfsVault({ 'notes/a.md': '# A' })
+  const vault = new Vault(adapter)
+  await vault.initialize()
+  manager.setVault(vault)
+  const leaf = await workspace.openFile('notes/a.md')
+  adapter.echoObservedDeleteDuringNextRename()
+
+  await manager.renameEntry(
+    { kind: 'file', name: 'a.md', path: 'notes/a.md' },
+    'notes/b.md',
+  )
+  assert.deepEqual(leaf.getViewState(), {
+    type: 'markdown',
+    title: 'b.md',
+    state: { path: 'notes/b.md' },
+  })
+  manager.dispose()
+  vault.dispose()
+})
+
 test('Workspace opens a dropped file at an explicit target', async () => {
   const workspace = new Workspace(new MemoryStorage())
   workspace.registerFileViewType('pdf', 'pdf')

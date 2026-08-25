@@ -19,6 +19,14 @@ import {
 import { scanFileTree } from './scanFileTree.ts'
 
 const SCAN_CONCURRENCY = 8
+const RENAME_ECHO_WINDOW_MS = 2_000
+
+interface RenameGuard {
+  oldPath: string
+  newPath: string
+  active: boolean
+  expiresAt: number
+}
 
 export interface VaultFileNode extends VaultTreeEntry {
   readonly kind: 'file'
@@ -49,6 +57,7 @@ export class Vault extends Events<VaultEvents> {
   private backgroundScanning = true
   private excludePatterns: string[] = [...DEFAULT_FILE_EXCLUDE_PATTERNS]
   private pathFilter = createVaultPathFilter(this.excludePatterns)
+  private renameGuards: RenameGuard[] = []
   private initialized = false
   private disposed = false
 
@@ -107,6 +116,7 @@ export class Vault extends Events<VaultEvents> {
     this.fileMap.clear()
     this.root.children = []
     this.fileMap.set('', this.root)
+    this.renameGuards = []
     this.initialized = false
   }
 
@@ -230,8 +240,27 @@ export class Vault extends Events<VaultEvents> {
   }
 
   async rename(oldPath: string, newPath: string): Promise<void> {
-    await this.adapter.rename(oldPath, newPath)
-    if (this.initialized) await this.rebuild()
+    const guard: RenameGuard = {
+      oldPath,
+      newPath,
+      active: true,
+      expiresAt: Number.POSITIVE_INFINITY,
+    }
+    this.renameGuards.push(guard)
+    try {
+      await this.adapter.rename(oldPath, newPath)
+      if (this.initialized) await this.rebuild()
+    } catch (error) {
+      this.renameGuards = this.renameGuards.filter((value) => value !== guard)
+      throw error
+    }
+    guard.active = false
+    guard.expiresAt = Date.now() + RENAME_ECHO_WINDOW_MS
+    if (
+      !this.disposed &&
+      (this.isPathVisible(oldPath) || this.isPathVisible(newPath))
+    )
+      this.trigger('rename', oldPath, newPath)
   }
 
   async remove(path: string): Promise<void> {
@@ -243,12 +272,14 @@ export class Vault extends Events<VaultEvents> {
     type: 'create' | 'modify' | 'delete',
     path: string,
   ): void {
+    if (this.isRenameChangeEcho(type, path)) return
     const rebuild = this.rebuild()
     if (!this.disposed && this.isPathVisible(path)) this.trigger(type, path)
     void rebuild.catch(() => {})
   }
 
   private handleRename(oldPath: string, newPath: string): void {
+    if (this.isRenameEcho(oldPath, newPath)) return
     const rebuild = this.rebuild()
     if (
       !this.disposed &&
@@ -259,9 +290,37 @@ export class Vault extends Events<VaultEvents> {
   }
 
   private handleRescan(): void {
+    this.pruneRenameGuards()
+    if (this.renameGuards.some((guard) => guard.active)) return
     const rebuild = this.rebuild()
     if (!this.disposed) this.trigger('rescan')
     void rebuild.catch(() => {})
+  }
+
+  private isRenameChangeEcho(
+    type: 'create' | 'modify' | 'delete',
+    path: string,
+  ): boolean {
+    this.pruneRenameGuards()
+    return this.renameGuards.some((guard) => {
+      if (!guard.active) return false
+      if (type === 'delete') return isSameOrChildPath(path, guard.oldPath)
+      return isSameOrChildPath(path, guard.newPath)
+    })
+  }
+
+  private isRenameEcho(oldPath: string, newPath: string): boolean {
+    this.pruneRenameGuards()
+    return this.renameGuards.some(
+      (guard) => guard.oldPath === oldPath && guard.newPath === newPath,
+    )
+  }
+
+  private pruneRenameGuards(): void {
+    const now = Date.now()
+    this.renameGuards = this.renameGuards.filter(
+      (guard) => guard.active || guard.expiresAt > now,
+    )
   }
 
   private async readFileTree(): Promise<void> {
@@ -276,8 +335,13 @@ export class Vault extends Events<VaultEvents> {
           onDirectory: () => {},
         })
     if (this.disposed) return
-    this.rebuildFileMap(batches.flatMap((batch) => batch.entries))
-    this.trigger('structure-change', [''])
+    const entries = batches.flatMap((batch) => batch.entries)
+    const changes = detectTreeChanges(this.fileMap, entries)
+    this.rebuildFileMap(entries)
+    if (changes.directories.length > 0)
+      this.trigger('structure-change', changes.directories)
+    if (changes.entries.length > 0)
+      this.trigger('entry-change', changes.entries)
     this.trigger('resolved')
   }
 
@@ -316,4 +380,43 @@ export class Vault extends Events<VaultEvents> {
 function compareNodes(left: VaultNode, right: VaultNode): number {
   if (left.kind !== right.kind) return left.kind === 'folder' ? -1 : 1
   return left.name.localeCompare(right.name)
+}
+
+function isSameOrChildPath(path: string, parentPath: string): boolean {
+  return path === parentPath || path.startsWith(`${parentPath}/`)
+}
+
+function detectTreeChanges(
+  current: ReadonlyMap<string, VaultNode>,
+  entries: readonly ScannedVaultEntry[],
+): { directories: string[]; entries: string[] } {
+  const next = new Map(entries.map((entry) => [entry.path, entry]))
+  const directories = new Set<string>()
+  const changedEntries: string[] = []
+
+  for (const entry of entries) {
+    const previous = current.get(entry.path)
+    if (!previous || previous.kind !== entry.kind) {
+      directories.add(dirname(entry.path))
+      continue
+    }
+    if (!sameFileStat(previous.stat, entry.stat))
+      changedEntries.push(entry.path)
+  }
+
+  for (const [path] of current) {
+    if (path !== '' && !next.has(path)) directories.add(dirname(path))
+  }
+
+  return {
+    directories: [...directories].sort(),
+    entries: changedEntries.sort(),
+  }
+}
+
+function sameFileStat(left: FileStat, right: FileStat): boolean {
+  return left.kind === right.kind &&
+    left.mtime === right.mtime &&
+    left.size === right.size &&
+    left.sourceRevision === right.sourceRevision
 }

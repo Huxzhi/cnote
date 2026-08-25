@@ -33,6 +33,7 @@ import type {
   MarkdownEditorExtensionRegistry,
 } from './cm6/extensionRegistry.ts'
 import { refreshMarkdownEditorExtensions } from './cm6/extensionRegistry.ts'
+import { MarkdownFileTitle } from './MarkdownFileTitle.ts'
 
 /** Markdown 文本文件视图：TextFileView 负责文件读写，CM6 负责编辑。 */
 export class MarkdownView extends TextFileView {
@@ -45,6 +46,7 @@ export class MarkdownView extends TextFileView {
   private readonly registeredExtensions = new Compartment()
   private readonly extensionRegistry: MarkdownEditorExtensionRegistry
   private readonly unwatchExtensions: () => void
+  private readonly fileTitle: MarkdownFileTitle
   private mainExtensionContext: MarkdownEditorExtensionContext | null = null
 
   constructor(
@@ -59,6 +61,17 @@ export class MarkdownView extends TextFileView {
     scrollEl.className = 'markdown-view__scroll'
     this.contentEl.before(scrollEl)
     scrollEl.appendChild(this.contentEl)
+    this.fileTitle = new MarkdownFileTitle(this.contentEl, {
+      getPath: () => this.file,
+      save: () => this.save(),
+      isDirty: () => this.isDirty(),
+      rename: async (path, nextPath) => {
+        const entry = this.app.vault.getEntry(path)
+        if (!entry || entry.kind !== 'file')
+          throw new Error(`文件不存在：${path}`)
+        await this.app.fileManager.renameEntry(entry, nextPath)
+      },
+    })
     this.contentEl.className = 'workspace-view-content markdown-editor'
     this.messageEl = document.createElement('div')
     this.messageEl.className = 'markdown-editor__message'
@@ -113,6 +126,10 @@ export class MarkdownView extends TextFileView {
 
   protected override beforeSave(file: string): void {
     if (this.cm) applyManagedFrontmatter(this.cm, file)
+  }
+
+  protected override onFilePathChanged(file: string | null): void {
+    this.fileTitle.setPath(file)
   }
 
   protected setViewData(data: string, clear: boolean): void {
@@ -244,6 +261,7 @@ export class MarkdownView extends TextFileView {
   override onClose(): void {
     this.unwatchMetadata.forEach((unwatch) => unwatch())
     this.unwatchExtensions()
+    this.fileTitle.destroy()
     super.onClose()
     this.cm?.destroy()
     this.cm = null

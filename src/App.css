@@ -765,33 +765,19 @@ button.calendar-view__day-item:hover {
   flex-shrink: 0;
 }
 
+.file-tree__folder-icon {
+  width: 14px;
+  height: 18px;
+  display: grid;
+  flex: 0 0 14px;
+  place-items: center;
+  color: inherit;
+  pointer-events: none;
+}
+
 .file-tree__name {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.file-tree__row-actions {
-  margin-left: auto;
-  display: none;
-  gap: 2px;
-}
-
-.file-tree__row:hover .file-tree__row-actions {
-  display: flex;
-}
-
-.file-tree__row-actions button {
-  border: none;
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  padding: 1px;
-  display: flex;
-  align-items: center;
-}
-
-.file-tree__row-actions button:hover {
-  color: var(--color-text);
 }
 
 .file-tree__input-row {

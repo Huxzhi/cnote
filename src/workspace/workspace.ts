@@ -27,6 +27,7 @@ import {
   reorderTab,
   resizeSplit,
   saveState,
+  SIDEBAR_COLLAPSE_THRESHOLD,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
   splitTabs,
@@ -536,6 +537,28 @@ export class Workspace extends Events<WorkspaceEvents> {
     this.triggerActiveLeafChange()
   }
 
+  /**
+   * 显示 Leaf 所在的标签页并展开侧栏，但不改变全局 activeLeaf。
+   * 供文件树等辅助视图响应“显示位置”请求时使用。
+   */
+  revealLeaf(leafId: string): void {
+    const kind = this.findLeafRegion(leafId)
+    if (!kind) return
+    const ws = getActiveWorkspace(this.root)
+    const owner = findLeafOwner(ws[kind].root, leafId)
+    if (!owner) return
+    const wasCollapsed = kind !== 'main' && ws[kind].collapsed
+    if (owner.activeId === leafId && !wasCollapsed) return
+    ws[kind].root = activateTab(ws[kind].root, owner.id, leafId)
+    const parts: LayoutPart[] = [kind]
+    if (kind !== 'main' && ws[kind].collapsed) {
+      ws[kind].collapsed = false
+      parts.push(kind === 'left' ? 'ribbon' : 'main')
+    }
+    this.lastActiveTabs[kind] = owner.id
+    this.commit(true, parts)
+  }
+
   closeLeaf(leafId: string): void {
     const kind = this.findLeafRegion(leafId)
     if (!kind) return
@@ -608,7 +631,10 @@ export class Workspace extends Events<WorkspaceEvents> {
     if (!kind) return
     const ws = getActiveWorkspace(this.root)
     ws[kind].root = updateLeaf(ws[kind].root, leafId, { state })
-    this.commit(true, [kind])
+    // View 内部状态不属于布局变化。插件已经自行更新 DOM，这里只持久化，
+    // 不发送 layout-change，也不让 Workspace 介入 Leaf 内部的渲染。
+    ws.mtime = Date.now()
+    saveState(this.storage, this.root)
   }
 
   // ----- 状态访问（视图层使用）-----
@@ -838,12 +864,19 @@ export class Workspace extends Events<WorkspaceEvents> {
   }
 
   setSidebarWidth(kind: SidebarKind, width: number): void {
-    getActiveWorkspace(this.root)[kind].width = clamp(
-      width,
-      SIDEBAR_MIN_WIDTH,
-      SIDEBAR_MAX_WIDTH,
-    )
-    this.commit(true, [kind])
+    const region = getActiveWorkspace(this.root)[kind]
+    const wasCollapsed = region.collapsed
+    if (width <= SIDEBAR_COLLAPSE_THRESHOLD) {
+      // 保留最后一次可见宽度，重新展开时恢复，而不是从 0px 开始。
+      region.collapsed = true
+    } else {
+      region.width = clamp(width, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)
+      region.collapsed = false
+    }
+    const parts: LayoutPart[] = [kind]
+    if (region.collapsed !== wasCollapsed)
+      parts.push(kind === 'left' ? 'ribbon' : 'main')
+    this.commit(true, parts)
   }
 
   toggleSidebar(kind: SidebarKind): void {

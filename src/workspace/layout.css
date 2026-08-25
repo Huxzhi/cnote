@@ -343,6 +343,55 @@ body {
   white-space: nowrap;
 }
 
+.markdown-file-title {
+  flex: 0 0 auto;
+  width: min(100%, var(--markdown-content-width, 864px));
+  min-width: 0;
+  box-sizing: border-box;
+  margin-inline: auto;
+  padding: 12px 32px 6px;
+}
+
+.markdown-file-title__name,
+.markdown-file-title__input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--workspace-control-radius);
+  color: var(--color-text);
+  background: transparent;
+  font: inherit;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+}
+
+.markdown-file-title__name[hidden],
+.markdown-file-title__input[hidden] {
+  display: none;
+}
+
+.markdown-file-title__name {
+  overflow: hidden;
+  cursor: text;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.markdown-file-title__name:hover {
+  background: var(--color-surface-hover);
+}
+
+.markdown-file-title__input {
+  border-color: var(--color-accent);
+  outline: none;
+}
+
 .pane-tabs__drop-overlay {
   position: absolute;
   display: none;
@@ -384,6 +433,15 @@ body {
 /* 拖宽过程中禁用过渡，宽度即时跟手 */
 .workspace-region--resizing {
   transition: none;
+}
+
+/* 拖到折叠阈值后立即吸附隐藏；指针松开时再持久化 collapsed。 */
+.workspace-region--collapse-preview {
+  width: 0 !important;
+}
+
+.workspace-region--collapse-preview .workspace-region__body {
+  display: none;
 }
 
 /* 折叠动画期间侧栏内容保持原宽，被 overflow:hidden 裁切而不是被压扁 */

@@ -16,6 +16,7 @@ import { Menu } from '../../../components/Menu.ts'
 import { canMoveEntry } from '../../../fileManager.ts'
 import type { VaultEntry } from '../../../vault/adapters/VaultAdapter.ts'
 import { dirname, isValidName, joinPath } from '../../../vault/adapters/VaultAdapter.ts'
+import type { VaultFolderNode } from '../../../vault/vault.ts'
 import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
 import {
   setDraggedVaultEntry,
@@ -26,6 +27,13 @@ type Editing =
   | { mode: 'rename'; entry: VaultEntry }
   | null
 
+interface FolderElements {
+  row: HTMLElement
+  icon: HTMLElement
+  children: HTMLElement
+  rendered: boolean
+}
+
 function icon(node: IconNode): SVGElement {
   const el = createLucideElement(node)
   el.setAttribute('width', '14')
@@ -33,8 +41,12 @@ function icon(node: IconNode): SVGElement {
   return el
 }
 
-// 文件树视图直接读取 Vault 的 fileMap；这里只保留展开、选中、编辑等 UI 状态。
+// 文件树从 Vault.root 开始沿 children 渲染；视图只持久化展开路径等 UI 状态。
 export class FileTreeView extends ItemView {
+  private readonly expandedPaths = new Set<string>()
+  private renderTree: (() => void) | null = null
+  private revealTree: ((path: string) => Promise<void>) | null = null
+
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
     const app = this.app
@@ -42,17 +54,34 @@ export class FileTreeView extends ItemView {
     const el = this.contentEl
     const dragManager = app.dragManager
 
-    const expanded = new Set<string>()
+    const expanded = this.expandedPaths
     let selectedPath: string | null = null
     let editing: Editing = null
     let errorText = ''
     let renderQueued = false
+    const rowsByPath = new Map<string, HTMLElement>()
+    const foldersByPath = new Map<string, FolderElements>()
+
+    function persistExpandedPaths(): void {
+      leaf.setViewData({ expanded: [...expanded].sort() })
+    }
+
+    function reconcileExpandedPaths(): void {
+      let changed = false
+      for (const path of [...expanded]) {
+        if (app.vault.getEntry(path)?.kind === 'folder') continue
+        expanded.delete(path)
+        changed = true
+      }
+      if (changed) persistExpandedPaths()
+    }
 
     function scheduleRender(): void {
       if (renderQueued) return
       renderQueued = true
       queueMicrotask(() => {
         renderQueued = false
+        reconcileExpandedPaths()
         render()
       })
     }
@@ -61,13 +90,6 @@ export class FileTreeView extends ItemView {
       'structure-change',
       scheduleRender,
     )
-
-    async function listDir(dir: string): Promise<void> {
-      const vault = app.vault
-      await vault.whenReady()
-      // Reading the directory is deliberately side-effect free: Vault owns it.
-      vault.getChildren(dir)
-    }
 
     async function refreshAll(force = false): Promise<void> {
       const vault = app.vault
@@ -80,6 +102,8 @@ export class FileTreeView extends ItemView {
     function afterMutation(): void {
       errorText = ''
       editing = null
+      reconcileExpandedPaths()
+      persistExpandedPaths()
       render()
     }
 
@@ -98,8 +122,9 @@ export class FileTreeView extends ItemView {
     ): void {
       editing = { mode, dir }
       errorText = ''
-      expanded.add(dir)
-      void ensureListed(dir).then(render)
+      if (dir) expanded.add(dir)
+      persistExpandedPaths()
+      render()
     }
 
     const toolbarEl = buildToolbar()
@@ -168,30 +193,31 @@ export class FileTreeView extends ItemView {
       return bar
     }
 
-    async function ensureListed(dir: string): Promise<void> {
-      await listDir(dir).catch(() => {})
-    }
-
-    async function revealPath(path: string): Promise<void> {
-      const parts = path.split('/').filter(Boolean)
-      let parent = ''
-      await ensureListed(parent)
-      for (const part of parts) {
-        const current = joinPath(parent, part)
-        expanded.add(current)
-        await ensureListed(current)
-        parent = current
+    async function revealTreePath(path: string): Promise<void> {
+      await app.vault.whenReady()
+      const entry = app.vault.getEntry(path)
+      if (!entry) return
+      const parents: string[] = []
+      let parent = entry.parent
+      while (parent && parent.path !== '') {
+        expanded.add(parent.path)
+        parents.push(parent.path)
+        parent = parent.parent
       }
-      if (app.vault.getEntry(path)) selectedPath = path
-      render()
+      for (const parentPath of parents.reverse()) {
+        updateFolder(parentPath, true)
+      }
+      if (entry.kind === 'folder') updateFolder(entry.path, true)
+      selectPath(path)
+      persistExpandedPaths()
       queueMicrotask(() => {
-        const row = [...el.querySelectorAll<HTMLElement>('.file-tree__row')]
-          .find((candidate) => candidate.dataset.path === path)
-        row?.scrollIntoView({ block: 'nearest' })
+        rowsByPath.get(path)?.scrollIntoView({ block: 'nearest' })
       })
     }
 
     function renderList(): void {
+      rowsByPath.clear()
+      foldersByPath.clear()
       const fragment = document.createDocumentFragment()
       if (errorText) {
         const err = document.createElement('div')
@@ -202,32 +228,96 @@ export class FileTreeView extends ItemView {
       if (editing && editing.mode !== 'rename' && editing.dir === '') {
         fragment.appendChild(buildInputRow(0))
       }
-      appendDir(fragment, '', 0)
+      appendDir(fragment, app.vault.root, 0)
       listEl.replaceChildren(fragment)
     }
 
     function appendDir(
       list: DocumentFragment | HTMLElement,
-      dir: string,
+      folder: VaultFolderNode,
       depth: number,
     ): void {
-      for (const entry of app.vault.getChildren(dir)) {
+      for (const entry of folder.children) {
         if (editing?.mode === 'rename' && editing.entry.path === entry.path) {
           list.appendChild(buildInputRow(depth, entry))
           continue
         }
-        list.appendChild(buildRow(entry, depth))
-        if (entry.kind === 'folder') {
-          if (
-            editing &&
-            editing.mode !== 'rename' &&
-            editing.dir === entry.path
-          ) {
-            list.appendChild(buildInputRow(depth + 1))
-          }
-          if (expanded.has(entry.path)) appendDir(list, entry.path, depth + 1)
-        }
+        if (entry.kind === 'folder') list.appendChild(buildFolder(entry, depth))
+        else list.appendChild(buildRow(entry, depth))
       }
+    }
+
+    function toggleFolder(path: string): void {
+      updateFolder(path, !expanded.has(path))
+      persistExpandedPaths()
+    }
+
+    function updateFolder(path: string, open: boolean): void {
+      const folder = app.vault.getEntry(path)
+      const elements = foldersByPath.get(path)
+      if (!elements || folder?.kind !== 'folder') return
+      if (open) expanded.add(path)
+      else expanded.delete(path)
+      elements.icon.replaceChildren(icon(open ? ChevronDown : ChevronRight))
+      if (open && !elements.rendered) {
+        appendFolderContents(elements.children, folder)
+        elements.rendered = true
+      }
+      elements.children.hidden = !open
+    }
+
+    function appendFolderContents(
+      container: HTMLElement,
+      folder: VaultFolderNode,
+    ): void {
+      const depth = Number(container.dataset.depth ?? '0')
+      if (
+        editing &&
+        editing.mode !== 'rename' &&
+        editing.dir === folder.path
+      ) {
+        container.appendChild(buildInputRow(depth))
+      }
+      appendDir(container, folder, depth)
+    }
+
+    function buildFolder(entry: VaultFolderNode, depth: number): HTMLElement {
+      const group = document.createElement('div')
+      group.className = 'file-tree__folder'
+      group.dataset.path = entry.path
+      const row = buildRow(entry, depth)
+      const folderIcon = row.querySelector<HTMLElement>(
+        '.file-tree__folder-icon',
+      )!
+      const children = document.createElement('div')
+      children.className = 'file-tree__children'
+      children.dataset.depth = String(depth + 1)
+      const open = expanded.has(entry.path)
+      const elements: FolderElements = {
+        row,
+        icon: folderIcon,
+        children,
+        rendered: false,
+      }
+      foldersByPath.set(entry.path, elements)
+      group.append(row, children)
+      if (open) {
+        appendFolderContents(children, entry)
+        elements.rendered = true
+      }
+      children.hidden = !open
+      return group
+    }
+
+    function selectPath(path: string): void {
+      if (selectedPath === path) return
+      if (selectedPath) {
+        rowsByPath.get(selectedPath)?.classList.remove(
+          'file-tree__row--selected',
+        )
+      }
+      selectedPath = path
+      rowsByPath.get(path)?.classList.add('file-tree__row--selected')
     }
 
     function buildRow(entry: VaultEntry, depth: number): HTMLElement {
@@ -240,11 +330,16 @@ export class FileTreeView extends ItemView {
       )
       row.style.paddingLeft = `${8 + depth * 14}px`
       row.draggable = true
+      rowsByPath.set(entry.path, row)
 
       if (entry.kind === 'folder') {
-        row.appendChild(
+        const folderIcon = document.createElement('span')
+        folderIcon.className = 'file-tree__folder-icon'
+        folderIcon.setAttribute('aria-hidden', 'true')
+        folderIcon.appendChild(
           icon(expanded.has(entry.path) ? ChevronDown : ChevronRight),
         )
+        row.appendChild(folderIcon)
       } else {
         const spacer = document.createElement('span')
         spacer.className = 'file-tree__spacer'
@@ -256,47 +351,17 @@ export class FileTreeView extends ItemView {
       name.textContent = entry.name
       row.appendChild(name)
 
-      const actions = document.createElement('span')
-      actions.className = 'file-tree__row-actions'
-      const renameBtn = document.createElement('button')
-      renameBtn.type = 'button'
-      renameBtn.title = '重命名'
-      renameBtn.appendChild(icon(Pencil))
-      renameBtn.addEventListener('click', (e) => {
-        e.stopPropagation()
-        editing = { mode: 'rename', entry }
-        errorText = ''
-        render()
-      })
-      const deleteBtn = document.createElement('button')
-      deleteBtn.type = 'button'
-      deleteBtn.title = '删除'
-      deleteBtn.appendChild(icon(Trash2))
-      deleteBtn.addEventListener('click', (e) => {
-        e.stopPropagation()
-        void handleDelete(entry)
-      })
-      actions.append(renameBtn, deleteBtn)
-      row.appendChild(actions)
-
       row.addEventListener('click', () => {
-        selectedPath = entry.path
+        selectPath(entry.path)
         if (entry.kind === 'folder') {
-          if (expanded.has(entry.path)) {
-            expanded.delete(entry.path)
-            render()
-          } else {
-            expanded.add(entry.path)
-            void ensureListed(entry.path).then(render)
-          }
+          toggleFolder(entry.path)
         } else {
-          render()
           app.openFile(entry.path)
         }
       })
       row.addEventListener('contextmenu', (event) => {
         event.stopPropagation()
-        selectedPath = entry.path
+        selectPath(entry.path)
         const dir = entry.kind === 'folder'
           ? entry.path
           : dirname(entry.path)
@@ -379,7 +444,8 @@ export class FileTreeView extends ItemView {
         if (source.kind === 'folder') {
           expanded.clear()
         }
-        expanded.add(targetDir)
+        if (targetDir) expanded.add(targetDir)
+        persistExpandedPaths()
         await refreshAll()
       } catch (err) {
         errorText = err instanceof Error ? err.message : String(err)
@@ -484,18 +550,41 @@ export class FileTreeView extends ItemView {
       }
     }
 
+    this.renderTree = render
+    this.revealTree = revealTreePath
     render()
     void refreshAll()
 
     this.register(() => stopVaultEvents())
     this.register(unregisterListDrop)
-    this.register(
-      app.workspace.on('file-reveal', (path) => void revealPath(path)),
-    )
   }
 
   getViewType(): string {
     return 'file-tree'
   }
 
+  override setState(state: unknown): void {
+    this.expandedPaths.clear()
+    if (isRecord(state) && Array.isArray(state.expanded)) {
+      for (const path of state.expanded.slice(0, 5_000)) {
+        if (typeof path !== 'string' || !path) continue
+        if (this.app.vault.getEntry(path)?.kind === 'folder')
+          this.expandedPaths.add(path)
+      }
+    }
+    this.renderTree?.()
+  }
+
+  override getState(): unknown {
+    return { expanded: [...this.expandedPaths].sort() }
+  }
+
+  revealPath(path: string): Promise<void> {
+    return this.revealTree?.(path) ?? Promise.resolve()
+  }
+
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

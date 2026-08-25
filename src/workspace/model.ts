@@ -318,6 +318,8 @@ export interface StorageLike {
 }
 
 export const STORAGE_KEY = 'cnote:workspace'
+/** 拖拽到该宽度以下时，侧栏吸附为折叠状态。 */
+export const SIDEBAR_COLLAPSE_THRESHOLD = 160
 export const SIDEBAR_MIN_WIDTH = 200
 export const SIDEBAR_MAX_WIDTH = 600
 export const DEFAULT_WORKSPACE_NAME = 'default'

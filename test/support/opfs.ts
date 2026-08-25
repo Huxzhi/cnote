@@ -109,6 +109,7 @@ export class FakeDirectoryHandle {
 /** Exercises the production OpfsVault against deterministic fake OPFS handles. */
 export class TestOpfsVault extends OpfsVault {
   readonly testRoot: FakeDirectoryHandle
+  private echoDeleteDuringRename = false
 
   constructor(
     seed: Record<string, string | Uint8Array> = {},
@@ -118,6 +119,22 @@ export class TestOpfsVault extends OpfsVault {
     seedRoot(root, seed)
     super(root as unknown as FileSystemDirectoryHandle, cacheKey)
     this.testRoot = root
+  }
+
+  emitObservedDelete(path: string): void {
+    this.publishObservedChanges([{ type: 'delete', path }])
+  }
+
+  echoObservedDeleteDuringNextRename(): void {
+    this.echoDeleteDuringRename = true
+  }
+
+  override async rename(oldPath: string, newPath: string): Promise<void> {
+    if (this.echoDeleteDuringRename) {
+      this.echoDeleteDuringRename = false
+      this.emitObservedDelete(oldPath)
+    }
+    await super.rename(oldPath, newPath)
   }
 }
 

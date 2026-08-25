@@ -13,10 +13,33 @@ export class FileExplorerPlugin extends Plugin {
   onload(): void {
     this.registerView('file-tree', (leaf) => new FileTreeView(leaf))
 
-    // 左侧栏没有文件树 leaf 时补一个
+    this.ensureFileTreeLeaf()
+    this.register(
+      this.app.workspace.on('file-reveal', (path) => {
+        void this.revealPath(path)
+      }),
+    )
+  }
+
+  private ensureFileTreeLeaf(): string {
     const ws = this.app.workspace
-    if (!ws.listLeaves().some((l) => l.view.type === 'file-tree')) {
-      ws.createLeaf({ type: 'file-tree', title: '文件' }, { region: 'left' })
-    }
+    const existing = ws.listLeaves().find((leaf) =>
+      leaf.view.type === 'file-tree'
+    )
+    return existing?.id ?? ws.createLeaf(
+      { type: 'file-tree', title: '文件' },
+      { region: 'left' },
+    )
+  }
+
+  private async revealPath(path: string): Promise<void> {
+    const ws = this.app.workspace
+    const id = this.ensureFileTreeLeaf()
+    const leaf = ws.getOrCreateRuntimeLeaf(id)
+    if (!leaf) return
+    // 只显示辅助 Leaf，不改变当前编辑器的 activeLeaf。
+    leaf.reveal()
+    const view = ws.getOrCreateViewInstance(id)
+    if (view instanceof FileTreeView) await view.revealPath(path)
   }
 }

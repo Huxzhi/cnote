@@ -76,3 +76,28 @@ test('Vault refreshes its own fileMap and applies visible-path rules', async () 
   assert.ok(vault.getEntry('node_modules/pkg/index.js'))
   vault.dispose()
 })
+
+test('Vault emits structural and entry changes only when the scanned tree differs', async () => {
+  const adapter = new TestOpfsVault({ 'notes/a.md': '# A' })
+  const vault = new Vault(adapter)
+  await vault.initialize()
+  const structureChanges: string[][] = []
+  const entryChanges: string[][] = []
+  vault.on('structure-change', (paths) => structureChanges.push([...paths]))
+  vault.on('entry-change', (paths) => entryChanges.push([...paths]))
+
+  await vault.rebuild()
+  assert.deepEqual(structureChanges, [])
+  assert.deepEqual(entryChanges, [])
+
+  await vault.write('notes/a.md', '# Updated')
+  await vault.whenSettled()
+  assert.deepEqual(structureChanges, [])
+  assert.deepEqual(entryChanges, [['notes/a.md']])
+
+  await vault.write('notes/b.md', '# B')
+  await vault.whenSettled()
+  assert.deepEqual(structureChanges, [['notes']])
+  assert.deepEqual(entryChanges, [['notes/a.md']])
+  vault.dispose()
+})

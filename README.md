@@ -155,6 +155,8 @@ navigator.storage.getDirectory()
 
 `Vault.fileMap` 是“本次扫描确认 Vault 中存在哪些路径”的结构化真相。根目录以空路径 `''` 存在，`vault.root === vault.fileMap.get('')`。每个文件和文件夹只创建一个规范对象；文件夹的 `children` 和节点的 `parent` 直接引用 `fileMap` 中的同一对象，不能复制条目。顶层节点同样直接保存在 `root.children`。
 
+文件浏览器从 `Vault.root.children` 开始渲染，默认只生成顶层条目；用户展开文件夹后才沿该节点的 `children` 递归生成下一层。已展开的文件夹路径属于 FileTree View state，随 Workspace 布局保存和恢复，不另建文件树缓存，也不通过 MetadataCache 获取路径。
+
 Vault 直接维护运行时文件树和 adapter 的扫描快照；它不解析或持久化 metadata。完整扫描和增量事件必须使用相同的排除规则；`.cnote` 始终排除在用户文件树之外。
 
 ### `MetadataCache`

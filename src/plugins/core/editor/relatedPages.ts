@@ -143,11 +143,10 @@ export function renderRelatedPages(
     if (links) sections.push(links)
   }
   if (options.showSameTagFilesAtBottom) {
-    sections.push(
-      renderer.renderTagColumns(
-        collectSameTagColumns(context.getMarkdownFiles(), path),
-      ),
+    const sameTags = renderer.renderTagColumns(
+      collectSameTagColumns(context.getMarkdownFiles(), path),
     )
+    if (sameTags) sections.push(sameTags)
   }
   container.append(...sections)
   container.hidden = sections.length === 0
@@ -178,16 +177,10 @@ class RelatedPagesRenderer {
     return section
   }
 
-  renderTagColumns(columns: readonly SameTagColumn[]): HTMLElement {
+  renderTagColumns(columns: readonly SameTagColumn[]): HTMLElement | null {
+    if (columns.length === 0) return null
     const section = this.document.createElement('section')
     section.className = 'markdown-related-pages__tags-section'
-    if (columns.length === 0) {
-      section.append(
-        this.renderHeading('相同标签的文章', 0),
-        this.renderEmpty('暂无具有相同标签的文章'),
-      )
-      return section
-    }
     const columnsEl = this.document.createElement('div')
     columnsEl.className = 'markdown-related-pages__tag-columns'
     for (const column of columns)
@@ -271,12 +264,6 @@ class RelatedPagesRenderer {
     return heading
   }
 
-  private renderEmpty(text: string): HTMLElement {
-    const empty = this.document.createElement('div')
-    empty.className = 'markdown-related-pages__empty'
-    empty.textContent = text
-    return empty
-  }
 }
 
 function thumbnailFromFrontmatter(

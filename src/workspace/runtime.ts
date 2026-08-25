@@ -120,6 +120,11 @@ export class WorkspaceLeaf {
     this.workspace.setActiveLeaf(this.id)
   }
 
+  /** 显示当前 Leaf 所在标签组，但不抢走主编辑区的活动焦点。 */
+  reveal(): void {
+    this.workspace.revealLeaf(this.id)
+  }
+
   close(): void {
     this.workspace.closeLeaf(this.id)
   }
@@ -195,4 +200,3 @@ function sameViewState(left: ViewState, right: ViewState): boolean {
     filePathOfViewState(left) === filePathOfViewState(right)
   )
 }
-

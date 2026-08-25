@@ -2,6 +2,7 @@ import type { DragManager } from '../drag/DragManager.ts'
 import type { DragPayload, DropIntent } from '../drag/types.ts'
 import {
   clamp,
+  SIDEBAR_COLLAPSE_THRESHOLD,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
   type Edge,
@@ -224,9 +225,9 @@ export function startSidebarResize(
   event: PointerEvent,
 ): void {
   event.preventDefault()
-  resizer.setPointerCapture(event.pointerId)
   resizer.classList.add('workspace-region__resizer--active')
   regionEl.classList.add('workspace-region--resizing')
+  const document = resizer.ownerDocument
   const startX = event.clientX
   const startWidth = workspace.getRegionState(kind).width
   let finalWidth = startWidth
@@ -235,23 +236,34 @@ export function startSidebarResize(
     const delta = kind === 'left'
       ? moveEvent.clientX - startX
       : startX - moveEvent.clientX
-    finalWidth = clamp(
-      startWidth + delta,
+    finalWidth = startWidth + delta
+    const collapse = finalWidth <= SIDEBAR_COLLAPSE_THRESHOLD
+    regionEl.classList.toggle(
+      'workspace-region--collapse-preview',
+      collapse,
+    )
+    const visibleWidth = clamp(
+      finalWidth,
       SIDEBAR_MIN_WIDTH,
       SIDEBAR_MAX_WIDTH,
     )
-    regionEl.style.setProperty('--region-width', `${finalWidth}px`)
+    regionEl.style.setProperty('--region-width', `${visibleWidth}px`)
   }
-  const onUp = () => {
+  const finish = (persist: boolean) => {
     resizer.classList.remove('workspace-region__resizer--active')
     regionEl.classList.remove('workspace-region--resizing')
-    resizer.releasePointerCapture(event.pointerId)
-    resizer.removeEventListener('pointermove', onMove)
-    resizer.removeEventListener('pointerup', onUp)
-    workspace.setSidebarWidth(kind, finalWidth)
+    regionEl.classList.remove('workspace-region--collapse-preview')
+    document.removeEventListener('pointermove', onMove)
+    document.removeEventListener('pointerup', onUp)
+    document.removeEventListener('pointercancel', onCancel)
+    if (persist) workspace.setSidebarWidth(kind, finalWidth)
+    else regionEl.style.setProperty('--region-width', `${startWidth}px`)
   }
-  resizer.addEventListener('pointermove', onMove)
-  resizer.addEventListener('pointerup', onUp)
+  const onUp = () => finish(true)
+  const onCancel = () => finish(false)
+  document.addEventListener('pointermove', onMove)
+  document.addEventListener('pointerup', onUp)
+  document.addEventListener('pointercancel', onCancel)
 }
 
 export function startSplitResize(
@@ -301,4 +313,3 @@ export function startSplitResize(
   handle.ownerDocument.addEventListener('pointermove', onMove)
   handle.ownerDocument.addEventListener('pointerup', onUp)
 }
-
