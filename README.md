@@ -117,7 +117,7 @@ navigator.storage.getDirectory()
 | 启动入口 | `src/main.ts` | 恢复上次 Vault、展示 Gate、串行关闭旧 App 并创建新 App | 文件业务、metadata 和插件逻辑 |
 | Vault Gate | `src/vaultGate.ts` | 展示本地/OPFS 入口、历史记录、授权与命名创建 | 初始化 App 内部服务 |
 | App | `src/App.ts` | 组装并管理一个 Vault 的全部运行时服务 | 具体视图渲染或远程协议实现 |
-| App 内部模块 | `src/app/` | 内置插件清单、Workspace 核心命令、浏览器生命周期和后台文件维护 | 持有跨 App 的全局状态或替代 App 组合根 |
+| App | `src/App.ts` | 组合 Vault、MetadataCache、Workspace、内置插件、浏览器生命周期和后台文件维护 | 持有跨 App 的全局状态 |
 | Adapter 抽象 | `src/vault/adapters/VaultAdapter.ts` | 文件 I/O、扫描、能力声明、文件变化事件、`files` 扫描快照与 `watchers` 打开路径 | 解析 Markdown、持有 Workspace 或 MetadataCache 归档 |
 | 本地适配器 | `src/vault/adapters/local.ts` | File System Access I/O、目录句柄历史、权限恢复、文件观察 | OPFS 命名空间和远程同步 |
 | OPFS 适配器 | `src/vault/adapters/opfs.ts` | 命名 Vault、OPFS I/O、操作意图、远程清单、按需下载和本地修改 outbox | WebDAV/GitHub 协议与凭据 |
