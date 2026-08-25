@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   buildMonthDays,
   buildWeekDays,
+  collectCalendarDayContent,
   collectCalendarItems,
   collectRemoteCalendarItems,
   collectRemoteReminderItems,
@@ -97,6 +98,86 @@ test('all-day calendar events and midnight reminders omit their time', () => {
     kind: 'external-reminder',
     details: '提醒事项 · 优先级：无\n2026-08-05 全天',
   }])
+})
+
+test('remote events are available on every covered calendar day', () => {
+  const items = collectRemoteCalendarItems([
+    {
+      title: 'Conference',
+      start: '2026-08-05T09:00:00+09:00',
+      end: '2026-08-07T00:00:00+09:00',
+      isAllDay: false,
+      calendar: 'Work',
+    },
+    {
+      title: 'Holiday',
+      start: '2026-08-10T00:00:00+09:00',
+      end: '2026-08-12T00:00:00+09:00',
+      isAllDay: true,
+      calendar: 'Personal',
+    },
+  ])
+
+  assert.deepEqual(
+    items.map((item) => [item.date, item.text]),
+    [
+      ['2026-08-05', '09:00 Conference'],
+      ['2026-08-06', '09:00 Conference'],
+      ['2026-08-10', 'Holiday'],
+      ['2026-08-11', 'Holiday'],
+    ],
+  )
+})
+
+test('day content groups complete reminders, external events, and files', () => {
+  const date = '2026-08-05'
+  const localDone = {
+    date,
+    text: 'Finished task',
+    kind: 'list-item' as const,
+    path: 'Tasks.md',
+    line: 4,
+    checked: true,
+  }
+  const localOpen = {
+    date,
+    text: 'Open task',
+    kind: 'list-item' as const,
+    path: 'Tasks.md',
+    line: 2,
+    checked: false,
+  }
+  const externalReminder = {
+    date,
+    text: '10:00 External reminder',
+    kind: 'external-reminder' as const,
+    details: '提醒事项\n2026-08-05 10:00',
+  }
+  const externalEvent = {
+    date,
+    text: '13:00 Meeting',
+    kind: 'external-event' as const,
+    details: 'Work\n2026-08-05 13:00 — 14:00',
+  }
+  const file = {
+    date,
+    text: 'Daily.md',
+    kind: 'file' as const,
+    path: '2026-08-05 Daily.md',
+  }
+
+  const content = collectCalendarDayContent([
+    localDone,
+    externalEvent,
+    file,
+    externalReminder,
+    localOpen,
+    { ...localOpen, date: '2026-08-06' },
+  ], date)
+
+  assert.deepEqual(content.reminders, [externalReminder, localOpen, localDone])
+  assert.deepEqual(content.externalEvents, [externalEvent])
+  assert.deepEqual(content.files, [file])
 })
 
 test('collectCalendarItems includes list items on their due date', () => {

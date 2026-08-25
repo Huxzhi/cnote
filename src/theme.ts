@@ -1,8 +1,21 @@
 import type { StorageLike } from './workspace/model.ts';
+import {
+  getThemeSizeValue,
+  normalizeThemeExtension,
+  parseThemePackage,
+  renameThemeExtension,
+  serializeThemePackage,
+  setThemeExtensionValue,
+  WORKSPACE_STYLE_DEFAULTS,
+  type ThemeBaseId,
+  type ThemeExtension,
+  type ThemeSizeControl,
+  type ThemeVariableName,
+} from './themeExtension.ts';
 
 export const APPEARANCE_STORAGE_KEY = 'cnote:appearance';
 
-export type ThemeId = 'dark' | 'light' | 'sepia' | 'contrast';
+export type ThemeId = ThemeBaseId;
 
 export interface ThemeDefinition {
   id: ThemeId;
@@ -12,6 +25,7 @@ export interface ThemeDefinition {
 
 export interface AppearanceConfig {
   theme: ThemeId;
+  themeExtension: ThemeExtension | null;
   backgroundImage: string | null;
   backgroundImageName: string | null;
   backgroundOpacity: number;
@@ -160,6 +174,7 @@ function normalizeBackgroundImageName(value: unknown): string | null {
 function defaultAppearance(): AppearanceConfig {
   return {
     theme: 'dark',
+    themeExtension: null,
     backgroundImage: null,
     backgroundImageName: null,
     backgroundOpacity: DEFAULT_BACKGROUND_OPACITY,
@@ -174,6 +189,7 @@ export function readAppearance(storage: StorageLike): AppearanceConfig {
     const backgroundImage = normalizeBackgroundImage(parsed.backgroundImage);
     return {
       theme: normalizeThemeId(parsed.theme),
+      themeExtension: normalizeThemeExtension(parsed.themeExtension),
       backgroundImage,
       backgroundImageName: backgroundImage
         ? normalizeBackgroundImageName(parsed.backgroundImageName)
@@ -194,6 +210,10 @@ export function applyTheme(themeId: ThemeId, target?: HTMLElement): void {
   if (!element) return;
   const theme = THEMES.find((item) => item.id === themeId) ?? THEMES[0];
   element.dataset.theme = theme.id;
+  if (typeof element.style.removeProperty === 'function') {
+    for (const name of Object.keys(WORKSPACE_STYLE_DEFAULTS))
+      element.style.removeProperty(name);
+  }
   for (const [name, value] of Object.entries(theme.values)) {
     element.style.setProperty(name, value);
   }
@@ -206,6 +226,11 @@ export function applyAppearance(
   const element = target ?? globalThis.document?.documentElement;
   if (!element) return;
   applyTheme(appearance.theme, element);
+  for (const [name, value] of Object.entries(
+    appearance.themeExtension?.values ?? {},
+  )) {
+    element.style.setProperty(name, value);
+  }
 
   if (!appearance.backgroundImage) {
     delete element.dataset.customBackground;
@@ -257,6 +282,83 @@ export function setTheme(storage: StorageLike, themeId: ThemeId): void {
   const appearance = {
     ...readAppearance(storage),
     theme: normalizeThemeId(themeId),
+  };
+  writeAppearance(storage, appearance);
+  applyAppearance(appearance);
+}
+
+export function getAppearanceThemeValue(
+  appearance: AppearanceConfig,
+  variable: ThemeVariableName,
+): string {
+  const extensionValue = appearance.themeExtension?.values[variable];
+  if (extensionValue) return extensionValue;
+  const theme = THEMES.find((item) => item.id === appearance.theme) ?? THEMES[0];
+  return theme.values[variable] ?? WORKSPACE_STYLE_DEFAULTS[variable] ?? '';
+}
+
+export function getAppearanceThemeSize(
+  appearance: AppearanceConfig,
+  variable: ThemeSizeControl['variable'],
+): number {
+  return getThemeSizeValue(
+    variable,
+    getAppearanceThemeValue(appearance, variable),
+  );
+}
+
+export function setThemeVariable(
+  storage: StorageLike,
+  variable: ThemeVariableName,
+  value: string,
+): void {
+  const current = readAppearance(storage);
+  const appearance = {
+    ...current,
+    themeExtension: setThemeExtensionValue(
+      current.themeExtension,
+      variable,
+      value,
+    ),
+  };
+  writeAppearance(storage, appearance);
+  applyAppearance(appearance);
+}
+
+export function setThemeExtensionName(
+  storage: StorageLike,
+  name: string,
+): void {
+  const current = readAppearance(storage);
+  writeAppearance(storage, {
+    ...current,
+    themeExtension: renameThemeExtension(current.themeExtension, name),
+  });
+}
+
+export function resetThemeExtension(storage: StorageLike): void {
+  const appearance = {
+    ...readAppearance(storage),
+    themeExtension: null,
+  };
+  writeAppearance(storage, appearance);
+  applyAppearance(appearance);
+}
+
+export function exportTheme(storage: StorageLike): string {
+  const appearance = readAppearance(storage);
+  return serializeThemePackage(appearance.theme, appearance.themeExtension);
+}
+
+export function importTheme(storage: StorageLike, source: string): void {
+  const themePackage = parseThemePackage(source);
+  const appearance: AppearanceConfig = {
+    ...readAppearance(storage),
+    theme: themePackage.baseTheme,
+    themeExtension: {
+      name: themePackage.name,
+      values: themePackage.values,
+    },
   };
   writeAppearance(storage, appearance);
   applyAppearance(appearance);

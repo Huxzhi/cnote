@@ -2,13 +2,25 @@ import { formatHotkey, type CommandManager } from '../commands.ts'
 import { Modal } from '../components/Modal.ts'
 import type { PluginManager } from '../plugins/plugins.ts'
 import {
+  exportTheme,
+  getAppearanceThemeSize,
+  getAppearanceThemeValue,
+  importTheme,
   readAppearance,
+  resetThemeExtension,
   setBackgroundImage,
   setBackgroundOpacity,
   setTheme,
+  setThemeExtensionName,
+  setThemeVariable,
   THEMES,
   type ThemeId,
 } from '../theme.ts'
+import {
+  DEFAULT_THEME_EXTENSION_NAME,
+  THEME_COLOR_CONTROLS,
+  THEME_SIZE_CONTROLS,
+} from '../themeExtension.ts'
 import type { StorageLike } from '../workspace/model.ts'
 import { Setting, SettingNotice } from './controls.ts'
 import type { SettingsRegistry, SettingTab } from './registry.ts'
@@ -177,8 +189,125 @@ export class SettingsModal extends Modal {
         for (const theme of THEMES) dropdown.addOption(theme.id, theme.name)
         dropdown
           .setValue(appearance.theme)
-          .onChange((value) => setTheme(this.appearance, value as ThemeId))
+          .onChange((value) => {
+            setTheme(this.appearance, value as ThemeId)
+            this.renderActiveSection()
+          })
       })
+
+    new Setting(this.contentEl_)
+      .setName('主题扩展')
+      .setDesc('下列修改只保存相对内置主题的覆盖值。')
+      .setHeading()
+
+    new Setting(this.contentEl_)
+      .setName('主题名称')
+      .setDesc('用于导出的主题文件名和主题说明')
+      .addText((text) =>
+        text
+          .setPlaceholder(DEFAULT_THEME_EXTENSION_NAME)
+          .setValue(
+            appearance.themeExtension?.name ?? DEFAULT_THEME_EXTENSION_NAME,
+          )
+          .onChange((value) =>
+            setThemeExtensionName(this.appearance, value),
+          ),
+      )
+
+    for (const control of THEME_COLOR_CONTROLS) {
+      new Setting(this.contentEl_)
+        .setName(control.name)
+        .setDesc(control.description)
+        .addColorPicker((picker) =>
+          picker
+            .setValue(getAppearanceThemeValue(appearance, control.variable))
+            .onChange((value) =>
+              setThemeVariable(this.appearance, control.variable, value),
+            ),
+        )
+    }
+
+    for (const control of THEME_SIZE_CONTROLS) {
+      new Setting(this.contentEl_)
+        .setName(control.name)
+        .setDesc(control.description)
+        .addSlider((slider) =>
+          slider
+            .setLimits(control.min, control.max, control.step)
+            .setValue(getAppearanceThemeSize(appearance, control.variable))
+            .setDynamicTooltip()
+            .onChange((value) =>
+              setThemeVariable(
+                this.appearance,
+                control.variable,
+                `${value}${control.unit}`,
+              ),
+            ),
+        )
+    }
+
+    const themeFileSetting = new Setting(this.contentEl_)
+      .setName('主题文件')
+      .setDesc('导入或导出 cnote 主题 JSON；恢复默认只清除自定义覆盖。')
+    const themeFileInput = document.createElement('input')
+    themeFileInput.type = 'file'
+    themeFileInput.accept = '.json,application/json'
+    themeFileInput.hidden = true
+    themeFileInput.setAttribute('aria-label', '导入 cnote 主题')
+    themeFileSetting.controlEl.appendChild(themeFileInput)
+    themeFileSetting.addButton((button) =>
+      button
+        .setButtonText('导入')
+        .onClick(() => themeFileInput.click()),
+    )
+    themeFileSetting.addButton((button) =>
+      button
+        .setButtonText('导出')
+        .setCta()
+        .onClick(() => {
+          const current = readAppearance(this.appearance)
+          downloadTextFile(
+            `${sanitizeFileName(
+              current.themeExtension?.name ?? DEFAULT_THEME_EXTENSION_NAME,
+            )}.cnote-theme.json`,
+            exportTheme(this.appearance),
+          )
+        }),
+    )
+    themeFileSetting.addButton((button) =>
+      button
+        .setButtonText('恢复默认')
+        .setDisabled(!appearance.themeExtension)
+        .setWarning()
+        .onClick(() => {
+          resetThemeExtension(this.appearance)
+          this.renderActiveSection()
+        }),
+    )
+    themeFileInput.addEventListener('change', () => {
+      const file = themeFileInput.files?.[0]
+      if (!file) return
+      void file
+        .text()
+        .then((source) => {
+          importTheme(this.appearance, source)
+          this.renderActiveSection()
+        })
+        .catch((error: unknown) => {
+          themeFileSetting.setDesc(
+            error instanceof Error ? error.message : '主题导入失败。',
+          )
+          themeFileSetting.descEl.classList.add('settings-view__desc--error')
+        })
+        .finally(() => {
+          themeFileInput.value = ''
+        })
+    })
+
+    new Setting(this.contentEl_)
+      .setName('背景')
+      .setDesc('背景图片独立于主题扩展，可与任何主题组合。')
+      .setHeading()
 
     const imageSetting = new Setting(this.contentEl_)
       .setName('自定义背景图片')
@@ -480,6 +609,25 @@ function readFileAsDataUrl(file: File): Promise<string> {
     reader.addEventListener('error', () => reject(reader.error))
     reader.readAsDataURL(file)
   })
+}
+
+function downloadTextFile(fileName: string, content: string): void {
+  const url = URL.createObjectURL(
+    new Blob([content], { type: 'application/json;charset=utf-8' }),
+  )
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+function sanitizeFileName(value: string): string {
+  return value
+    .trim()
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-')
+    .replace(/[. ]+$/g, '')
+    .slice(0, 80) || DEFAULT_THEME_EXTENSION_NAME
 }
 
 export function openSettingsModal(

@@ -3,11 +3,16 @@ import assert from 'node:assert/strict';
 import {
   applyAppearance,
   applyTheme,
+  exportTheme,
+  getAppearanceThemeValue,
+  importTheme,
   normalizeThemeId,
   readAppearance,
+  resetThemeExtension,
   setBackgroundImage,
   setBackgroundOpacity,
   setTheme,
+  setThemeVariable,
   THEMES,
 } from '../src/theme.ts';
 import type { StorageLike } from '../src/workspace/model.ts';
@@ -36,6 +41,7 @@ test('appearance reads and writes the selected theme', () => {
   setTheme(storage, 'sepia');
   assert.deepEqual(JSON.parse(storage.getItem('cnote:appearance')!), {
     theme: 'sepia',
+    themeExtension: null,
     backgroundImage: null,
     backgroundImageName: null,
     backgroundOpacity: 35,
@@ -53,6 +59,7 @@ test('appearance preserves and normalizes custom background settings', () => {
 
   assert.deepEqual(readAppearance(storage), {
     theme: 'light',
+    themeExtension: null,
     backgroundImage: image,
     backgroundImageName: 'mountains.png',
     backgroundOpacity: 100,
@@ -95,6 +102,10 @@ test('applyAppearance configures and removes the background layer', () => {
         vars.delete(name);
         return '';
       },
+      removeProperty(name: string) {
+        vars.delete(name);
+        return '';
+      },
     },
   } as HTMLElement;
   const image = 'data:image/webp;base64,YWJjZA==';
@@ -102,6 +113,7 @@ test('applyAppearance configures and removes the background layer', () => {
   applyAppearance(
     {
       theme: 'dark',
+      themeExtension: null,
       backgroundImage: image,
       backgroundImageName: 'background.webp',
       backgroundOpacity: 40,
@@ -115,6 +127,7 @@ test('applyAppearance configures and removes the background layer', () => {
   applyAppearance(
     {
       theme: 'dark',
+      themeExtension: null,
       backgroundImage: null,
       backgroundImageName: null,
       backgroundOpacity: 40,
@@ -123,4 +136,65 @@ test('applyAppearance configures and removes the background layer', () => {
   );
   assert.equal(target.dataset.customBackground, undefined);
   assert.equal(vars.has('--custom-background-image'), false);
+});
+
+test('theme extensions override the base theme and can be reset', () => {
+  const storage = new MemoryStorage();
+
+  setTheme(storage, 'light');
+  setThemeVariable(storage, '--color-accent', '#ff5500');
+  setThemeVariable(storage, '--workspace-content-width', '960px');
+
+  const customized = readAppearance(storage);
+  assert.equal(getAppearanceThemeValue(customized, '--color-accent'), '#ff5500');
+  assert.equal(
+    getAppearanceThemeValue(customized, '--workspace-content-width'),
+    '960px',
+  );
+
+  resetThemeExtension(storage);
+  const reset = readAppearance(storage);
+  assert.equal(reset.themeExtension, null);
+  assert.equal(getAppearanceThemeValue(reset, '--color-accent'), '#476fd6');
+  assert.equal(
+    getAppearanceThemeValue(reset, '--workspace-content-width'),
+    '864px',
+  );
+});
+
+test('theme packages export and import portable theme overrides', () => {
+  const source = new MemoryStorage();
+  setTheme(source, 'sepia');
+  setThemeVariable(source, '--color-text', '#123456');
+  setThemeVariable(source, '--workspace-control-radius', '10px');
+
+  const target = new MemoryStorage();
+  importTheme(target, exportTheme(source));
+
+  assert.deepEqual(readAppearance(target), readAppearance(source));
+});
+
+test('theme package import rejects unknown variables and unsafe values', () => {
+  const storage = new MemoryStorage();
+  const base = {
+    version: 1,
+    name: 'Invalid',
+    baseTheme: 'dark',
+  };
+
+  assert.throws(
+    () => importTheme(storage, JSON.stringify({
+      ...base,
+      values: { '--unknown-variable': '10px' },
+    })),
+    /不支持的变量/,
+  );
+  assert.throws(
+    () => importTheme(storage, JSON.stringify({
+      ...base,
+      values: { '--color-bg': 'url(https://example.com/a.png)' },
+    })),
+    /值无效/,
+  );
+  assert.equal(readAppearance(storage).themeExtension, null);
 });

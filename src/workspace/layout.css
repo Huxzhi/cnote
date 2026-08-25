@@ -1,6 +1,12 @@
 :root {
-  --ribbon-width: 44px;
-  --statusbar-height: 28px;
+  --workspace-font-family: system-ui, sans-serif;
+  --workspace-font-size: 13px;
+  --workspace-ribbon-width: 44px;
+  --workspace-statusbar-height: 28px;
+  --workspace-tab-height: 34px;
+  --workspace-control-radius: 6px;
+  --workspace-content-width: 864px;
+  --workspace-divider-size: 4px;
   --color-bg: #1e1e1e;
   --color-main-bg: #191919;
   --color-main-content: #1e1e1e;
@@ -82,12 +88,12 @@ body {
 }
 
 .pane-split__handle--horizontal {
-  width: 4px;
+  width: var(--workspace-divider-size);
   cursor: col-resize;
 }
 
 .pane-split__handle--vertical {
-  height: 4px;
+  height: var(--workspace-divider-size);
   cursor: row-resize;
 }
 
@@ -109,6 +115,7 @@ body {
   align-items: stretch;
   flex-shrink: 0;
   min-width: 0;
+  min-height: var(--workspace-tab-height);
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -143,7 +150,10 @@ body {
   align-items: center;
   flex: 0 0 auto;
   gap: 6px;
-  padding: 6px 10px;
+  height: var(--workspace-tab-height);
+  padding: 0 10px;
+  box-sizing: border-box;
+  border-bottom: 2px solid transparent;
   border-right: 1px solid var(--color-border);
   cursor: pointer;
   white-space: nowrap;
@@ -153,6 +163,7 @@ body {
 
 .pane-tabs__tab--active {
   background: var(--color-surface-raised);
+  border-bottom-color: var(--color-accent);
 }
 
 .pane-tabs__tab-close {
@@ -184,7 +195,7 @@ body {
   align-items: center;
   justify-content: center;
   border-left: 1px solid var(--color-border);
-  border-radius: 4px;
+  border-radius: var(--workspace-control-radius);
 }
 
 .pane-tabs__right-toggle:hover {
@@ -261,7 +272,7 @@ body {
   height: 26px;
   padding: 5px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--workspace-control-radius);
   color: var(--color-text-muted);
   background: transparent;
   cursor: pointer;
@@ -303,7 +314,7 @@ body {
   padding: 1px 3px;
   overflow: hidden;
   border: 0;
-  border-radius: 3px;
+  border-radius: calc(var(--workspace-control-radius) / 2);
   color: var(--color-text-muted);
   background: transparent;
   font: inherit;
@@ -403,7 +414,7 @@ body {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 4px;
+  width: var(--workspace-divider-size);
   cursor: col-resize;
   z-index: 10;
 }
@@ -437,7 +448,7 @@ body {
   padding: 8px 0;
   background: var(--workspace-surface);
   border-right: 1px solid var(--color-border);
-  width: var(--ribbon-width);
+  width: var(--workspace-ribbon-width);
   flex-shrink: 0;
 }
 
@@ -445,7 +456,7 @@ body {
   width: 28px;
   height: 28px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--workspace-control-radius);
   background: transparent;
   color: var(--color-text);
   cursor: pointer;
@@ -477,7 +488,7 @@ body {
   border-left: 1px solid var(--color-border);
   font-size: 12px;
   color: var(--color-text-muted);
-  height: var(--statusbar-height);
+  height: var(--workspace-statusbar-height);
   box-sizing: border-box;
   position: absolute;
   bottom: 0;
@@ -489,8 +500,8 @@ body {
 .workspace {
   height: 100%;
   position: relative;
-  font-family: system-ui, sans-serif;
-  font-size: 13px;
+  font-family: var(--workspace-font-family);
+  font-size: var(--workspace-font-size);
   color: var(--color-text);
   background: var(--color-bg);
   overflow: hidden;
@@ -519,11 +530,11 @@ body {
 .workspace-switcher {
   position: fixed;
   top: 8px;
-  left: calc(var(--ribbon-width) + 8px);
+  left: calc(var(--workspace-ribbon-width) + 8px);
   width: 220px;
   background: var(--color-surface-raised);
   border: 1px solid var(--color-border);
-  border-radius: 6px;
+  border-radius: var(--workspace-control-radius);
   padding: 8px;
   z-index: 100;
   box-shadow: var(--shadow-popover);
@@ -541,7 +552,7 @@ body {
   align-items: center;
   justify-content: space-between;
   padding: 4px 6px;
-  border-radius: 4px;
+  border-radius: var(--workspace-control-radius);
   cursor: pointer;
 }
 
@@ -578,7 +589,7 @@ body {
   background: var(--color-bg);
   border: 1px solid var(--color-border);
   color: var(--color-text);
-  border-radius: 4px;
+  border-radius: var(--workspace-control-radius);
   padding: 4px 6px;
 }
 
@@ -586,7 +597,7 @@ body {
   border: none;
   background: var(--color-accent);
   color: var(--color-accent-contrast);
-  border-radius: 4px;
+  border-radius: var(--workspace-control-radius);
   padding: 4px 8px;
   cursor: pointer;
 }

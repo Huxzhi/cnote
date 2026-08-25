@@ -200,7 +200,7 @@ MetadataCache 把本次 App 启动后的 Map 修改记录到类属性 `changeLog
 | 数据 | 存放位置 | 是否随 Vault 迁移 | 说明 |
 | --- | --- | --- | --- |
 | Workspace 布局 | `.cnote/workspace.json` | 是 | 由 `VaultConfigStore` 预加载并延迟刷新 |
-| 外观 | `.cnote/appearance.json` | 是 | UI 挂载前读取 |
+| 外观与主题扩展 | `.cnote/appearance.json` | 是 | UI 挂载前读取；保存基础主题、自定义变量和背景图 |
 | 可选插件启停 | `.cnote/community-plugins.json` | 是 | 核心插件不在此列表中 |
 | Vault 设置 | `.cnote/settings.json` | 是 | 包含文件排除规则和 `metadataCachePath`；运行期保存在 `App.config` |
 | 插件数据 | `.cnote/plugins/<plugin-id>/data.json` | 是 | 通过 `Plugin.loadData/saveData` 访问 |
@@ -213,6 +213,26 @@ MetadataCache 把本次 App 启动后的 Map 修改记录到类属性 `changeLog
 | 设备显示/扫描偏好 | `localStorage` | 否 | 不应改变 Vault 在其他设备的行为 |
 
 `VaultConfigStore` 在内存中提供同步的 `StorageLike` 快照，底层异步写回 `.cnote/*.json`。需要跟随 Vault 的新配置应接入它；凭据、权限句柄和纯设备偏好不得接入它。
+
+### Workspace 主题
+
+主题采用“内置主题 + 覆盖变量”模型。`src/theme.ts` 负责读取、保存和应用当前外观，`src/themeExtension.ts` 定义允许扩展的变量、默认 Workspace 尺寸以及主题文件格式。内置的深色、浅色、暖纸和高对比主题始终提供完整基础配色；用户在外观设置中修改的颜色、字号、正文宽度、Ribbon、标签栏、状态栏、圆角和分隔条尺寸只作为覆盖值保存。
+
+主题可导出为 `*.cnote-theme.json`：
+
+```json
+{
+  "version": 1,
+  "name": "我的主题",
+  "baseTheme": "dark",
+  "values": {
+    "--color-accent": "#7f6df2",
+    "--workspace-content-width": "960px"
+  }
+}
+```
+
+导入时只接受 `themeExtension.ts` 中声明的变量及其合法取值，不允许主题文件注入任意 CSS、外部 URL 或选择器。恢复默认会清空覆盖值并重新使用当前内置主题，不影响独立配置的背景图片。新增可编辑变量时，应同时补充变量声明、校验范围、CSS 默认值和主题测试；Workspace 组件应消费 CSS 变量，不直接读取外观配置。
 
 ## Workspace 与 View
 
@@ -288,6 +308,8 @@ src/
 ├── vault/                  # Vault 整体、Adapter 抽象、配置与内部树扫描
 ├── metadata/               # MetadataCache、内存 Map、变更日志与增量归档
 ├── workspace/              # 布局模型、运行时、渲染和交互
+├── theme.ts                # 内置主题、外观持久化与运行时应用
+├── themeExtension.ts       # 可扩展变量、主题包导入导出与校验
 ├── components/             # View 与通用 UI 基类
 ├── plugins/                # 插件框架和内置插件
 ├── settings/               # 设置注册、控件和持久化策略

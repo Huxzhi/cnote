@@ -30,6 +30,12 @@ export interface CalendarItem {
   details?: string
 }
 
+export interface CalendarDayContent {
+  reminders: CalendarItem[]
+  externalEvents: CalendarItem[]
+  files: CalendarItem[]
+}
+
 export interface RemoteCalendarEvent {
   title: string
   start: string
@@ -58,7 +64,7 @@ interface CalendarSyncState {
   error: string | null
 }
 
-type CalendarMode = 'week' | 'month'
+type CalendarMode = 'day' | 'week' | 'month'
 
 export interface CalendarPluginApi {
   getItems(): CalendarItem[]
@@ -100,7 +106,9 @@ export class CalendarView extends ItemView {
     } | null
     const month = viewState?.month
     this.month = isMonthKey(month) ? month : currentMonth()
-    this.date = normalizeDateKey(viewState?.date) ?? `${this.month}-01`
+    this.date = normalizeDateKey(viewState?.date) ?? (
+      this.month === currentMonth() ? todayKey() : `${this.month}-01`
+    )
     this.mode = isCalendarMode(viewState?.mode) ? viewState.mode : 'month'
     this.render()
   }
@@ -136,7 +144,7 @@ export class CalendarView extends ItemView {
       this.setMonth(offsetMonth(this.month, offset))
       return
     }
-    this.date = offsetDate(this.date, offset * 7)
+    this.date = offsetDate(this.date, offset * (this.mode === 'week' ? 7 : 1))
     this.month = this.date.slice(0, 7)
     this.commitState()
   }
@@ -153,13 +161,17 @@ export class CalendarView extends ItemView {
           const { year, month } = parseMonth(this.month)
           return buildMonthDays(year, month)
         })()
-      : buildWeekDays(this.date)
+      : this.mode === 'week'
+        ? buildWeekDays(this.date)
+        : [buildCalendarDay(this.date)]
     const header = document.createElement('div')
     header.className = 'calendar-view__header'
     header.append(
       iconButton(
         ChevronLeft,
-        this.mode === 'month' ? '上个月' : '上一周',
+        this.mode === 'month'
+          ? '上个月'
+          : this.mode === 'week' ? '上一周' : '上一天',
         () => this.move(-1),
       ),
     )
@@ -167,12 +179,16 @@ export class CalendarView extends ItemView {
     label.className = 'calendar-view__label'
     label.textContent = this.mode === 'month'
       ? formatMonthLabel(this.month)
-      : formatWeekLabel(days)
+      : this.mode === 'week'
+        ? formatWeekLabel(days)
+        : formatDayLabel(this.date)
     header.appendChild(label)
     header.append(
       iconButton(
         ChevronRight,
-        this.mode === 'month' ? '下个月' : '下一周',
+        this.mode === 'month'
+          ? '下个月'
+          : this.mode === 'week' ? '下一周' : '下一天',
         () => this.move(1),
       ),
     )
@@ -206,7 +222,11 @@ export class CalendarView extends ItemView {
     switcher.appendChild(today)
     const modeGroup = document.createElement('div')
     modeGroup.className = 'calendar-view__mode-group'
-    for (const [mode, text] of [['week', '周'], ['month', '月']] as const) {
+    for (const [mode, text] of [
+      ['day', '日'],
+      ['week', '周'],
+      ['month', '月'],
+    ] as const) {
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'calendar-view__mode'
@@ -227,6 +247,63 @@ export class CalendarView extends ItemView {
 
     const itemsByDate = groupItemsByDate(this.api.getItems())
     const dailyNotes = this.app.getPluginApi<DailyNotesApi>('daily-notes')
+    if (this.mode === 'day') {
+      const dayContent = collectCalendarDayContent(
+        itemsByDate.get(this.date) ?? [],
+        this.date,
+      )
+      const dayView = document.createElement('div')
+      dayView.className = 'calendar-view__day-page'
+
+      const summary = document.createElement('div')
+      summary.className = 'calendar-view__day-summary'
+      const summaryText = document.createElement('div')
+      summaryText.className = 'calendar-view__day-summary-text'
+      const activeReminderCount = dayContent.reminders.filter(
+        (item) => item.checked !== true,
+      ).length
+      summaryText.textContent = activeReminderCount || dayContent.externalEvents.length
+        ? `${activeReminderCount} 项提醒 · ${dayContent.externalEvents.length} 个外部日程`
+        : '当天没有提醒或外部日程'
+      summary.appendChild(summaryText)
+      if (dailyNotes) {
+        const dailyNote = document.createElement('button')
+        dailyNote.type = 'button'
+        dailyNote.className = 'calendar-view__daily-note'
+        dailyNote.textContent = '打开日记'
+        dailyNote.title = `打开或创建 ${this.date} 的日记`
+        dailyNote.addEventListener('click', () => {
+          void dailyNotes.openDailyNote(this.date).catch((error) => {
+            const detail = error instanceof Error ? error.message : String(error)
+            new Notice(`创建日记失败：${detail}`)
+          })
+        })
+        summary.appendChild(dailyNote)
+      }
+      dayView.append(
+        summary,
+        createDaySection(
+          '当天提醒事项',
+          dayContent.reminders,
+          '当天没有提醒事项。',
+          (path) => this.app.openFile(path),
+        ),
+        createDaySection(
+          '外部日程',
+          dayContent.externalEvents,
+          '当天没有外部日程。',
+          (path) => this.app.openFile(path),
+        ),
+        createDaySection(
+          '关联笔记',
+          dayContent.files,
+          '当天没有关联笔记。',
+          (path) => this.app.openFile(path),
+        ),
+      )
+      this.contentEl.append(header, switcher, dayView)
+      return
+    }
     const grid = document.createElement('div')
     grid.className = 'calendar-view__grid'
     grid.classList.toggle('calendar-view__grid--week', this.mode === 'week')
@@ -296,7 +373,7 @@ export class CalendarPlugin extends Plugin {
   static manifest = {
     id: 'calendar',
     name: '日历',
-    description: '按日期展示 Markdown 文件和列表事项，支持周、月视图。',
+    description: '按日期展示 Markdown 文件、提醒和外部日程，支持日、周、月视图。',
   }
 
   static readonly SOURCE_URL = 'https://status.huxzhi.workers.dev/?key=iphone_status'
@@ -461,14 +538,16 @@ export function collectRemoteReminderItems(
 export function collectRemoteCalendarItems(
   events: ReadonlyArray<RemoteCalendarEvent>,
 ): CalendarItem[] {
-  return events.map<CalendarItem>((event) => ({
-    date: event.start.slice(0, 10),
-    text: event.isAllDay
-      ? event.title
-      : `${event.start.slice(11, 16)} ${event.title}`,
-    kind: 'external-event',
-    details: `${event.calendar}\n${formatEventRange(event)}`,
-  })).sort((a, b) => a.date.localeCompare(b.date) || a.text.localeCompare(b.text))
+  return events.flatMap<CalendarItem>((event) =>
+    calendarEventDates(event).map((date) => ({
+      date,
+      text: event.isAllDay
+        ? event.title
+        : `${event.start.slice(11, 16)} ${event.title}`,
+      kind: 'external-event',
+      details: `${event.calendar}\n${formatEventRange(event)}`,
+    })),
+  ).sort((a, b) => a.date.localeCompare(b.date) || a.text.localeCompare(b.text))
 }
 
 export function collectDatedFiles(
@@ -602,6 +681,124 @@ function groupItemsByDate(items: CalendarItem[]): Map<string, CalendarItem[]> {
   return result
 }
 
+export function collectCalendarDayContent(
+  items: ReadonlyArray<CalendarItem>,
+  date: string,
+): CalendarDayContent {
+  const entries = items.filter((item) => item.date === date)
+  const sortItems = (left: CalendarItem, right: CalendarItem): number =>
+    Number(left.checked === true) - Number(right.checked === true) ||
+    left.text.localeCompare(right.text, 'zh-CN')
+  return {
+    reminders: entries
+      .filter((item) =>
+        item.kind === 'list-item' || item.kind === 'external-reminder')
+      .sort(sortItems),
+    externalEvents: entries
+      .filter((item) => item.kind === 'external-event')
+      .sort(sortItems),
+    files: entries
+      .filter((item) => item.kind === 'file')
+      .sort(sortItems),
+  }
+}
+
+function createDaySection(
+  title: string,
+  items: ReadonlyArray<CalendarItem>,
+  emptyText: string,
+  openFile: (path: string) => void,
+): HTMLElement {
+  const section = document.createElement('section')
+  section.className = 'calendar-view__day-section'
+  const heading = document.createElement('h3')
+  heading.className = 'calendar-view__day-section-title'
+  heading.textContent = title
+  const count = document.createElement('span')
+  count.className = 'calendar-view__day-section-count'
+  count.textContent = String(items.length)
+  heading.appendChild(count)
+  section.appendChild(heading)
+  if (items.length === 0) {
+    const empty = document.createElement('div')
+    empty.className = 'calendar-view__day-empty'
+    empty.textContent = emptyText
+    section.appendChild(empty)
+    return section
+  }
+  const list = document.createElement('div')
+  list.className = 'calendar-view__day-list'
+  for (const entry of items) {
+    const item = document.createElement(entry.path ? 'button' : 'article')
+    if (item instanceof HTMLButtonElement) item.type = 'button'
+    item.className = 'calendar-view__day-item'
+    item.classList.toggle(
+      'calendar-view__day-item--checked',
+      entry.checked === true,
+    )
+    item.classList.add(`calendar-view__day-item--${entry.kind}`)
+
+    const badge = document.createElement('span')
+    badge.className = 'calendar-view__day-item-badge'
+    badge.textContent = dayItemLabel(entry)
+    const text = document.createElement('span')
+    text.className = 'calendar-view__day-item-text'
+    text.textContent = entry.text
+    item.append(badge, text)
+
+    const details = dayItemDetails(entry)
+    if (details) {
+      const detail = document.createElement('span')
+      detail.className = 'calendar-view__day-item-details'
+      detail.textContent = details
+      item.appendChild(detail)
+    }
+    if (entry.path)
+      item.addEventListener('click', () => openFile(entry.path!))
+    list.appendChild(item)
+  }
+  section.appendChild(list)
+  return section
+}
+
+function dayItemLabel(item: CalendarItem): string {
+  if (item.kind === 'external-event') return '外部日程'
+  if (item.kind === 'external-reminder') return '外部提醒'
+  if (item.kind === 'file') return '笔记'
+  return item.checked ? '已完成' : '本地提醒'
+}
+
+function dayItemDetails(item: CalendarItem): string {
+  if (item.details) return item.details
+  if (!item.path) return ''
+  return item.line === undefined
+    ? item.path
+    : `${item.path} · 第 ${item.line + 1} 行`
+}
+
+function calendarEventDates(event: RemoteCalendarEvent): string[] {
+  const first = event.start.slice(0, 10)
+  const end = event.end.slice(0, 10)
+  const endsAtMidnight = event.end.slice(11, 19) === '00:00:00'
+  const last = event.isAllDay || endsAtMidnight ? offsetDate(end, -1) : end
+  if (last < first) return [first]
+  const dates: string[] = []
+  let current = first
+  // 防止异常的远程数据生成无限或过大的日期范围。
+  while (current <= last && dates.length < 3_660) {
+    dates.push(current)
+    current = offsetDate(current, 1)
+  }
+  return dates.length ? dates : [first]
+}
+
+function buildCalendarDay(
+  dateKey: string,
+): { key: string; day: number; month: number } {
+  const date = parseDateKey(dateKey)
+  return { key: dateKey, day: date.getDate(), month: date.getMonth() }
+}
+
 function iconButton(
   icon: Parameters<typeof createLucideElement>[0],
   title: string,
@@ -718,7 +915,7 @@ function parseDateKey(dateKey: string): Date {
 }
 
 function isCalendarMode(value: unknown): value is CalendarMode {
-  return value === 'week' || value === 'month'
+  return value === 'day' || value === 'week' || value === 'month'
 }
 
 function formatMonthLabel(monthKey: string): string {
@@ -784,6 +981,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isIsoDateTime(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
     !Number.isNaN(Date.parse(value))
+}
+
+function formatDayLabel(dateKey: string): string {
+  const date = parseDateKey(dateKey)
+  const weekday = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'][date.getDay()]
+  return `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日 · ${weekday}`
 }
 
 function isAllDayReminder(reminder: RemoteReminder): boolean {
