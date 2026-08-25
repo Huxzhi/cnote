@@ -1,5 +1,5 @@
 import { ItemView } from '../../../components/ItemView.ts'
-import type { CachedMarkdown } from '../../../metadata/metadataCache.ts'
+import type { CachedMetadata } from '../../../metadata/metadataCache.ts'
 import type { Vault } from '../../../vault/vault.ts'
 import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
 import { Plugin } from '../../plugins.ts'
@@ -121,7 +121,7 @@ export class SearchView extends ItemView {
       const results = vault
         ? await searchMarkdownFiles(
             vault,
-            this.app.metadataCache.getMarkdownFiles(),
+            this.app.metadataCache.values(),
             query,
             controller.signal,
           )
@@ -234,7 +234,7 @@ export class SearchPlugin extends Plugin {
 export async function searchMarkdownFiles(
   vault: Vault,
   files: ReadonlyArray<
-    Pick<CachedMarkdown, 'path'> & { tags?: readonly string[] }
+    Pick<CachedMetadata, 'path'> & { tags?: readonly string[] }
   >,
   query: string,
   signal: AbortSignal,

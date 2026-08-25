@@ -75,7 +75,7 @@ export interface ManagedStorageStatus {
 
 /**
  * Browser-managed working copy backed by the Origin Private File System.
- * File bodies and index archives live in OPFS. IndexedDB stores device-local
+ * File bodies and MetadataCache archives live in OPFS. IndexedDB stores device-local
  * crash recovery and sync bookkeeping; remote protocols are owned by SyncPlugin.
  */
 export class OpfsVault extends VaultAdapter {

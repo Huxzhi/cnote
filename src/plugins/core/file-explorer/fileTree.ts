@@ -57,7 +57,7 @@ export class FileTreeView extends ItemView {
       })
     }
 
-    const unwatchIndex = app.vault.on(
+    const stopVaultEvents = app.vault.on(
       'structure-change',
       scheduleRender,
     )
@@ -76,7 +76,7 @@ export class FileTreeView extends ItemView {
       render()
     }
 
-    // FileManager 已完成文件操作和索引协调；这里只收尾视图状态。
+    // FileManager 已完成文件操作和 metadata 协调；这里只收尾视图状态。
     function afterMutation(): void {
       errorText = ''
       editing = null
@@ -487,7 +487,7 @@ export class FileTreeView extends ItemView {
     render()
     void refreshAll()
 
-    this.register(() => unwatchIndex())
+    this.register(() => stopVaultEvents())
     this.register(unregisterListDrop)
     this.register(
       app.workspace.on('file-reveal', (path) => void revealPath(path)),

@@ -26,11 +26,11 @@ export function createAppWorkspaceServices(
   const settings = new SettingsRegistry()
 
   workspace.addRibbonAction({
-    id: 'export-index',
-    title: '导出索引到 .cnote',
+    id: 'export-metadata-cache',
+    title: '导出 Metadata Cache 到 .cnote',
     icon: Download,
     position: 'bottom',
-    onClick: () => void metadataCache.exportIndex(),
+    onClick: () => void metadataCache.exportCache(),
   })
   commands.addCommand({
     id: 'workspace:close-active-leaf',

@@ -1,5 +1,5 @@
 import { ItemView } from '../../../components/ItemView.ts'
-import type { CachedMarkdown } from '../../../metadata/metadataCache.ts'
+import type { CachedMetadata } from '../../../metadata/metadataCache.ts'
 import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
 import type { SearchPluginApi } from '../search/search.ts'
 import { Plugin } from '../../plugins.ts'
@@ -43,7 +43,7 @@ export class TagsView extends ItemView {
   private render(): void {
     const el = this.contentEl
     el.innerHTML = ''
-    const tags = buildTagTree(this.app.metadataCache.getMarkdownFiles())
+    const tags = buildTagTree(this.app.metadataCache.values())
     if (tags.length === 0) {
       el.classList.add('tags-view--empty')
       el.textContent = '暂无标签'
@@ -85,7 +85,7 @@ export class TagsPlugin extends Plugin {
 }
 
 export function buildTagTree(
-  files: ReadonlyArray<Pick<CachedMarkdown, 'path' | 'tags'>>,
+  files: ReadonlyArray<Pick<CachedMetadata, 'path' | 'tags'>>,
 ): TagTreeNode[] {
   const roots = new Map<string, MutableTagNode>()
   for (const file of files) {

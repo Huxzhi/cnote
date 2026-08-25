@@ -91,7 +91,7 @@ export function createInlineTagExtension(
         openTagFilesModal(
           view.dom.ownerDocument.body,
           tag,
-          context.app.metadataCache.getMarkdownFiles(),
+          context.app.metadataCache.values(),
           context.openFile,
         )
         return true

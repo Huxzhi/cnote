@@ -5,19 +5,43 @@ import {
   type MarkdownParser,
 } from '../lib/cm6/parseMarkdown.ts'
 import type { FileStat } from '../vault/adapters/VaultAdapter.ts'
-import { basename } from '../vault/adapters/VaultAdapter.ts'
+import {
+  basename,
+} from '../vault/adapters/VaultAdapter.ts'
 import type { Vault } from '../vault/vault.ts'
 import {
-  MetadataIndexArchive,
-  type MetadataIndexArchiveResult,
-} from './index/MetadataIndexArchive.ts'
-import { MetadataIndexState } from './index/MetadataIndexState.ts'
-import { MetadataStore, type MetadataCacheStore } from './metadataCacheStore.ts'
+  ArchiveBaseMismatchError,
+  type ArchiveBaseState,
+  type ArchiveCapture,
+  type ArchiveEntry,
+  ArchiveFormatError,
+  type ArchivePendingChange,
+  type ArchiveExportToken,
+  loadArchiveDocuments,
+  prepareArchiveExport,
+  type IncrementalArchiveSnapshot,
+} from './cache/IncrementalArchive.ts'
 import {
-  isStoredFileCacheEntry,
-  MetadataFileStore,
-  type StoredFileCacheEntry,
-} from './metadataFileStore.ts'
+  clearMetadataArchive,
+  publishMetadataArchive,
+  readMetadataArchiveDocuments,
+  readMetadataArchiveHead,
+  withMetadataArchiveLock,
+} from './cache/MetadataArchiveFiles.ts'
+import {
+  archiveBaseOf,
+  archiveResult,
+  changeId,
+  extractAliases,
+  hashText,
+  isMarkdownPath,
+  isMetadataArchiveEntry,
+  normalizeMetadataKey as normalizeKey,
+  replaceRecords,
+  type StoredContentMetadata,
+  type StoredPathMetadata,
+  validatePathMetadataReferences,
+} from './metadataCacheData.ts'
 import { parseFrontmatter } from './parseFrontmatter.ts'
 import type { FileMeta, ListItem, WikiLinkInfo } from './types.ts'
 
@@ -29,22 +53,22 @@ export interface CachedFile {
   kind: 'file'
   mtime: number
   size: number
+}
+
+interface InternalCachedFile extends CachedFile {
   sourceRevision?: string
-  /** Markdown content hash; non-Markdown files are not read just to compute it. */
   contentHash?: string
 }
 
-export interface CachedContentMetadata {
-  contentHash: string
+
+/** Public path -> parsed metadata view. Content identity stays internal. */
+export interface CachedMetadata {
+  path: string
   frontmatter: Record<string, unknown>
   aliases: string[]
   links: WikiLinkInfo[]
   tags: string[]
   lists: ListItem[]
-}
-
-export interface CachedMarkdown extends CachedContentMetadata {
-  path: string
 }
 
 export interface LinkCandidate {
@@ -68,31 +92,40 @@ export interface BacklinkData {
   sources: ReadonlyMap<string, readonly WikiLinkInfo[]>
 }
 
-interface MetadataIndexSchema {
-  path: StoredFileCacheEntry
-  metadata: CachedContentMetadata
+export interface MetadataCacheArchiveResult {
+  generation: number
+  headHash: string
 }
 
+export interface MetadataCacheOptions {
+  archivePath?: string
+}
+
+export const DEFAULT_METADATA_CACHE_PATH = '.cnote/metadataCache'
 const CACHE_SAVE_DELAY = 15_000
 const CACHE_SAVE_MIN_INTERVAL = 30_000
 
 export class MetadataCache extends Events<MetadataCacheEvents> {
   private readonly vault: Vault
   private unsubscribers: Array<() => void> = []
-  private files = new Map<string, CachedFile>()
-  private contents = new Map<string, CachedContentMetadata>()
-  private markdown = new Map<string, CachedMarkdown>()
+  private files = new Map<string, InternalCachedFile>()
+  private contents = new Map<string, StoredContentMetadata>()
+  private pathMetadata = new Map<string, CachedMetadata>()
+  private revisions = new Map<string, number>()
+  private nextRevision = 1
   private byStem = new Map<string, Set<string>>()
   private byName = new Map<string, Set<string>>()
   private byAlias = new Map<string, Set<string>>()
   private resolvedLinks = new Map<string, Map<string, number>>()
   private unresolvedLinks = new Map<string, Set<string>>()
   private backlinks = new Map<string, Map<string, WikiLinkInfo[]>>()
-  private readonly fileStore: MetadataFileStore
-  private readonly contentStore: MetadataCacheStore
-  private readonly indexState: MetadataIndexState<MetadataIndexSchema>
-  private readonly indexArchive: MetadataIndexArchive
-  private indexExportPromise: Promise<void> | null = null
+  private pathRecords = new Map<string, StoredPathMetadata>()
+  private metadataRecords = new Map<string, StoredContentMetadata>()
+  private readonly changeLog = new Map<string, ArchivePendingChange>()
+  private archiveBase: ArchiveBaseState | null = null
+  private nextLogRevision = 1
+  private readonly archivePath: string
+  private cacheExportPromise: Promise<void> | null = null
   private cacheLoaded = false
   private cacheSaveTimer: ReturnType<typeof setTimeout> | null = null
   private lastCacheSaveAt = 0
@@ -101,24 +134,10 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private scanVersion = 0
   private disposed = false
 
-  private constructor(vault: Vault) {
+  private constructor(vault: Vault, options: MetadataCacheOptions) {
     super()
     this.vault = vault
-    this.indexState = new MetadataIndexState<MetadataIndexSchema>({
-      path: {
-        validate: (key, value): value is StoredFileCacheEntry =>
-          isStoredFileCacheEntry(value) && value.path === key,
-      },
-      metadata: {
-        validate: (key, value): value is CachedContentMetadata =>
-          isCachedContentMetadata(value) && value.contentHash === key,
-      },
-    })
-    this.fileStore = new MetadataFileStore(this.indexState.collection('path'))
-    this.contentStore = new MetadataStore(
-      this.indexState.collection('metadata'),
-    )
-    this.indexArchive = new MetadataIndexArchive(vault, this.indexState)
+    this.archivePath = options.archivePath ?? DEFAULT_METADATA_CACHE_PATH
     this.unsubscribers = [
       vault.on('create', (path) =>
         this.enqueueUpdate(() => this.refreshPath(path)),
@@ -142,10 +161,13 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
    * Creates the cache for one initialized Vault and restores its local archive
    * before exposing the service to the rest of the App.
    */
-  static async create(vault: Vault): Promise<MetadataCache> {
-    const cache = new MetadataCache(vault)
+  static async create(
+    vault: Vault,
+    options: MetadataCacheOptions = {},
+  ): Promise<MetadataCache> {
+    const cache = new MetadataCache(vault, options)
     try {
-      await cache.restoreLocalIndex()
+      await cache.restoreLocalCache()
       return cache
     } catch (error) {
       cache.dispose()
@@ -161,7 +183,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (this.cacheSaveTimer !== null) clearTimeout(this.cacheSaveTimer)
     this.cacheSaveTimer = null
     this.unsubscribeVaultEvents()
-    this.indexState.clear()
+    this.clearArchiveState()
     this.lastCacheSaveAt = 0
     this.clear()
   }
@@ -179,59 +201,81 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     return this.updateQueue
   }
 
-  /** Runtime path index. Persisted records contain only path/hash/mtime/size. */
-  get fileCache(): ReadonlyMap<string, CachedFile> {
-    return this.files
-  }
-
-  /** Content-addressed parsed metadata shared by every path with the same hash. */
-  get metadata(): ReadonlyMap<string, CachedContentMetadata> {
-    return this.contents
-  }
-
   /** Restores HEAD/checkpoint/deltas while the service is being created. */
-  private async restoreLocalIndex(): Promise<void> {
-    await this.indexArchive.initialize()
-    await this.reloadStoredIndex()
+  private async restoreLocalCache(): Promise<void> {
+    const head = await readMetadataArchiveHead(this.vault, this.archivePath)
+    if (head) {
+      try {
+        const snapshot = await loadArchiveDocuments(
+          await readMetadataArchiveDocuments(
+            this.vault,
+            this.archivePath,
+            head,
+            { validateEntry: isMetadataArchiveEntry },
+          ),
+          { validateEntry: isMetadataArchiveEntry },
+        )
+        this.applyArchiveSnapshot(snapshot)
+      } catch (error) {
+        if (!(error instanceof ArchiveFormatError)) throw error
+        this.clearArchiveState()
+        await clearMetadataArchive(this.vault, this.archivePath)
+      }
+    }
+    await this.reloadStoredCache()
   }
 
   /**
-   * User-initiated index export. Coalesces repeated clicks and owns its UI
+   * User-initiated cache export. Coalesces repeated clicks and owns its UI
    * feedback so callers do not need App-level export state.
    */
-  exportIndex(): Promise<void> {
-    if (this.indexExportPromise) return this.indexExportPromise
-    const pending = this.flushIndex()
+  exportCache(): Promise<void> {
+    if (this.cacheExportPromise) return this.cacheExportPromise
+    const pending = this.save()
       .then(({ generation }) => {
-        new Notice(`索引已导出到 .cnote（第 ${generation} 代）`)
+        new Notice(`Metadata Cache 已导出到 .cnote（第 ${generation} 代）`)
       })
       .catch((error) => {
         const detail = error instanceof Error ? error.message : String(error)
-        console.error('Index export failed:', error)
-        new Notice(`索引导出失败：${detail}`)
+        console.error('Metadata cache export failed:', error)
+        new Notice(`Metadata Cache 导出失败：${detail}`)
       })
       .finally(() => {
-        if (this.indexExportPromise === pending) this.indexExportPromise = null
+        if (this.cacheExportPromise === pending) this.cacheExportPromise = null
       })
-    this.indexExportPromise = pending
+    this.cacheExportPromise = pending
     return pending
   }
 
   /** Persists Maps for lifecycle and sync callers without UI feedback. */
-  async flushIndex(): Promise<MetadataIndexArchiveResult> {
+  async save(): Promise<MetadataCacheArchiveResult> {
     await this.flush()
-    return this.indexArchive.exportIndex()
+    return withMetadataArchiveLock(this.vault, () => this.exportArchive())
   }
 
-  /** Imports a synchronized archive and rebuilds all runtime derived indexes. */
-  async importIndex(): Promise<MetadataIndexArchiveResult | null> {
-    const result = await this.indexArchive.importIndex()
-    if (result) await this.reloadStoredIndex()
-    return result
+  /** Imports a synchronized archive and rebuilds all derived runtime data. */
+  async reload(): Promise<MetadataCacheArchiveResult | null> {
+    await this.updateQueue
+    await this.persistCache()
+    return withMetadataArchiveLock(this.vault, async () => {
+      const head = await readMetadataArchiveHead(this.vault, this.archivePath)
+      if (!head) return null
+      try {
+        const snapshot = await this.readArchiveSnapshot(head)
+        this.applyArchiveSnapshot(snapshot)
+        await this.reloadStoredCache()
+        return archiveResult(snapshot)
+      } catch (error) {
+        if (!(error instanceof ArchiveFormatError)) throw error
+        await clearMetadataArchive(this.vault, this.archivePath)
+        this.archiveBase = null
+        return null
+      }
+    })
   }
 
   /** Rebuilds runtime path and metadata Maps after an archive import. */
-  private async reloadStoredIndex(): Promise<void> {
+  private async reloadStoredCache(): Promise<void> {
     await this.updateQueue
     this.cacheLoaded = false
     this.clear()
@@ -243,36 +287,12 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.scanVersion++
   }
 
-  /** Revalidates and indexes one file without scanning the rest of the Vault. */
+  /** Revalidates and caches one file without scanning the rest of the Vault. */
   async refreshFile(path: string): Promise<void> {
     if (this.disposed) return
     await this.vault.whenReady()
     await this.loadCache()
     await this.enqueueUpdate(() => this.refreshPath(path))
-  }
-
-  /** Adds trusted content-addressed metadata without depending on its producer. */
-  async mergeContentMetadata(
-    values: readonly CachedContentMetadata[],
-  ): Promise<void> {
-    await this.loadCache()
-    let changed = false
-    for (const value of values) {
-      if (!isCachedContentMetadata(value)) continue
-      const current = this.contents.get(value.contentHash)
-      const next: CachedContentMetadata = {
-        contentHash: value.contentHash,
-        frontmatter: value.frontmatter,
-        aliases: value.aliases,
-        links: value.links,
-        tags: value.tags,
-        lists: value.lists,
-      }
-      if (JSON.stringify(current) === JSON.stringify(next)) continue
-      this.contents.set(value.contentHash, next)
-      changed = true
-    }
-    if (changed) await this.persistCache(false)
   }
 
   async rebuild(): Promise<void> {
@@ -294,12 +314,12 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       if (stat.kind !== 'file') continue
       nextPaths.add(entry.path)
       changed =
-        (await this.indexFile(vault, entry.path, stat, parser)) || changed
+        (await this.cacheFile(vault, entry.path, stat, parser)) || changed
     }
 
     for (const path of [...this.files.keys()]) {
       if (!nextPaths.has(path)) {
-        this.removeIndexes(path)
+        this.removePathData(path)
         this.trigger('deleted', path)
         changed = true
       }
@@ -308,30 +328,41 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       if (this.garbageCollect()) await this.persistCache()
       return
     }
-    this.rebuildLinkIndexes()
+    this.rebuildLinks()
     this.garbageCollect()
     await this.persistCache()
     this.trigger('resolved')
   }
 
-  getFileCache(path: string): CachedMarkdown | null {
-    return this.markdown.get(path) ?? null
+  /** Returns parsed metadata by Vault path. Content hashes stay private. */
+  get(path: string): CachedMetadata | null {
+    return this.pathMetadata.get(path) ?? null
   }
 
-  getContentMetadata(contentHash: string): CachedContentMetadata | null {
-    return this.contents.get(contentHash) ?? null
+  has(path: string): boolean {
+    return this.pathMetadata.has(path)
+  }
+
+  entries(): Array<readonly [string, CachedMetadata]> {
+    return [...this.pathMetadata.entries()]
+  }
+
+  values(): CachedMetadata[] {
+    return [...this.pathMetadata.values()]
   }
 
   getFile(path: string): CachedFile | null {
-    return this.files.get(path) ?? null
+    const file = this.files.get(path)
+    return file ? publicFile(file) : null
   }
 
   getFiles(): CachedFile[] {
-    return [...this.files.values()]
+    return [...this.files.values()].map(publicFile)
   }
 
-  getMarkdownFiles(): CachedMarkdown[] {
-    return [...this.markdown.values()]
+  /** Runtime-only path revision for render caches; content identity stays private. */
+  getRevision(path: string): number {
+    return this.revisions.get(path) ?? 0
   }
 
   getResolvedLinks(path: string): ReadonlyMap<string, number> {
@@ -364,7 +395,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
         path: file.path,
         mtime: file.mtime,
         size: file.size,
-        aliases: this.markdown.get(file.path)?.aliases,
+        aliases: this.pathMetadata.get(file.path)?.aliases,
       }
     }
     return out
@@ -434,10 +465,10 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       await this.rebuild()
       return
     }
-    const changed = await this.indexFile(vault, path, stat, parser)
+    const changed = await this.cacheFile(vault, path, stat, parser)
     if (this.disposed) return
     if (!changed) return
-    this.rebuildLinkIndexes()
+    this.rebuildLinks()
     this.garbageCollect()
     this.scheduleCacheSave()
     this.trigger('changed', path)
@@ -448,7 +479,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     await this.refreshPath(newPath)
   }
 
-  private async indexFile(
+  private async cacheFile(
     vault: Vault,
     path: string,
     stat: FileStat,
@@ -457,13 +488,13 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     const file = this.buildCachedFile(path, stat)
     const previous = this.files.get(path)
     const markdownPath = isMarkdownPath(path)
-    const indexedHash = this.contentHashForStat(path, stat)
-    if (indexedHash) file.contentHash = indexedHash
+    const cachedHash = this.contentHashForStat(path, stat)
+    if (cachedHash) file.contentHash = cachedHash
     if (
       previous?.mtime === file.mtime &&
       previous.size === file.size &&
       previous.sourceRevision === file.sourceRevision &&
-      this.markdown.has(path) === markdownPath &&
+      this.pathMetadata.has(path) === markdownPath &&
       (!markdownPath ||
         (typeof previous.contentHash === 'string' &&
           this.contents.has(previous.contentHash)))
@@ -472,14 +503,14 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     }
 
     if (!markdownPath) {
-      this.attachFile(file)
+      this.commitPathMetadata(file)
       return true
     }
 
     if (file.contentHash) {
       const cached = this.contents.get(file.contentHash)
       if (cached) {
-        this.attachFile(file, cached)
+        this.commitPathMetadata(file, cached)
         return true
       }
     }
@@ -489,7 +520,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     const contentHash = await hashText(content)
     if (this.disposed) return false
     file.contentHash = contentHash
-    if (previous?.contentHash === contentHash && this.markdown.has(path)) {
+    if (previous?.contentHash === contentHash && this.pathMetadata.has(path)) {
       this.files.set(path, file)
       return true
     }
@@ -509,19 +540,31 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       }
       this.contents.set(file.contentHash, metadata)
     }
-    this.attachFile(file, metadata)
+    this.commitPathMetadata(file, metadata)
     return true
   }
 
-  private attachFile(file: CachedFile, metadata?: CachedContentMetadata): void {
-    this.removeIndexes(file.path)
+  /** Adds content metadata before atomically switching the runtime path view. */
+  private commitPathMetadata(
+    file: InternalCachedFile,
+    metadata?: StoredContentMetadata,
+  ): void {
+    this.removePathData(file.path)
     this.files.set(file.path, file)
+    this.revisions.set(file.path, this.nextRevision++)
     this.addToMap(this.byName, normalizeKey(file.name), file.path)
     this.addToMap(this.byStem, normalizeKey(file.stem), file.path)
     if (!metadata) return
-    const markdown: CachedMarkdown = { path: file.path, ...metadata }
-    this.markdown.set(file.path, markdown)
-    for (const alias of markdown.aliases)
+    const cached: CachedMetadata = {
+      path: file.path,
+      frontmatter: metadata.frontmatter,
+      aliases: metadata.aliases,
+      links: metadata.links,
+      tags: metadata.tags,
+      lists: metadata.lists,
+    }
+    this.pathMetadata.set(file.path, cached)
+    for (const alias of cached.aliases)
       this.addToMap(this.byAlias, normalizeKey(alias), file.path)
   }
 
@@ -530,37 +573,40 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     let changed = false
     for (const filePath of [...this.files.keys()]) {
       if (filePath === path || filePath.startsWith(prefix)) {
-        this.removeIndexes(filePath)
+        this.removePathData(filePath)
         changed = true
       }
     }
     if (!changed) return false
-    this.rebuildLinkIndexes()
+    this.rebuildLinks()
     if (!preserveContent) this.garbageCollect()
     this.scheduleCacheSave()
     this.trigger('deleted', path)
     return true
   }
 
-  private removeIndexes(path: string): void {
+  private removePathData(path: string): void {
     const file = this.files.get(path)
     if (file) {
       this.removeFromMap(this.byName, normalizeKey(file.name), path)
       this.removeFromMap(this.byStem, normalizeKey(file.stem), path)
       this.files.delete(path)
     }
-    const md = this.markdown.get(path)
+    const md = this.pathMetadata.get(path)
     if (md) {
       for (const alias of md.aliases)
         this.removeFromMap(this.byAlias, normalizeKey(alias), path)
-      this.markdown.delete(path)
+      this.pathMetadata.delete(path)
     }
+    this.revisions.delete(path)
   }
 
   private clear(): void {
     this.files.clear()
     this.contents.clear()
-    this.markdown.clear()
+    this.pathMetadata.clear()
+    this.revisions.clear()
+    this.nextRevision = 1
     this.byStem.clear()
     this.byName.clear()
     this.byAlias.clear()
@@ -587,7 +633,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.unsubscribers = []
   }
 
-  private buildCachedFile(path: string, stat: FileStat): CachedFile {
+  private buildCachedFile(path: string, stat: FileStat): InternalCachedFile {
     const name = basename(path)
     const dot = name.lastIndexOf('.')
     const extension = dot > 0 ? name.slice(dot).toLowerCase() : ''
@@ -605,15 +651,15 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   }
 
   private contentHashForStat(path: string, stat: FileStat): string | null {
-    const indexed = this.files.get(path)
+    const cached = this.files.get(path)
     if (
-      !indexed ||
+      !cached ||
       stat.kind !== 'file' ||
-      indexed.mtime !== stat.mtime ||
-      indexed.size !== stat.size
+      cached.mtime !== stat.mtime ||
+      cached.size !== stat.size
     )
       return null
-    return indexed.contentHash ?? null
+    return cached.contentHash ?? null
   }
 
   private canonicalMarkdownPath(target: string): string {
@@ -641,12 +687,12 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (set.size === 0) map.delete(key)
   }
 
-  private rebuildLinkIndexes(): void {
+  private rebuildLinks(): void {
     this.resolvedLinks.clear()
     this.unresolvedLinks.clear()
     this.backlinks.clear()
 
-    for (const [source, metadata] of this.markdown) {
+    for (const [source, metadata] of this.pathMetadata) {
       for (const link of metadata.links) {
         const resolution = this.resolveLink(link.target)
         if (resolution.kind !== 'resolved') {
@@ -676,10 +722,10 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private async loadCache(): Promise<void> {
     if (this.cacheLoaded) return
     this.cacheLoaded = true
-    const [files, contents] = await Promise.all([
-      Promise.resolve(this.fileStore.load()),
-      this.contentStore.load(isCachedContentMetadata),
-    ])
+    const files = [...this.pathRecords.values()].sort(
+      (left, right) => left.path.localeCompare(right.path),
+    )
+    const contents = [...this.metadataRecords.values()]
     this.lastCacheSaveAt = Date.now()
 
     this.clear()
@@ -693,9 +739,9 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       })
       if (entry.hash) file.contentHash = entry.hash
       const metadata = entry.hash ? this.contents.get(entry.hash) : undefined
-      this.attachFile(file, metadata)
+      this.commitPathMetadata(file, metadata)
     }
-    this.rebuildLinkIndexes()
+    this.rebuildLinks()
     this.trigger('resolved')
   }
 
@@ -720,26 +766,178 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       clearTimeout(this.cacheSaveTimer)
       this.cacheSaveTimer = null
     }
-    this.fileStore.save(
-      [...this.files.values()]
-        .map(
-          (file): StoredFileCacheEntry => ({
-            path: file.path,
-            mtime: file.mtime,
-            size: file.size,
-            ...(file.contentHash ? { hash: file.contentHash } : {}),
-          }),
-        )
-        .sort((left, right) => left.path.localeCompare(right.path)),
-      journal,
-    )
-    await this.contentStore.save(
-      [...this.contents.values()].sort((left, right) =>
-        left.contentHash.localeCompare(right.contentHash),
+    this.garbageCollect()
+
+    // Content-addressed values are installed before path references switch.
+    // Both replacements are synchronous, so archive capture cannot observe a
+    // path that points at metadata which has not been installed yet.
+    replaceRecords(
+      this.metadataRecords,
+      new Map(
+        [...this.contents.values()]
+          .sort((left, right) =>
+            left.contentHash.localeCompare(right.contentHash))
+          .map((metadata) => [metadata.contentHash, metadata]),
       ),
-      { journal },
+      journal
+        ? (key, operation) => this.recordChange('metadata', key, operation)
+        : null,
+    )
+    replaceRecords(
+      this.pathRecords,
+      new Map(
+        [...this.files.values()]
+          .map(
+            (file): StoredPathMetadata => ({
+              path: file.path,
+              mtime: file.mtime,
+              size: file.size,
+              ...(file.contentHash ? { hash: file.contentHash } : {}),
+            }),
+          )
+          .sort((left, right) => left.path.localeCompare(right.path))
+          .map((entry) => [entry.path, entry]),
+      ),
+      journal
+        ? (key, operation) => this.recordChange('path', key, operation)
+        : null,
     )
     this.lastCacheSaveAt = Date.now()
+  }
+
+  private async exportArchive(): Promise<MetadataCacheArchiveResult> {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const head = await readMetadataArchiveHead(this.vault, this.archivePath)
+      let output
+      try {
+        output = await prepareArchiveExport(
+          this.captureArchive(),
+          head ? { head } : null,
+          { validateEntry: isMetadataArchiveEntry },
+        )
+      } catch (error) {
+        if (error instanceof ArchiveBaseMismatchError && head) {
+          this.applyArchiveSnapshot(await this.readArchiveSnapshot(head))
+          continue
+        }
+        if (error instanceof ArchiveFormatError) {
+          await clearMetadataArchive(this.vault, this.archivePath)
+          this.resetArchiveBase()
+          continue
+        }
+        throw error
+      }
+      if (!(await publishMetadataArchive(
+        this.vault,
+        this.archivePath,
+        output,
+      ))) continue
+      this.acknowledgeArchive(output.token)
+      return archiveResult(output.snapshot)
+    }
+    throw new Error('Metadata cache HEAD changed repeatedly during export')
+  }
+
+  private readArchiveSnapshot(
+    head: string,
+  ): Promise<IncrementalArchiveSnapshot> {
+    return readMetadataArchiveDocuments(
+      this.vault,
+      this.archivePath,
+      head,
+      { validateEntry: isMetadataArchiveEntry },
+    ).then((documents) =>
+      loadArchiveDocuments(documents, {
+        validateEntry: isMetadataArchiveEntry,
+      }))
+  }
+
+  private captureArchive(): ArchiveCapture {
+    const entries: ArchiveEntry[] = [
+      ...[...this.metadataRecords].map(([key, value]) => ({
+        collection: 'metadata',
+        key,
+        value,
+      })),
+      ...[...this.pathRecords].map(([key, value]) => ({
+        collection: 'path',
+        key,
+        value,
+      })),
+    ]
+    return {
+      collections: ['metadata', 'path'],
+      entries,
+      pending: [...this.changeLog.values()],
+      base: this.archiveBase ? { ...this.archiveBase } : null,
+    }
+  }
+
+  private applyArchiveSnapshot(snapshot: IncrementalArchiveSnapshot): void {
+    const paths = new Map<string, StoredPathMetadata>()
+    const metadata = new Map<string, StoredContentMetadata>()
+    for (const entry of snapshot.entries) {
+      if (!isMetadataArchiveEntry(entry))
+        throw new ArchiveFormatError('Invalid metadata cache entry')
+      if (entry.collection === 'path')
+        paths.set(entry.key, entry.value as StoredPathMetadata)
+      else metadata.set(entry.key, entry.value as StoredContentMetadata)
+    }
+
+    // Remote data becomes the new base; unexported local changes are replayed.
+    for (const change of this.changeLog.values()) {
+      const target = change.collection === 'path' ? paths : metadata
+      const local = change.collection === 'path'
+        ? this.pathRecords
+        : this.metadataRecords
+      if (change.operation === 'remove') target.delete(change.key)
+      else if (local.has(change.key))
+        target.set(change.key, local.get(change.key) as never)
+    }
+    validatePathMetadataReferences(paths, metadata)
+    replaceRecords(this.metadataRecords, metadata, null)
+    replaceRecords(this.pathRecords, paths, null)
+    this.archiveBase = archiveBaseOf(snapshot)
+  }
+
+  private acknowledgeArchive(token: ArchiveExportToken): void {
+    for (const change of token.changes) {
+      const id = changeId(change.collection, change.key)
+      if (this.changeLog.get(id)?.localRevision === change.localRevision)
+        this.changeLog.delete(id)
+    }
+    this.archiveBase = { ...token.base }
+  }
+
+  private recordChange(
+    collection: 'path' | 'metadata',
+    key: string,
+    operation: ArchivePendingChange['operation'],
+  ): void {
+    this.changeLog.set(changeId(collection, key), {
+      collection,
+      key,
+      operation,
+      localRevision: this.nextLogRevision++,
+    })
+  }
+
+  private resetArchiveBase(): void {
+    this.archiveBase = null
+    this.changeLog.clear()
+    this.nextLogRevision = 1
+    for (const key of this.metadataRecords.keys())
+      this.recordChange('metadata', key, 'set')
+    for (const key of this.pathRecords.keys())
+      this.recordChange('path', key, 'set')
+  }
+
+  private clearArchiveState(): void {
+    this.pathRecords.clear()
+    this.metadataRecords.clear()
+    this.changeLog.clear()
+    this.archiveBase = null
+    this.nextLogRevision = 1
   }
 
   private garbageCollect(): boolean {
@@ -759,101 +957,14 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   }
 }
 
-export function isCachedContentMetadata(
-  value: unknown,
-): value is CachedContentMetadata {
-  return (
-    isRecord(value) &&
-    isContentHash(value.contentHash) &&
-    isRecord(value.frontmatter) &&
-    isStringArray(value.aliases) &&
-    Array.isArray(value.links) &&
-    value.links.every(isWikiLinkInfo) &&
-    isStringArray(value.tags) &&
-    Array.isArray(value.lists) &&
-    value.lists.every(isListItem)
-  )
-}
-
-function isWikiLinkInfo(value: unknown): value is WikiLinkInfo {
-  return (
-    isRecord(value) &&
-    typeof value.target === 'string' &&
-    (value.alias === undefined || typeof value.alias === 'string') &&
-    (value.anchor === undefined || typeof value.anchor === 'string') &&
-    isStringArray(value.headingPath) &&
-    isStringArray(value.lineTags) &&
-    Number.isInteger(value.from) &&
-    Number.isInteger(value.to)
-  )
-}
-
-function isListItem(value: unknown): value is ListItem {
-  return (
-    isRecord(value) &&
-    (value.kind === 'list' || value.kind === 'task' || value.kind === 'bujo') &&
-    typeof value.text === 'string' &&
-    typeof value.visual === 'string' &&
-    Number.isInteger(value.line) &&
-    Number.isInteger(value.lineCount) &&
-    (value.heading === null || typeof value.heading === 'string') &&
-    (value.parent === null || Number.isInteger(value.parent)) &&
-    Array.isArray(value.children) &&
-    value.children.every(isListItem) &&
-    typeof value.symbol === 'string' &&
-    (value.signifier === null || typeof value.signifier === 'string') &&
-    (value.status === null || typeof value.status === 'string') &&
-    typeof value.checked === 'boolean' &&
-    isStringRecord(value.fields) &&
-    isStringArray(value.tags)
-  )
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string')
-}
-
-function isStringRecord(value: unknown): value is Record<string, string> {
-  return (
-    isRecord(value) &&
-    Object.values(value).every((item) => typeof item === 'string')
-  )
-}
-
-function isContentHash(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
-}
-
-function isMarkdownPath(path: string): boolean {
-  return path.toLowerCase().endsWith('.md')
-}
-
-function normalizeKey(value: string): string {
-  return value.trim().replace(/\.md$/i, '').toLocaleLowerCase()
-}
-
-function extractAliases(value: unknown): string[] {
-  if (Array.isArray(value))
-    return value
-      .map(String)
-      .map((s) => s.trim())
-      .filter(Boolean)
-  if (typeof value === 'string')
-    return value
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-  return []
-}
-
-async function hashText(content: string): Promise<string> {
-  const bytes = new TextEncoder().encode(content)
-  const digest = await crypto.subtle.digest('SHA-256', bytes)
-  return [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('')
+function publicFile(file: InternalCachedFile): CachedFile {
+  return {
+    path: file.path,
+    name: file.name,
+    stem: file.stem,
+    extension: file.extension,
+    kind: 'file',
+    mtime: file.mtime,
+    size: file.size,
+  }
 }

@@ -1,4 +1,4 @@
-// Browser-only device storage. Vault index persistence lives in MetadataCache.
+// Browser-only device storage. Vault metadata persistence lives in MetadataCache.
 const DB_NAME = 'cnote-device-cache'
 const DB_VERSION = 11
 

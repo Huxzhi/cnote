@@ -57,7 +57,7 @@ export class FolderOverviewModal extends Modal {
         try {
           intro = await this.app.vault.read(analysis.introPath)
         } catch {
-          // 索引可能来自缓存；说明文件暂时不可读时仍展示其余目录分析。
+          // metadata 可能来自缓存；说明文件暂时不可读时仍展示其余目录分析。
         }
       }
       if (!this.overlayEl.isConnected) return

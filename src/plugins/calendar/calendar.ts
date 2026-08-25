@@ -319,7 +319,7 @@ export class CalendarPlugin extends Plugin {
     this.data = parseStoredCalendarData(stored) ?? this.data
     this.registerApi<CalendarPluginApi>({
       getItems: () => [
-        ...collectCalendarItems(this.app.metadataCache.getMarkdownFiles()),
+        ...collectCalendarItems(this.app.metadataCache.values()),
         ...collectRemoteCalendarItems(this.data.events),
         ...collectRemoteReminderItems(this.data.reminders),
       ],

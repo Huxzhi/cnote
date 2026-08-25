@@ -43,7 +43,7 @@ export class GlobalGraphView extends ItemView {
     this.disposeViewport = null
     this.contentEl.replaceChildren()
     const graph = buildGlobalLinkGraph(
-      this.app.metadataCache.getMarkdownFiles(),
+      this.app.metadataCache.values(),
       (path) => this.app.metadataCache.getResolvedLinks(path),
     )
     this.contentEl.appendChild(this.renderHeader(graph))

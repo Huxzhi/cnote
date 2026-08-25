@@ -21,11 +21,13 @@ type CoreSection = 'appearance' | 'editor' | 'files' | 'hotkeys' | 'plugins'
 type SectionId = CoreSection | `plugin:${string}`
 
 export interface FileSettingsController {
-  exportIndex(): Promise<void>
+  exportCache(): Promise<void>
   isBackgroundFileScanningEnabled(): boolean
   setBackgroundFileScanning(enabled: boolean): void
   getFileExcludePatterns(): readonly string[]
   setFileExcludePatterns(patterns: readonly string[]): void
+  getMetadataCachePath(): string
+  setMetadataCachePath(path: string): string
 }
 
 export interface EditorSettingsController {
@@ -296,11 +298,37 @@ export class SettingsModal extends Modal {
   }
 
   private renderFiles(): void {
-    this.addHeading('文件', '控制当前浏览器设备如何维护文件索引和元数据。')
+    this.addHeading('文件', '控制当前浏览器设备如何维护文件和 metadata。')
+    let cachePathDraft = this.fileSettings.getMetadataCachePath()
+    let cachePathInput: HTMLInputElement | null = null
     new Setting(this.contentEl_)
-      .setName('导出索引')
+      .setName('Metadata Cache 位置')
       .setDesc(
-        '将 path 与 metadata 数据增量导出到当前 Vault 的 .cnote/metadataCache。',
+        '保存在当前 Vault 的 .cnote 目录中。修改后将在下次打开该 Vault 时生效。',
+      )
+      .addText((text) => {
+        cachePathInput = text.inputEl
+        text
+          .setPlaceholder('.cnote/metadataCache')
+          .setValue(cachePathDraft)
+          .onChange((value) => {
+            cachePathDraft = value
+          })
+      })
+      .addButton((button) =>
+        button
+          .setButtonText('应用')
+          .onClick(() => {
+            cachePathDraft = this.fileSettings.setMetadataCachePath(
+              cachePathDraft,
+            )
+            if (cachePathInput) cachePathInput.value = cachePathDraft
+          }),
+      )
+    new Setting(this.contentEl_)
+      .setName('导出 Metadata Cache')
+      .setDesc(
+        `将 path 与 metadata 数据增量导出到 ${this.fileSettings.getMetadataCachePath()}。`,
       )
       .addButton((button) =>
         button
@@ -309,7 +337,7 @@ export class SettingsModal extends Modal {
           .onClick(async () => {
             button.setDisabled(true).setButtonText('正在导出…')
             try {
-              await this.fileSettings.exportIndex()
+              await this.fileSettings.exportCache()
             } finally {
               button.setDisabled(false).setButtonText('导出到 .cnote')
             }
@@ -337,7 +365,7 @@ export class SettingsModal extends Modal {
     new Setting(this.contentEl_)
       .setName('文件排除规则')
       .setDesc(
-        '每行填写一个文件或目录名称，支持 * 和 ? 通配符。匹配路径中的任意一级名称后，该项及其后代不会进入文件索引和 metadata。应用后会重新校验索引；.cnote 始终排除。',
+        '每行填写一个文件或目录名称，支持 * 和 ? 通配符。匹配路径中的任意一级名称后，该项及其后代不会进入文件树和 metadata。应用后会重新校验缓存；.cnote 始终排除。',
       )
       .addTextArea((text) => {
         excludeInput = text.inputEl

@@ -124,9 +124,7 @@ export class MarkdownView extends TextFileView {
         await this.app.workspace.openFile(path)
       }
       const getRevision = (path: string) => {
-        const file = this.app.metadataCache.getFile(path)
-        const revision =
-          file?.contentHash ?? file?.sourceRevision ?? file?.mtime ?? ''
+        const revision = this.app.metadataCache.getRevision(path)
         return `${revision}:${this.embedRevision}`
       }
       const createNestedMarkdownExtensions = (
@@ -270,7 +268,7 @@ export class MarkdownView extends TextFileView {
         this.app.metadataCache.getResolvedLinks(path),
       getBacklinks: (path) =>
         this.app.metadataCache.getBacklinksForFile(path).sources,
-      getMarkdownFiles: () => this.app.metadataCache.getMarkdownFiles(),
+      getMarkdownFiles: () => this.app.metadataCache.values(),
       openFile: async (path) => {
         await this.app.workspace.openFile(path)
       },

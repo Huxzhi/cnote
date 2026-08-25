@@ -84,13 +84,13 @@ test('App delegates Vault switching to the bootstrap layer', async () => {
   assert.deepEqual(requested, ['local', 'opfs']);
 });
 
-test('App exposes index export as a core ribbon action', async () => {
+test('App exposes metadata cache export as a core ribbon action', async () => {
   const { ws } = await makeApp();
 
   const action = ws
     .getRibbonActions()
-    .find((candidate) => candidate.id === 'export-index');
-  assert.equal(action?.title, '导出索引到 .cnote');
+    .find((candidate) => candidate.id === 'export-metadata-cache');
+  assert.equal(action?.title, '导出 Metadata Cache 到 .cnote');
   assert.equal(action?.position, 'bottom');
 });
 

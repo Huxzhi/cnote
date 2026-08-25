@@ -41,14 +41,14 @@ export class FileManager {
     this.vault = null
   }
 
-  /** Moves a Vault entry and coordinates the affected directory index state. */
+  /** Moves a Vault entry and lets Vault publish the resulting tree change. */
   async moveEntry(source: VaultEntry, targetDir: string): Promise<VaultEntry> {
     if (!canMoveEntry(source, targetDir))
       throw new Error(`Cannot move "${source.path}" to "${targetDir}"`)
     return this.renameEntry(source, joinPath(targetDir, source.name))
   }
 
-  /** Renames or moves an entry and applies the UI/index side effects once. */
+  /** Renames or moves an entry; Vault events drive dependent runtime updates. */
   async renameEntry(source: VaultEntry, nextPath: string): Promise<VaultEntry> {
     const vault = this.requireVault()
     if (source.path === nextPath) return source

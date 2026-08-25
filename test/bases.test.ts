@@ -6,7 +6,7 @@ import {
 } from '../src/plugins/core/bases/baseQuery.ts'
 import type {
   CachedFile,
-  CachedMarkdown,
+  CachedMetadata,
   MetadataCache,
 } from '../src/metadata/metadataCache.ts'
 
@@ -51,7 +51,7 @@ test('queryBase filters, sorts and limits metadata rows', () => {
     file('books/Beta.md'),
     file('notes/Other.md'),
   ]
-  const markdown = new Map<string, CachedMarkdown>([
+  const markdown = new Map<string, CachedMetadata>([
     [
       'books/Alpha.md',
       note('books/Alpha.md', {
@@ -79,7 +79,7 @@ test('queryBase filters, sorts and limits metadata rows', () => {
   ])
   const metadata = {
     getFiles: () => files,
-    getFileCache: (path: string) => markdown.get(path) ?? null,
+    get: (path: string) => markdown.get(path) ?? null,
     getBacklinksForFile: () => ({ target: '', sources: new Map() }),
   } as unknown as MetadataCache
   const parsed = parseBaseConfig(`
@@ -128,7 +128,7 @@ test('real Base config supports date durations, ISO sorting and backlinks', () =
     file('Yesterday.md', now - 24 * 60 * 60 * 1000),
     file('Old.md', now - 4 * 24 * 60 * 60 * 1000),
   ]
-  const markdown = new Map<string, CachedMarkdown>([
+  const markdown = new Map<string, CachedMetadata>([
     [
       'Recent.md',
       note('Recent.md', {
@@ -156,7 +156,7 @@ test('real Base config supports date durations, ISO sorting and backlinks', () =
   ])
   const metadata = {
     getFiles: () => files,
-    getFileCache: (path: string) => markdown.get(path) ?? null,
+    get: (path: string) => markdown.get(path) ?? null,
     getBacklinksForFile: (path: string) => ({
       target: path,
       sources: backlinks.get(path) ?? new Map(),
@@ -210,10 +210,9 @@ function file(path: string, mtime = 1): CachedFile {
 function note(
   path: string,
   frontmatter: Record<string, unknown>,
-): CachedMarkdown {
+): CachedMetadata {
   return {
     path,
-    contentHash: 'a'.repeat(64),
     frontmatter,
     aliases: [],
     links: [],

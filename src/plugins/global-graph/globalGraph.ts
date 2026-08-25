@@ -32,7 +32,7 @@ interface MutableEdge {
   directions: Set<string>
 }
 
-/** Build one vault-wide graph from MetadataCache's resolved link index. */
+/** Build one vault-wide graph from MetadataCache's resolved links. */
 export function buildGlobalLinkGraph(
   files: readonly { path: string }[],
   getResolvedLinks: (path: string) => ReadonlyMap<string, number>,

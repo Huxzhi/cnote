@@ -146,9 +146,10 @@ test('MetadataCache exports its runtime Maps through Vault files', async () => {
   const metadata = await MetadataCache.create(vault)
   await metadata.rebuild()
 
-  const first = await metadata.flushIndex()
+  const first = await metadata.save()
   assert.equal(first.generation, 1)
-  assert.ok(metadata.fileCache.get('A.md')?.contentHash)
+  assert.ok(metadata.get('A.md'))
+  assert.equal('contentHash' in metadata.get('A.md')!, false)
   const head = JSON.parse(await vault.read(
     '.cnote/metadataCache/HEAD.json',
   ))
@@ -164,20 +165,36 @@ test('MetadataCache exports its runtime Maps through Vault files', async () => {
     'path',
     'size',
   ])
-  assert.equal(metadata.metadata.size, 1)
+  assert.equal(checkpoint.entries.filter((entry) =>
+    entry.collection === 'metadata').length, 1)
+  const checkpointMetadataHashes = new Set(
+    checkpoint.entries
+      .filter((entry) => entry.collection === 'metadata')
+      .map((entry) => entry.key),
+  )
+  assert.equal(checkpointMetadataHashes.has(storedPath.hash), true)
   assert.ok(checkpoint.entries.some((entry) =>
     entry.collection === 'path' && entry.key === 'A.md'))
 
   await vault.write('A.md', '# Changed')
   await metadata.whenIdle()
-  const second = await metadata.flushIndex()
+  const second = await metadata.save()
   assert.equal(second.generation, 2)
-  const changedHash = metadata.fileCache.get('A.md')?.contentHash
-  assert.ok(changedHash)
+  assert.ok(metadata.getRevision('A.md'))
   const secondHead = JSON.parse(
     await vault.read('.cnote/metadataCache/HEAD.json'),
   )
   assert.equal(secondHead.deltaHashes.length, 1)
+  const delta = JSON.parse(await vault.read(
+    `.cnote/metadataCache/deltas/${secondHead.deltaHashes[0]}.json`,
+  ))
+  const metadataSet = delta.changes.findIndex((change) =>
+    change.type === 'set' && change.collection === 'metadata')
+  const pathSet = delta.changes.findIndex((change) =>
+    change.type === 'set' && change.collection === 'path' &&
+    change.key === 'A.md')
+  assert.ok(metadataSet >= 0)
+  assert.ok(pathSet > metadataSet)
 
   metadata.dispose()
   vault.dispose()
@@ -185,13 +202,25 @@ test('MetadataCache exports its runtime Maps through Vault files', async () => {
   const restoredVault = new Vault(adapter)
   await restoredVault.initialize()
   const restoredMetadata = await MetadataCache.create(restoredVault)
-  assert.equal(
-    restoredMetadata.fileCache.get('A.md')?.contentHash,
-    changedHash,
-  )
-  assert.equal(restoredMetadata.metadata.size, 1)
+  assert.deepEqual(restoredMetadata.get('A.md')?.tags, [])
   restoredMetadata.dispose()
   restoredVault.dispose()
+})
+
+test('MetadataCache reads and writes its configured Vault archive path', async () => {
+  const adapter = new TestOpfsVault({ 'Configured.md': '# configured' })
+  const vault = new Vault(adapter)
+  await vault.initialize()
+  const metadata = await MetadataCache.create(vault, {
+    archivePath: '.cnote/custom-metadata',
+  })
+  await metadata.rebuild()
+  await metadata.save()
+
+  assert.ok(await vault.stat('.cnote/custom-metadata/HEAD.json'))
+  assert.equal(await vault.stat('.cnote/metadataCache'), null)
+  metadata.dispose()
+  vault.dispose()
 })
 
 test('OpfsVault binary writes preserve bytes and report byte size', async () => {

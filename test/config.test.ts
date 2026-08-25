@@ -33,10 +33,12 @@ test('initialize creates current config dirs and preserves an existing appearanc
   assert.equal((await vault.stat('.cnote/plugins')).kind, 'folder');
   assert.equal(await vault.stat('.cnote/cache'), null);
   assert.equal(JSON.parse(await vault.read('.cnote/appearance.json')).theme, 'dark');
-  assert.deepEqual(
-    JSON.parse(await vault.read('.cnote/settings.json')).fileExcludePatterns,
-    ['node_modules', '.npm', 'npm-cache', '.DS_Store', '._*', '.*'],
-  );
+  assert.deepEqual(JSON.parse(await vault.read('.cnote/settings.json')), {
+    fileExcludePatterns: [
+      'node_modules', '.npm', 'npm-cache', '.DS_Store', '._*', '.*',
+    ],
+    metadataCachePath: '.cnote/metadataCache',
+  });
   await vault.write('.cnote/appearance.json', '{"theme":"light"}');
   await store.initialize();
   assert.equal(JSON.parse(await vault.read('.cnote/appearance.json')).theme, 'light');
@@ -53,6 +55,7 @@ test('initialize preserves and loads cross-device Vault settings', async () => {
 
   assert.deepEqual(readVaultSettings(store), {
     fileExcludePatterns: ['node_modules', 'dist', '*.tmp'],
+    metadataCachePath: '.cnote/metadataCache',
   });
   assert.deepEqual(JSON.parse(await vault.read('.cnote/settings.json')), {
     fileExcludePatterns: ['node_modules', 'dist', '*.tmp'],

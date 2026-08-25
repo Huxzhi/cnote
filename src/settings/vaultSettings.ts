@@ -8,10 +8,12 @@ export const VAULT_SETTINGS_STORAGE_KEY = 'cnote:settings'
 
 export interface VaultSettings {
   fileExcludePatterns: string[]
+  metadataCachePath: string
 }
 
 export const DEFAULT_VAULT_SETTINGS: Readonly<VaultSettings> = {
   fileExcludePatterns: [...DEFAULT_FILE_EXCLUDE_PATTERNS],
+  metadataCachePath: '.cnote/metadataCache',
 }
 
 export function readVaultSettings(storage: StorageLike): VaultSettings {
@@ -28,6 +30,7 @@ export function readVaultSettings(storage: StorageLike): VaultSettings {
             ),
           )
         : [...DEFAULT_VAULT_SETTINGS.fileExcludePatterns],
+      metadataCachePath: normalizeMetadataCachePath(value.metadataCachePath),
     }
   } catch {
     return cloneDefaults()
@@ -44,7 +47,21 @@ export function writeVaultSettings(
 function cloneDefaults(): VaultSettings {
   return {
     fileExcludePatterns: [...DEFAULT_VAULT_SETTINGS.fileExcludePatterns],
+    metadataCachePath: DEFAULT_VAULT_SETTINGS.metadataCachePath,
   }
+}
+
+export function normalizeMetadataCachePath(value: unknown): string {
+  if (typeof value !== 'string')
+    return DEFAULT_VAULT_SETTINGS.metadataCachePath
+  const normalized = value.trim().replaceAll('\\', '/').replace(/^\/+|\/+$/g, '')
+  const segments = normalized.split('/')
+  if (
+    segments.length < 2 ||
+    segments[0] !== '.cnote' ||
+    segments.some((segment) => !segment || segment === '.' || segment === '..')
+  ) return DEFAULT_VAULT_SETTINGS.metadataCachePath
+  return normalized
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

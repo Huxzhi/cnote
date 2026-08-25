@@ -5,8 +5,6 @@ import { PluginManager } from '../src/plugins/plugins.ts';
 import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.ts';
 import { TestOpfsVault } from './support/opfs.ts';
 import { Workspace } from '../src/workspace/workspace.ts';
-import { MetadataStore } from '../src/metadata/metadataCacheStore.ts';
-import { MetadataIndexState } from '../src/metadata/index/MetadataIndexState.ts';
 
 class MemoryStorage {
   store = new Map();
@@ -14,7 +12,7 @@ class MemoryStorage {
   setItem(key, value) { this.store.set(key, value); }
 }
 
-async function makeIndexedApp(seed) {
+async function makeMetadataApp(seed) {
   const vault = new TestOpfsVault(seed);
   const app = new App(null, vault);
   await app.start({ workspace: new Workspace(new MemoryStorage()) });
@@ -33,7 +31,7 @@ class CountingOpfsVault extends TestOpfsVault {
   }
 }
 
-async function indexVault(vault) {
+async function loadMetadataCache(vault) {
   const app = new App(null, vault);
   await app.start({ workspace: new Workspace(new MemoryStorage()) });
   const manager = new PluginManager(app, new MemoryStorage(), [], [MarkdownEditorPlugin]);
@@ -42,8 +40,8 @@ async function indexVault(vault) {
   return { app, manager };
 }
 
-test('metadata cache indexes markdown through the independent parser', async () => {
-  const { app, vault } = await makeIndexedApp({
+test('metadata cache parses markdown through the independent parser', async () => {
+  const { app, vault } = await makeMetadataApp({
     'Note.md': '---\naliases:\n  - Alias\n---\n\n# H\n\n#tag [[Other#Part|Label]]\n- [ ] task',
     'Other.md': '# Other',
     'asset.png': 'binary',
@@ -51,7 +49,7 @@ test('metadata cache indexes markdown through the independent parser', async () 
     'node_modules/pkg/hidden.md': '# dependency',
   });
 
-  const note = app.metadataCache.getFileCache('Note.md');
+  const note = app.metadataCache.get('Note.md');
   assert.ok(note);
   assert.deepEqual(note.aliases, ['Alias']);
   assert.deepEqual(note.tags, ['tag']);
@@ -59,18 +57,18 @@ test('metadata cache indexes markdown through the independent parser', async () 
   assert.equal(note.links[0].anchor, 'Part');
   assert.equal(note.lists.some((item) => item.kind === 'task'), true);
   assert.equal(app.metadataCache.getFile('asset.png')?.name, 'asset.png');
-  assert.equal(app.metadataCache.getFileCache('.private/hidden.md'), null);
+  assert.equal(app.metadataCache.get('.private/hidden.md'), null);
   assert.equal(
-    app.metadataCache.getFileCache('node_modules/pkg/hidden.md'),
+    app.metadataCache.get('node_modules/pkg/hidden.md'),
     null,
   );
   await vault.write('node_modules/pkg/new.md', '# new dependency');
   await app.metadataCache.whenIdle();
-  assert.equal(app.metadataCache.getFileCache('node_modules/pkg/new.md'), null);
+  assert.equal(app.metadataCache.get('node_modules/pkg/new.md'), null);
 });
 
 test('unchanged metadata verification does not broadcast resolved again', async () => {
-  const { app } = await makeIndexedApp({ 'A.md': '# A' });
+  const { app } = await makeMetadataApp({ 'A.md': '# A' });
   let resolved = 0;
   const unwatch = app.metadataCache.on('resolved', () => resolved++);
 
@@ -81,7 +79,7 @@ test('unchanged metadata verification does not broadcast resolved again', async 
 });
 
 test('metadata cache resolves stems before lower-priority aliases', async () => {
-  const { app } = await makeIndexedApp({
+  const { app } = await makeMetadataApp({
     'Daily.md': '# Daily',
     'AliasOwner.md': '---\naliases: [Daily]\n---\n',
     'OnlyAlias.md': '---\naliases: [Shortcut]\n---\n',
@@ -100,17 +98,17 @@ test('metadata cache resolves stems before lower-priority aliases', async () => 
 });
 
 test('metadata cache updates after vault modify and delete events', async () => {
-  const { app, vault } = await makeIndexedApp({ 'A.md': '#a' });
+  const { app, vault } = await makeMetadataApp({ 'A.md': '#a' });
 
-  assert.equal(app.metadataCache.getFileCache('A.md')?.aliases.length, 0);
+  assert.equal(app.metadataCache.get('A.md')?.aliases.length, 0);
   await vault.write('A.md', '---\naliases: [A1]\n---\n[[B]]');
   await app.metadataCache.whenIdle();
-  assert.deepEqual(app.metadataCache.getFileCache('A.md')?.aliases, ['A1']);
-  assert.equal(app.metadataCache.getFileCache('A.md')?.links[0].target, 'B.md');
+  assert.deepEqual(app.metadataCache.get('A.md')?.aliases, ['A1']);
+  assert.equal(app.metadataCache.get('A.md')?.links[0].target, 'B.md');
 
   await vault.remove('A.md');
   await app.metadataCache.whenIdle();
-  assert.equal(app.metadataCache.getFileCache('A.md'), null);
+  assert.equal(app.metadataCache.get('A.md'), null);
   assert.equal(app.metadataCache.getFile('A.md'), null);
 });
 
@@ -120,17 +118,17 @@ test('App close exports metadata for the next App instance', async () => {
     'B.md': '# B',
   });
 
-  const first = await indexVault(vault);
+  const first = await loadMetadataCache(vault);
   assert.equal(vault.markdownReads, 2);
   first.manager.disposeAll();
   await first.app.close();
 
   vault.markdownReads = 0;
-  const second = await indexVault(vault);
+  const second = await loadMetadataCache(vault);
   assert.equal(vault.markdownReads, 0);
   assert.ok(await vault.stat('.cnote/metadataCache/HEAD.json'));
   assert.equal(await vault.stat('.cnote/cache'), null);
-  assert.deepEqual(second.app.metadataCache.getFileCache('A.md')?.tags, ['tag']);
+  assert.deepEqual(second.app.metadataCache.get('A.md')?.tags, ['tag']);
   assert.equal(
     second.app.metadataCache.getResolvedLinks('A.md').get('B.md'),
     1,
@@ -139,9 +137,9 @@ test('App close exports metadata for the next App instance', async () => {
 
 test('metadata cache reuses parsed markdown when only mtime changes', async () => {
   const vault = new CountingOpfsVault({ 'A.md': '# unchanged' });
-  const { app } = await indexVault(vault);
-  const parsed = app.metadataCache.getFileCache('A.md');
-  const originalHash = app.metadataCache.getFile('A.md')?.contentHash;
+  const { app } = await loadMetadataCache(vault);
+  const parsed = app.metadataCache.get('A.md');
+  const originalRevision = app.metadataCache.getRevision('A.md');
 
   await new Promise((resolve) => setTimeout(resolve, 2));
   const changed = new Promise((resolve) => {
@@ -155,122 +153,59 @@ test('metadata cache reuses parsed markdown when only mtime changes', async () =
   await changed;
 
   assert.equal(vault.markdownReads, 2);
-  assert.equal(app.metadataCache.getFileCache('A.md'), parsed);
-  assert.equal(app.metadataCache.getFile('A.md')?.contentHash, originalHash);
+  assert.equal(app.metadataCache.get('A.md'), parsed);
+  assert.equal(app.metadataCache.getRevision('A.md'), originalRevision);
 });
 
-test('runtime path bindings let metadata records deduplicate equal content', async () => {
+test('path metadata hides content identity while equal content is deduplicated', async () => {
   const content = '# shared\n\n#tag [[Target]]';
   const vault = new CountingOpfsVault({
     'A.md': content,
     'B.md': content,
     'Target.md': '# Target',
   });
-  const { app } = await indexVault(vault);
+  const { app } = await loadMetadataCache(vault);
 
-  const firstFile = app.metadataCache.getFile('A.md');
-  const secondFile = app.metadataCache.getFile('B.md');
-  assert.ok(firstFile?.contentHash);
-  assert.equal(secondFile?.contentHash, firstFile.contentHash);
-
-  const first = app.metadataCache.getFileCache('A.md');
-  const second = app.metadataCache.getFileCache('B.md');
+  const first = app.metadataCache.get('A.md');
+  const second = app.metadataCache.get('B.md');
   assert.ok(first);
   assert.ok(second);
   assert.notEqual(first, second);
   assert.equal(first.links, second.links);
+  assert.equal('contentHash' in first, false);
+  assert.equal('contentHash' in second, false);
+  assert.equal(app.metadataCache.has('A.md'), true);
+  assert.equal(app.metadataCache.has('Missing.md'), false);
   assert.equal(
-    app.metadataCache.getContentMetadata(firstFile.contentHash)?.links,
-    first.links,
+    app.metadataCache.entries().find(([path]) => path === 'A.md')?.[1],
+    first,
   );
+  assert.equal(app.metadataCache.values().includes(first), true);
+  const publicFile = app.metadataCache.getFile('A.md');
+  assert.ok(publicFile);
+  assert.equal('contentHash' in publicFile, false);
+  assert.equal(typeof app.metadataCache.getRevision('A.md'), 'number');
 
   assert.equal(await vault.stat('.cnote/cache'), null);
 });
 
 test('metadata cache reuses content metadata after a file rename', async () => {
-  const { app, vault } = await makeIndexedApp({
+  const { app, vault } = await makeMetadataApp({
     'Before.md': '#tag [[Target]]',
     'Target.md': '# Target',
   });
-  const contentHash = app.metadataCache.getFile('Before.md')?.contentHash;
-  assert.ok(contentHash);
-  const metadata = app.metadataCache.getContentMetadata(contentHash);
+  const metadata = app.metadataCache.get('Before.md');
 
   await vault.rename('Before.md', 'After.md');
   await app.metadataCache.whenIdle();
 
-  assert.equal(app.metadataCache.getFileCache('Before.md'), null);
-  assert.equal(
-    app.metadataCache.getFile('After.md')?.contentHash,
-    contentHash,
-  );
-  assert.equal(app.metadataCache.getContentMetadata(contentHash), metadata);
-  assert.deepEqual(app.metadataCache.getFileCache('After.md')?.tags, ['tag']);
-});
-
-test('content metadata uses one runtime record per contentHash', async () => {
-  const runtime = new MetadataIndexState({
-    metadata: { validate: (_key, value): value is { contentHash: string, value: unknown } =>
-      typeof value === 'object' && value !== null &&
-      typeof value.contentHash === 'string' },
-  });
-  const store = new MetadataStore(runtime.collection('metadata'));
-  const contents = [
-    { contentHash: 'a'.repeat(64), value: 'first' },
-    { contentHash: 'b'.repeat(64), value: 'second' },
-  ];
-
-  await store.save(contents);
-  assert.deepEqual(
-    await store.load(isSimpleContent),
-    contents,
-  );
-  assert.equal(runtime.read('metadata').size, 2);
-
-  await store.remove();
-  assert.deepEqual(runtime.read('metadata'), new Map());
-});
-
-test('metadata store removes malformed runtime records', async () => {
-  const runtime = new MetadataIndexState({
-    metadata: { validate: (_key, value): value is { contentHash: string, value: unknown } =>
-      typeof value === 'object' && value !== null &&
-      typeof value.contentHash === 'string' },
-  });
-  runtime.replace('metadata', new Map([['a'.repeat(64), {
-    contentHash: 'a'.repeat(64),
-    value: 42,
-  }]]));
-  const store = new MetadataStore(runtime.collection('metadata'));
-
-  assert.deepEqual(await store.load(isSimpleContent), []);
-  assert.deepEqual(runtime.read('metadata'), new Map());
-});
-
-test('metadata cache garbage-collects unreferenced content hashes', async () => {
-  const vault = new TestOpfsVault({ 'A.md': '# A' });
-  const first = await indexVault(vault);
-  const referencedHash = first.app.metadataCache.getFile('A.md')?.contentHash;
-  assert.ok(referencedHash);
-
-  const orphanPrefix = referencedHash.startsWith('ff') ? 'ee' : 'ff';
-  const orphanHash = orphanPrefix + orphanPrefix[0].repeat(62);
-  await first.app.metadataCache.mergeContentMetadata([{
-    contentHash: orphanHash,
-    frontmatter: {},
-    aliases: [],
-    links: [],
-    tags: [],
-    lists: [],
-  }]);
-  assert.ok(first.app.metadataCache.getContentMetadata(orphanHash));
-  await first.app.metadataCache.rebuild();
-  assert.equal(first.app.metadataCache.getContentMetadata(orphanHash), null);
-  assert.ok(first.app.metadataCache.getContentMetadata(referencedHash));
+  assert.equal(app.metadataCache.get('Before.md'), null);
+  assert.equal(app.metadataCache.get('After.md')?.links, metadata?.links);
+  assert.deepEqual(app.metadataCache.get('After.md')?.tags, ['tag']);
 });
 
 test('metadata cache builds and incrementally updates backlinks', async () => {
-  const { app, vault } = await makeIndexedApp({
+  const { app, vault } = await makeMetadataApp({
     'A.md': '[[B]] and [[B|again]] and [[Missing]]',
     'B.md': '# B',
   });
@@ -298,13 +233,3 @@ test('metadata cache builds and incrementally updates backlinks', async () => {
   await app.metadataCache.whenIdle();
   assert.deepEqual([...app.metadataCache.getUnresolvedLinks('Missing')], ['A.md']);
 });
-
-function isSimpleContent(value) {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof value.contentHash === 'string' &&
-    /^[a-f0-9]{64}$/.test(value.contentHash) &&
-    typeof value.value === 'string'
-  );
-}

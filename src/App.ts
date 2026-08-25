@@ -20,6 +20,7 @@ import {
 import type { SettingsRegistry } from './settings/index.ts'
 import {
   DEFAULT_VAULT_SETTINGS,
+  normalizeMetadataCachePath,
   readVaultSettings,
   type VaultSettings,
   writeVaultSettings,
@@ -67,12 +68,13 @@ export class App extends Events<AppEvents> {
   private readonly container: HTMLElement | null
   private pluginData: PluginDataStore | null = null
   private pluginManager: PluginManager | null = null
-  private config: VaultConfigStore | null = null
+  private configStore: VaultConfigStore | null = null
   private pluginApis = new Map<string, unknown>()
   private unmountWorkspace: (() => void) | null = null
   private deviceSettings: DeviceSettings = readDeviceSettings()
-  private vaultSettings: VaultSettings = {
+  config: VaultSettings = {
     fileExcludePatterns: [...DEFAULT_VAULT_SETTINGS.fileExcludePatterns],
+    metadataCachePath: DEFAULT_VAULT_SETTINGS.metadataCachePath,
   }
   private fileMaintenance: FileMaintenance | null = null
   private stopBrowserLifecycle: (() => void) | null = null
@@ -101,12 +103,14 @@ export class App extends Events<AppEvents> {
     this.createVault()
 
     if (options.workspace) {
-      this.vault.setExcludePatterns(this.vaultSettings.fileExcludePatterns)
+      this.vault.setExcludePatterns(this.config.fileExcludePatterns)
       this.vault.setBackgroundScanning(
         this.deviceSettings.backgroundFileScanning,
       )
       await this.vault.initialize()
-      this.metadataCache = await MetadataCache.create(this.vault)
+      this.metadataCache = await MetadataCache.create(this.vault, {
+        archivePath: this.config.metadataCachePath,
+      })
       this.createWorkspaceServices(
         options.workspace,
         options.pluginData ?? null,
@@ -117,25 +121,27 @@ export class App extends Events<AppEvents> {
     }
     if (!this.container) throw new Error('App.start() 需要挂载容器')
 
-    // 1. Vault 先完整加载 .cnote 配置；此时不创建索引、Workspace 或插件。
+    // 1. Vault 先完整加载 .cnote 配置；此时不创建 MetadataCache、Workspace 或插件。
     const config = new VaultConfigStore(this.vault)
     await config.initialize()
-    this.vaultSettings = readVaultSettings(config)
+    this.config = readVaultSettings(config)
     applyAppearance(readAppearance(config))
 
-    this.vault.setExcludePatterns(this.vaultSettings.fileExcludePatterns)
+    this.vault.setExcludePatterns(this.config.fileExcludePatterns)
     this.vault.setBackgroundScanning(this.deviceSettings.backgroundFileScanning)
     await this.vault.initialize()
 
-    // 2. 创建 MetadataCache；服务内部自动恢复本地索引归档。
-    this.metadataCache = await MetadataCache.create(this.vault)
+    // 2. 创建 MetadataCache；服务内部自动恢复本地缓存归档。
+    this.metadataCache = await MetadataCache.create(this.vault, {
+      archivePath: this.config.metadataCachePath,
+    })
 
     // 3. 创建并绑定本次 Vault 独占的 Workspace 服务。
     this.container.innerHTML = ''
     const workspace = createWorkspace(config)
     workspace.setStatusBar('left', 'cnote workspace')
     this.createWorkspaceServices(workspace, config)
-    this.config = config
+    this.configStore = config
     this.fileManager.setVault(this.vault)
     this.stopVaultWatching = this.vault.startWatching()
 
@@ -150,7 +156,7 @@ export class App extends Events<AppEvents> {
     )
     workspace.markLayoutReady()
 
-    // 5. UI 可交互后启动设备侧的持续索引维护。
+    // 5. UI 可交互后启动设备侧的持续 metadata 维护。
     this.fileMaintenance = new FileMaintenance({
       workspace,
       vault: this.vault,
@@ -217,23 +223,24 @@ export class App extends Events<AppEvents> {
   }
 
   getFileExcludePatterns(): readonly string[] {
-    return [...this.vaultSettings.fileExcludePatterns]
+    return [...this.config.fileExcludePatterns]
   }
 
   setFileExcludePatterns(patterns: readonly string[]): void {
     const normalized = normalizeFileExcludePatterns(patterns)
     if (
-      normalized.length === this.vaultSettings.fileExcludePatterns.length &&
+      normalized.length === this.config.fileExcludePatterns.length &&
       normalized.every(
         (pattern, index) =>
-          pattern === this.vaultSettings.fileExcludePatterns[index],
+          pattern === this.config.fileExcludePatterns[index],
       )
     )
       return
-    this.vaultSettings = {
+    this.config = {
+      ...this.config,
       fileExcludePatterns: normalized,
     }
-    if (this.config) writeVaultSettings(this.config, this.vaultSettings)
+    if (this.configStore) writeVaultSettings(this.configStore, this.config)
     if (!this.vault || !this.metadataCache) return
     const vault = this.vault
     const metadata = this.metadataCache
@@ -244,6 +251,19 @@ export class App extends Events<AppEvents> {
       .catch((error) => {
         console.error('Applying file exclude patterns failed:', error)
       })
+  }
+
+  getMetadataCachePath(): string {
+    return this.config.metadataCachePath
+  }
+
+  /** Updates the Vault setting; the new archive location is used next start. */
+  setMetadataCachePath(path: string): string {
+    const normalized = normalizeMetadataCachePath(path)
+    if (normalized === this.config.metadataCachePath) return normalized
+    this.config = { ...this.config, metadataCachePath: normalized }
+    if (this.configStore) writeVaultSettings(this.configStore, this.config)
+    return normalized
   }
 
   isDefaultBacklinksAtBottomEnabled(): boolean {
@@ -319,7 +339,7 @@ export class App extends Events<AppEvents> {
     await this.flushAppState()
     this.pluginManager?.disposeAll()
     this.pluginManager = null
-    this.config = null
+    this.configStore = null
     this.disposeServices()
     this.dragManager.dispose()
   }
@@ -346,10 +366,10 @@ export class App extends Events<AppEvents> {
   }
 
   private async flushAppState(): Promise<void> {
-    await this.config?.flush()
+    await this.configStore?.flush()
     if (!this.metadataCache) return
-    await this.metadataCache.flushIndex().catch((error) => {
-      console.error('Index archive export failed:', error)
+    await this.metadataCache.save().catch((error) => {
+      console.error('Metadata cache export failed:', error)
     })
   }
 }

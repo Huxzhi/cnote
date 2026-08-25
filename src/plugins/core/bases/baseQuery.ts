@@ -1,7 +1,7 @@
 import { parse } from 'yaml'
 import type {
   CachedFile,
-  CachedMarkdown,
+  CachedMetadata,
   MetadataCache,
 } from '../../../metadata/metadataCache.ts'
 import { dirname } from '../../../vault/adapters/VaultAdapter.ts'
@@ -46,7 +46,7 @@ export interface BaseParseResult {
 
 export interface BaseRow {
   source: CachedFile
-  markdown: CachedMarkdown | null
+  markdown: CachedMetadata | null
   file: {
     name: string
     path: string
@@ -139,7 +139,7 @@ export function queryBase(
     let rows = metadata.getFiles().map((file) =>
       createRow(
         file,
-        metadata.getFileCache(file.path),
+        metadata.get(file.path),
         metadata,
         config.formulas,
       ),
@@ -291,7 +291,7 @@ function parseFilter(value: unknown): BaseFilter | undefined {
 
 function createRow(
   file: CachedFile,
-  markdown: CachedMarkdown | null,
+  markdown: CachedMetadata | null,
   metadata: MetadataCache,
   formulas: Record<string, string>,
 ): BaseRow {

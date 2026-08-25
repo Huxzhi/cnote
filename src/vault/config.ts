@@ -121,6 +121,7 @@ export class VaultConfigStore implements StorageLike, PluginDataStore {
         JSON.stringify(
           {
             fileExcludePatterns: [...DEFAULT_FILE_EXCLUDE_PATTERNS],
+            metadataCachePath: '.cnote/metadataCache',
           },
           null,
           2,

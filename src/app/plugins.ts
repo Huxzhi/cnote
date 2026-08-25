@@ -58,7 +58,7 @@ export function createAppPluginManager(
       app.commands,
       app.settings,
       {
-        exportIndex: () => app.metadataCache.exportIndex(),
+        exportCache: () => app.metadataCache.exportCache(),
         isBackgroundFileScanningEnabled: () =>
           app.isBackgroundFileScanningEnabled(),
         setBackgroundFileScanning: (enabled) =>
@@ -66,6 +66,8 @@ export function createAppPluginManager(
         getFileExcludePatterns: () => app.getFileExcludePatterns(),
         setFileExcludePatterns: (patterns) =>
           app.setFileExcludePatterns(patterns),
+        getMetadataCachePath: () => app.getMetadataCachePath(),
+        setMetadataCachePath: (path) => app.setMetadataCachePath(path),
       },
       app,
     )
