@@ -295,6 +295,9 @@ function renderTabs(
   const content = div('pane-tabs__content')
   const activeLeaf = node.children.find((leaf) => leaf.id === node.activeId)
   if (activeLeaf) {
+    const focusLeaf = () => ws.setActiveLeaf(activeLeaf.id)
+    content.addEventListener('pointerdown', focusLeaf)
+    content.addEventListener('focusin', focusLeaf)
     const leaf = ws.getOrCreateRuntimeLeaf(activeLeaf.id)!
     const leafContent = leaf.containerEl
     leafContent.setAttribute('aria-label', activeLeaf.view.title)

@@ -407,13 +407,14 @@ export class App extends Events<AppEvents> {
       },
     })
     this.commands.addCommand({
-      id: 'workspace:save-active-view',
-      name: '保存当前文件和工作区',
+      id: 'editor:save-current-file',
+      name: '保存当前文件',
       hotkeys: [{ modifiers: ['Mod'], key: 's' }],
-      callback: async () => {
+      checkCallback: (checking) => {
         const view = workspace.activeLeaf?.getView() ?? null
-        if (view instanceof EditableFileView) await view.save()
-        await workspace.save()
+        if (!(view instanceof EditableFileView)) return false
+        if (!checking) void view.save()
+        return true
       },
     })
     this.disposers.push(

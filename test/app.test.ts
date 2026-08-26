@@ -12,11 +12,6 @@ class MemoryStorage {
   setItem(key, value) { this.store.set(key, value); }
 }
 
-class FlushableMemoryStorage extends MemoryStorage {
-  flushes = 0;
-  flush() { this.flushes += 1; }
-}
-
 async function makeApp(vault = new TestOpfsVault()) {
   const ws = new Workspace(new MemoryStorage());
   const app = new App(null, vault);
@@ -24,18 +19,15 @@ async function makeApp(vault = new TestOpfsVault()) {
   return { ws, app, vault };
 }
 
-test('Ctrl+S saves and immediately flushes the workspace', async () => {
-  const storage = new FlushableMemoryStorage();
-  const ws = new Workspace(storage);
-  const app = new App(null, new TestOpfsVault());
-  await app.start({ workspace: ws });
-
+test('Ctrl+S is editor-scoped and does not save Workspace without an editable view', async () => {
+  const { app } = await makeApp();
   const command = app.commands
     .listCommands()
-    .find((candidate) => candidate.id === 'workspace:save-active-view');
-  assert.ok(command?.callback);
-  await command.callback();
-  assert.equal(storage.flushes, 1);
+    .find((candidate) => candidate.id === 'editor:save-current-file');
+
+  assert.equal(command?.name, '保存当前文件');
+  assert.equal(command?.callback, undefined);
+  assert.equal(app.commands.executeCommandById('editor:save-current-file'), false);
 
   await app.close();
 });

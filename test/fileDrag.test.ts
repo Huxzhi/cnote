@@ -80,6 +80,43 @@ test('dragover can read the in-page entry when DataTransfer data is protected', 
   assert.equal(getDraggedVaultEntry(manager, transfer), null)
 })
 
+test('dragging a Vault tree node serializes only non-circular entry identity', () => {
+  const manager = new DragManager(null)
+  const values = new Map()
+  const transfer = {
+    types: [],
+    effectAllowed: 'none',
+    setData(type, value) {
+      if (!this.types.includes(type)) this.types.push(type)
+      values.set(type, value)
+    },
+    getData(type) {
+      return values.get(type) ?? ''
+    },
+  }
+  const parent = {
+    kind: 'folder',
+    name: 'notes',
+    path: 'notes',
+    children: [],
+    parent: null,
+  }
+  const entry = {
+    kind: 'file',
+    name: 'note.md',
+    path: 'notes/note.md',
+    parent,
+  }
+  parent.children.push(entry)
+
+  assert.doesNotThrow(() => setDraggedVaultEntry(manager, transfer, entry))
+  assert.deepEqual(getDraggedVaultEntry(manager, transfer), {
+    kind: 'file',
+    name: 'note.md',
+    path: 'notes/note.md',
+  })
+})
+
 test('findAvailableName increments a file name within the same folder', () => {
   const existing = new Set(['未命名.md', '未命名 2.md'])
   assert.equal(

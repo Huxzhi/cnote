@@ -537,9 +537,15 @@ export class Workspace extends Events<WorkspaceEvents> {
     if (!kind) return
     const ws = getActiveWorkspace(this.root)
     const owner = findLeafOwner(ws[kind].root, leafId)!
-    ws[kind].root = activateTab(ws[kind].root, owner.id, leafId)
-    const parts: LayoutPart[] = [kind]
-    if (kind !== 'main' && ws[kind].collapsed) {
+    const tabChanged = owner.activeId !== leafId
+    const activeChanged = this.activeLeafId !== leafId
+    const wasCollapsed = kind !== 'main' && ws[kind].collapsed
+    if (!tabChanged && !activeChanged && !wasCollapsed) return
+
+    if (tabChanged)
+      ws[kind].root = activateTab(ws[kind].root, owner.id, leafId)
+    const parts: LayoutPart[] = tabChanged || wasCollapsed ? [kind] : []
+    if (wasCollapsed) {
       ws[kind].collapsed = false
       // 折叠钮图标随折叠状态翻转：左钮在 ribbon，右钮在主区标签条
       parts.push(kind === 'left' ? 'ribbon' : 'main')
@@ -547,7 +553,7 @@ export class Workspace extends Events<WorkspaceEvents> {
     this.lastActiveTabs[kind] = owner.id
     this.activeLeafId = leafId
     this.commit(true, parts)
-    this.triggerActiveLeafChange()
+    if (activeChanged) this.triggerActiveLeafChange()
   }
 
   /**

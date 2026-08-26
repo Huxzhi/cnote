@@ -1,5 +1,6 @@
 import type { VaultEntry } from '../vault/adapters/VaultAdapter.ts'
 import type { DragManager } from './DragManager.ts'
+import type { VaultEntryDragData } from './types.ts'
 
 export const CNOTE_FILE_DRAG_TYPE = 'application/x-cnote-vault-entry'
 
@@ -8,9 +9,16 @@ export function setDraggedVaultEntry(
   transfer: DataTransfer,
   entry: VaultEntry,
 ): void {
-  manager.setPayload(transfer, { kind: 'vault-entry', entry })
-  transfer.setData(CNOTE_FILE_DRAG_TYPE, JSON.stringify(entry))
-  transfer.setData('text/plain', entry.path)
+  // VaultNode carries parent/children references and is therefore circular.
+  // Drag data crosses a serialization boundary, so only keep its stable identity.
+  const data: VaultEntryDragData = {
+    name: entry.name,
+    path: entry.path,
+    kind: entry.kind,
+  }
+  manager.setPayload(transfer, { kind: 'vault-entry', entry: data })
+  transfer.setData(CNOTE_FILE_DRAG_TYPE, JSON.stringify(data))
+  transfer.setData('text/plain', data.path)
 }
 
 export function hasDraggedVaultEntry(

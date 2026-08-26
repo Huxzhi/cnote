@@ -392,6 +392,20 @@ test('setActiveLeaf activates the tab, expands a collapsed sidebar, emits', () =
   assert.deepEqual(events, [second.id])
 })
 
+test('focusing an already visible leaf updates global activity without rerendering its region', () => {
+  const { ws } = makeWs()
+  const mainId = findFirstTabs(ws.getRegionState('main').root).activeId
+  const leftId = findFirstTabs(ws.getRegionState('left').root).activeId
+  ws.setActiveLeaf(leftId)
+  const changes = []
+  ws.on('layout-change', (change) => changes.push(change.parts))
+
+  ws.setActiveLeaf(mainId)
+
+  assert.equal(ws.activeLeaf?.id, mainId)
+  assert.deepEqual(changes, [[]])
+})
+
 test('revealLeaf loads and shows a sidebar leaf without stealing the active editor', async () => {
   const { ws } = makeWs()
   let opened = 0
