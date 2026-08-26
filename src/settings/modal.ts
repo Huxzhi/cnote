@@ -8,7 +8,6 @@ import {
   importTheme,
   readAppearance,
   resetThemeExtension,
-  setBackgroundImage,
   setBackgroundOpacity,
   setTheme,
   setThemeExtensionName,
@@ -42,6 +41,13 @@ export interface FileSettingsController {
   setMetadataCachePath(path: string): string
 }
 
+export interface AppearanceSettingsController {
+  getBackgroundImages(): readonly { name: string; path: string }[]
+  getBackgroundImageUrl(): string | null
+  importBackgroundImage(file: File): Promise<void>
+  selectBackgroundImage(path: string | null): Promise<void>
+}
+
 export interface EditorSettingsController {
   isDefaultBacklinksAtBottomEnabled(): boolean
   setDefaultBacklinksAtBottom(enabled: boolean): void
@@ -58,6 +64,7 @@ export class SettingsModal extends Modal {
   private readonly appearance: StorageLike
   private readonly commands: CommandManager
   private readonly registry: SettingsRegistry
+  private readonly appearanceSettings: AppearanceSettingsController
   private readonly fileSettings: FileSettingsController
   private readonly editorSettings: EditorSettingsController
   private readonly onClosed: () => void
@@ -72,6 +79,7 @@ export class SettingsModal extends Modal {
     appearance: StorageLike,
     commands: CommandManager,
     registry: SettingsRegistry,
+    appearanceSettings: AppearanceSettingsController,
     fileSettings: FileSettingsController,
     editorSettings: EditorSettingsController,
     onClosed: () => void,
@@ -81,6 +89,7 @@ export class SettingsModal extends Modal {
     this.appearance = appearance
     this.commands = commands
     this.registry = registry
+    this.appearanceSettings = appearanceSettings
     this.fileSettings = fileSettings
     this.editorSettings = editorSettings
     this.onClosed = onClosed
@@ -309,19 +318,36 @@ export class SettingsModal extends Modal {
       .setDesc('背景图片独立于主题扩展，可与任何主题组合。')
       .setHeading()
 
+    const savedBackgrounds = this.appearanceSettings.getBackgroundImages()
+    new Setting(this.contentEl_)
+      .setName('已保存背景')
+      .setDesc('图片保存在当前 Vault 的 .cnote/backgrounds 中。')
+      .addDropdown((dropdown) => {
+        dropdown.addOption('', '无背景')
+        for (const image of savedBackgrounds)
+          dropdown.addOption(image.path, image.name)
+        dropdown
+          .setValue(appearance.backgroundImagePath ?? '')
+          .onChange(async (path) => {
+            await this.appearanceSettings.selectBackgroundImage(path || null)
+            this.renderActiveSection()
+          })
+      })
+
     const imageSetting = new Setting(this.contentEl_)
-      .setName('自定义背景图片')
+      .setName('添加背景图片')
       .setDesc(
         appearance.backgroundImageName
           ? `当前图片：${appearance.backgroundImageName}`
-          : '选择 PNG、JPEG、WebP、GIF、SVG 等图片，最大 12 MB。',
+          : '选择图片后会复制到 .cnote/backgrounds，最大 12 MB。',
       )
       .setClass('setting-item--background-image')
     const previewEl = document.createElement('div')
     previewEl.className = 'settings-background-preview'
     previewEl.setAttribute('aria-label', '背景图片预览')
-    if (appearance.backgroundImage) {
-      previewEl.style.backgroundImage = `url("${appearance.backgroundImage}")`
+    const backgroundImageUrl = this.appearanceSettings.getBackgroundImageUrl()
+    if (backgroundImageUrl) {
+      previewEl.style.backgroundImage = `url("${backgroundImageUrl}")`
     } else {
       previewEl.classList.add('settings-background-preview--empty')
       previewEl.textContent = '无背景'
@@ -336,16 +362,16 @@ export class SettingsModal extends Modal {
     imageSetting.controlEl.appendChild(fileInput)
     imageSetting.addButton((button) =>
       button
-        .setButtonText(appearance.backgroundImage ? '更换' : '选择图片')
+        .setButtonText('选择并复制')
         .onClick(() => fileInput.click()),
     )
     imageSetting.addButton((button) =>
       button
-        .setButtonText('移除')
-        .setDisabled(!appearance.backgroundImage)
+        .setButtonText('关闭背景')
+        .setDisabled(!appearance.backgroundImagePath)
         .setWarning()
-        .onClick(() => {
-          setBackgroundImage(this.appearance, null)
+        .onClick(async () => {
+          await this.appearanceSettings.selectBackgroundImage(null)
           this.renderActiveSection()
         }),
     )
@@ -364,13 +390,15 @@ export class SettingsModal extends Modal {
         fileInput.value = ''
         return
       }
-      void readFileAsDataUrl(file)
-        .then((dataUrl) => {
-          setBackgroundImage(this.appearance, dataUrl, file.name)
+      void this.appearanceSettings
+        .importBackgroundImage(file)
+        .then(() => {
           this.renderActiveSection()
         })
-        .catch(() => {
-          imageSetting.setDesc('读取图片失败，请重新选择。')
+        .catch((error: unknown) => {
+          imageSetting.setDesc(
+            error instanceof Error ? error.message : '复制图片失败，请重试。',
+          )
           imageSetting.descEl.classList.add('settings-view__desc--error')
         })
         .finally(() => {
@@ -381,13 +409,13 @@ export class SettingsModal extends Modal {
     new Setting(this.contentEl_)
       .setName('背景图片不透明度')
       .setDesc('0% 为完全透明，100% 为完全显示。')
-      .setDisabled(!appearance.backgroundImage)
+      .setDisabled(!appearance.backgroundImagePath)
       .addSlider((slider) =>
         slider
           .setLimits(0, 100, 1)
           .setValue(appearance.backgroundOpacity)
           .setDynamicTooltip()
-          .setDisabled(!appearance.backgroundImage)
+          .setDisabled(!appearance.backgroundImagePath)
           .onChange((value) =>
             setBackgroundOpacity(this.appearance, value),
           ),
@@ -599,18 +627,6 @@ export class SettingsModal extends Modal {
   }
 }
 
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.addEventListener('load', () => {
-      if (typeof reader.result === 'string') resolve(reader.result)
-      else reject(new Error('The selected image could not be read'))
-    })
-    reader.addEventListener('error', () => reject(reader.error))
-    reader.readAsDataURL(file)
-  })
-}
-
 function downloadTextFile(fileName: string, content: string): void {
   const url = URL.createObjectURL(
     new Blob([content], { type: 'application/json;charset=utf-8' }),
@@ -636,6 +652,7 @@ export function openSettingsModal(
   appearance: StorageLike,
   commands: CommandManager,
   registry: SettingsRegistry,
+  appearanceSettings: AppearanceSettingsController,
   fileSettings: FileSettingsController,
   editorSettings: EditorSettingsController,
 ): void {
@@ -651,6 +668,7 @@ export function openSettingsModal(
     appearance,
     commands,
     registry,
+    appearanceSettings,
     fileSettings,
     editorSettings,
     () => {

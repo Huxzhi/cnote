@@ -116,8 +116,7 @@ navigator.storage.getDirectory()
 | --- | --- | --- | --- |
 | 启动入口 | `src/main.ts` | 恢复上次 Vault、展示 Gate、串行关闭旧 App 并创建新 App | 文件业务、metadata 和插件逻辑 |
 | Vault Gate | `src/vaultGate.ts` | 展示本地/OPFS 入口、历史记录、授权与命名创建 | 初始化 App 内部服务 |
-| App | `src/App.ts` | 组装并管理一个 Vault 的全部运行时服务 | 具体视图渲染或远程协议实现 |
-| App | `src/App.ts` | 组合 Vault、MetadataCache、Workspace、内置插件、浏览器生命周期和后台文件维护 | 持有跨 App 的全局状态 |
+| App | `src/App.ts` | 组合并管理一个 Vault 的 MetadataCache、Workspace、内置插件、浏览器生命周期和后台文件维护 | 具体视图渲染、远程协议实现或跨 App 全局状态 |
 | Adapter 抽象 | `src/vault/adapters/VaultAdapter.ts` | 文件 I/O、扫描、能力声明、文件变化事件、`files` 扫描快照与 `watchers` 打开路径 | 解析 Markdown、持有 Workspace 或 MetadataCache 归档 |
 | 本地适配器 | `src/vault/adapters/local.ts` | File System Access I/O、目录句柄历史、权限恢复、文件观察 | OPFS 命名空间和远程同步 |
 | OPFS 适配器 | `src/vault/adapters/opfs.ts` | 命名 Vault、OPFS I/O、操作意图、远程清单、按需下载和本地修改 outbox | WebDAV/GitHub 协议与凭据 |
@@ -202,7 +201,8 @@ MetadataCache 把本次 App 启动后的 Map 修改记录到类属性 `changeLog
 | 数据 | 存放位置 | 是否随 Vault 迁移 | 说明 |
 | --- | --- | --- | --- |
 | Workspace 布局 | `.cnote/workspace.json` | 是 | 由 `VaultConfigStore` 预加载并延迟刷新 |
-| 外观与主题扩展 | `.cnote/appearance.json` | 是 | UI 挂载前读取；保存基础主题、自定义变量和背景图 |
+| 外观与主题扩展 | `.cnote/appearance.json` | 是 | UI 挂载前读取；保存基础主题、自定义变量、当前背景路径和透明度 |
+| 背景图片 | `.cnote/backgrounds/*` | 是 | 设置页选取后通过 Vault 复制；保留多张图片供后续切换 |
 | 可选插件启停 | `.cnote/community-plugins.json` | 是 | 核心插件不在此列表中 |
 | Vault 设置 | `.cnote/settings.json` | 是 | 包含文件排除规则和 `metadataCachePath`；运行期保存在 `App.config` |
 | 插件数据 | `.cnote/plugins/<plugin-id>/data.json` | 是 | 通过 `Plugin.loadData/saveData` 访问 |
@@ -218,7 +218,7 @@ MetadataCache 把本次 App 启动后的 Map 修改记录到类属性 `changeLog
 
 ### Workspace 主题
 
-主题采用“内置主题 + 覆盖变量”模型。`src/theme.ts` 负责读取、保存和应用当前外观，`src/themeExtension.ts` 定义允许扩展的变量、默认 Workspace 尺寸以及主题文件格式。内置的深色、浅色、暖纸和高对比主题始终提供完整基础配色；用户在外观设置中修改的颜色、字号、正文宽度、Ribbon、标签栏、状态栏、圆角和分隔条尺寸只作为覆盖值保存。
+主题采用“内置主题 + 覆盖变量”模型。`src/theme.ts` 负责读取、保存和应用当前外观，`src/themeExtension.ts` 定义允许扩展的变量、默认 Workspace 尺寸以及主题文件格式。内置主题提供深色、云白、深海蓝、松林绿、蔷薇雾、暖纸和高对比七组完整配色；用户在外观设置中修改的颜色、字号、正文宽度、Ribbon、标签栏、状态栏、圆角和分隔条尺寸只作为覆盖值保存。
 
 主题可导出为 `*.cnote-theme.json`：
 
@@ -235,6 +235,8 @@ MetadataCache 把本次 App 启动后的 Map 修改记录到类属性 `changeLog
 ```
 
 导入时只接受 `themeExtension.ts` 中声明的变量及其合法取值，不允许主题文件注入任意 CSS、外部 URL 或选择器。恢复默认会清空覆盖值并重新使用当前内置主题，不影响独立配置的背景图片。新增可编辑变量时，应同时补充变量声明、校验范围、CSS 默认值和主题测试；Workspace 组件应消费 CSS 变量，不直接读取外观配置。
+
+背景图片不以内嵌 Data URL 写入 `appearance.json`。用户选择图片后，App 通过当前 Vault 将二进制复制到 `.cnote/backgrounds/`，重名时生成不重复文件名；`appearance.json` 只记录当前选中的内部路径。App 启动时读取该文件生成临时浏览器显示地址，切换图片或关闭 App 时释放旧地址。设置页会枚举目录中已保存的图片，关闭背景只取消当前选择，不删除原文件。
 
 ## Workspace 与 View
 

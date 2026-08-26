@@ -42,7 +42,7 @@ test('appearance reads and writes the selected theme', () => {
   assert.deepEqual(JSON.parse(storage.getItem('cnote:appearance')!), {
     theme: 'sepia',
     themeExtension: null,
-    backgroundImage: null,
+    backgroundImagePath: null,
     backgroundImageName: null,
     backgroundOpacity: 35,
   });
@@ -51,22 +51,26 @@ test('appearance reads and writes the selected theme', () => {
 
 test('appearance preserves and normalizes custom background settings', () => {
   const storage = new MemoryStorage();
-  const image = 'data:image/png;base64,YWJjZA==';
+  const image = '.cnote/backgrounds/mountains.png';
 
-  setBackgroundImage(storage, image, ' mountains.png ');
+  setBackgroundImage(storage, image, ' mountains.png ', 'blob:mountains');
   setBackgroundOpacity(storage, 120);
   setTheme(storage, 'light');
 
   assert.deepEqual(readAppearance(storage), {
     theme: 'light',
     themeExtension: null,
-    backgroundImage: image,
+    backgroundImagePath: image,
     backgroundImageName: 'mountains.png',
     backgroundOpacity: 100,
   });
 });
 
 test('all themes provide the same variable names', () => {
+  assert.deepEqual(
+    THEMES.map((theme) => theme.id),
+    ['dark', 'light', 'ocean', 'forest', 'rose', 'sepia', 'contrast'],
+  );
   const keys = Object.keys(THEMES[0].values).sort();
   for (const theme of THEMES) {
     assert.deepEqual(Object.keys(theme.values).sort(), keys);
@@ -108,27 +112,29 @@ test('applyAppearance configures and removes the background layer', () => {
       },
     },
   } as HTMLElement;
-  const image = 'data:image/webp;base64,YWJjZA==';
+  const image = '.cnote/backgrounds/background.webp';
+  const imageUrl = 'blob:background';
 
   applyAppearance(
     {
       theme: 'dark',
       themeExtension: null,
-      backgroundImage: image,
+      backgroundImagePath: image,
       backgroundImageName: 'background.webp',
       backgroundOpacity: 40,
     },
     target,
+    imageUrl,
   );
   assert.equal(target.dataset.customBackground, 'true');
-  assert.equal(vars.get('--custom-background-image'), `url("${image}")`);
+  assert.equal(vars.get('--custom-background-image'), `url("${imageUrl}")`);
   assert.match(vars.get('--workspace-main-content')!, /60%/);
 
   applyAppearance(
     {
       theme: 'dark',
       themeExtension: null,
-      backgroundImage: null,
+      backgroundImagePath: null,
       backgroundImageName: null,
       backgroundOpacity: 40,
     },
@@ -155,7 +161,7 @@ test('theme extensions override the base theme and can be reset', () => {
   resetThemeExtension(storage);
   const reset = readAppearance(storage);
   assert.equal(reset.themeExtension, null);
-  assert.equal(getAppearanceThemeValue(reset, '--color-accent'), '#476fd6');
+  assert.equal(getAppearanceThemeValue(reset, '--color-accent'), '#4f6bed');
   assert.equal(
     getAppearanceThemeValue(reset, '--workspace-content-width'),
     '864px',

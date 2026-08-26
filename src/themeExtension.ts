@@ -1,6 +1,13 @@
 export const THEME_PACKAGE_VERSION = 1 as const;
 
-export type ThemeBaseId = 'dark' | 'light' | 'sepia' | 'contrast';
+export type ThemeBaseId =
+  | 'dark'
+  | 'light'
+  | 'ocean'
+  | 'forest'
+  | 'rose'
+  | 'sepia'
+  | 'contrast';
 
 export type ThemeVariableName =
   | '--color-bg'
@@ -177,6 +184,9 @@ export const THEME_SIZE_CONTROLS: readonly ThemeSizeControl[] = [
 const BASE_THEME_IDS: readonly ThemeBaseId[] = [
   'dark',
   'light',
+  'ocean',
+  'forest',
+  'rose',
   'sepia',
   'contrast',
 ];

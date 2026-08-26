@@ -26,7 +26,7 @@ export interface ThemeDefinition {
 export interface AppearanceConfig {
   theme: ThemeId;
   themeExtension: ThemeExtension | null;
-  backgroundImage: string | null;
+  backgroundImagePath: string | null;
   backgroundImageName: string | null;
   backgroundOpacity: number;
 }
@@ -64,30 +64,114 @@ export const THEMES: ThemeDefinition[] = [
   },
   {
     id: 'light',
-    name: '浅色',
+    name: '云白',
     values: {
-      '--color-bg': '#f7f7f4',
-      '--color-main-bg': '#fbfbf8',
+      '--color-bg': '#f3f5f8',
+      '--color-main-bg': '#f7f9fc',
       '--color-main-content': '#ffffff',
-      '--color-sidebar-bg': '#ecece6',
-      '--color-sidebar-content': '#efefea',
-      '--color-surface': '#efefea',
+      '--color-sidebar-bg': '#e9edf3',
+      '--color-sidebar-content': '#eef1f6',
+      '--color-surface': '#eef1f6',
       '--color-surface-raised': '#ffffff',
-      '--color-surface-hover': '#e3e3dc',
-      '--color-surface-active': '#d8d8d0',
-      '--color-border': '#d1d1c8',
-      '--color-border-subtle': '#e4e4dc',
-      '--color-text': '#242424',
-      '--color-text-muted': '#6e6e66',
-      '--color-accent': '#476fd6',
+      '--color-surface-hover': '#e2e7ef',
+      '--color-surface-active': '#d7deea',
+      '--color-border': '#cbd3df',
+      '--color-border-subtle': '#e2e7ee',
+      '--color-text': '#202631',
+      '--color-text-muted': '#667085',
+      '--color-accent': '#4f6bed',
       '--color-accent-contrast': '#ffffff',
-      '--color-danger': '#b93a45',
-      '--color-calendar-marker': 'rgba(142, 142, 147, 0.22)',
-      '--color-calendar-today': '#ff3b30',
-      '--color-overlay': 'rgba(0, 0, 0, 0.28)',
-      '--color-drop-overlay': 'rgba(71, 111, 214, 0.18)',
-      '--shadow-modal': '0 8px 32px rgba(0, 0, 0, 0.18)',
-      '--shadow-popover': '0 4px 16px rgba(0, 0, 0, 0.16)',
+      '--color-danger': '#c2414f',
+      '--color-calendar-marker': 'rgba(102, 112, 133, 0.2)',
+      '--color-calendar-today': '#e5484d',
+      '--color-overlay': 'rgba(30, 41, 59, 0.28)',
+      '--color-drop-overlay': 'rgba(79, 107, 237, 0.18)',
+      '--shadow-modal': '0 8px 32px rgba(46, 55, 74, 0.18)',
+      '--shadow-popover': '0 4px 16px rgba(46, 55, 74, 0.15)',
+    },
+  },
+  {
+    id: 'ocean',
+    name: '深海蓝',
+    values: {
+      '--color-bg': '#101923',
+      '--color-main-bg': '#0b131d',
+      '--color-main-content': '#111c27',
+      '--color-sidebar-bg': '#142231',
+      '--color-sidebar-content': '#172737',
+      '--color-surface': '#172737',
+      '--color-surface-raised': '#1d3042',
+      '--color-surface-hover': '#243d53',
+      '--color-surface-active': '#2b4963',
+      '--color-border': '#29445b',
+      '--color-border-subtle': '#1c3143',
+      '--color-text': '#dceaf7',
+      '--color-text-muted': '#89a3ba',
+      '--color-accent': '#4db6e9',
+      '--color-accent-contrast': '#06202e',
+      '--color-danger': '#ff7184',
+      '--color-calendar-marker': 'rgba(137, 163, 186, 0.28)',
+      '--color-calendar-today': '#ff6577',
+      '--color-overlay': 'rgba(3, 10, 18, 0.58)',
+      '--color-drop-overlay': 'rgba(77, 182, 233, 0.24)',
+      '--shadow-modal': '0 8px 32px rgba(2, 8, 15, 0.58)',
+      '--shadow-popover': '0 4px 16px rgba(2, 8, 15, 0.46)',
+    },
+  },
+  {
+    id: 'forest',
+    name: '松林绿',
+    values: {
+      '--color-bg': '#14201c',
+      '--color-main-bg': '#0f1915',
+      '--color-main-content': '#17241f',
+      '--color-sidebar-bg': '#1a2a24',
+      '--color-sidebar-content': '#1d3029',
+      '--color-surface': '#1d3029',
+      '--color-surface-raised': '#263c34',
+      '--color-surface-hover': '#304b40',
+      '--color-surface-active': '#38584b',
+      '--color-border': '#355447',
+      '--color-border-subtle': '#253d34',
+      '--color-text': '#deeee7',
+      '--color-text-muted': '#91aa9f',
+      '--color-accent': '#67c99a',
+      '--color-accent-contrast': '#082117',
+      '--color-danger': '#ff7b78',
+      '--color-calendar-marker': 'rgba(145, 170, 159, 0.28)',
+      '--color-calendar-today': '#ff6b68',
+      '--color-overlay': 'rgba(5, 15, 11, 0.58)',
+      '--color-drop-overlay': 'rgba(103, 201, 154, 0.24)',
+      '--shadow-modal': '0 8px 32px rgba(4, 13, 9, 0.58)',
+      '--shadow-popover': '0 4px 16px rgba(4, 13, 9, 0.46)',
+    },
+  },
+  {
+    id: 'rose',
+    name: '蔷薇雾',
+    values: {
+      '--color-bg': '#f7f2f5',
+      '--color-main-bg': '#fbf7f9',
+      '--color-main-content': '#fffafd',
+      '--color-sidebar-bg': '#eee5ea',
+      '--color-sidebar-content': '#f2e9ee',
+      '--color-surface': '#f2e9ee',
+      '--color-surface-raised': '#fffafd',
+      '--color-surface-hover': '#e8dce3',
+      '--color-surface-active': '#decdd7',
+      '--color-border': '#d7c5cf',
+      '--color-border-subtle': '#eadde4',
+      '--color-text': '#352a31',
+      '--color-text-muted': '#776570',
+      '--color-accent': '#b45178',
+      '--color-accent-contrast': '#ffffff',
+      '--color-danger': '#c43c55',
+      '--color-calendar-marker': 'rgba(119, 101, 112, 0.2)',
+      '--color-calendar-today': '#d13f5c',
+      '--color-overlay': 'rgba(53, 42, 49, 0.28)',
+      '--color-drop-overlay': 'rgba(180, 81, 120, 0.18)',
+      '--shadow-modal': '0 8px 32px rgba(67, 44, 57, 0.18)',
+      '--shadow-popover': '0 4px 16px rgba(67, 44, 57, 0.15)',
     },
   },
   {
@@ -158,9 +242,9 @@ export function normalizeBackgroundOpacity(value: unknown): number {
   return Math.round(Math.min(100, Math.max(0, value)));
 }
 
-function normalizeBackgroundImage(value: unknown): string | null {
+function normalizeBackgroundImagePath(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  return /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+$/i.test(value)
+  return /^\.cnote\/backgrounds\/[^/\\]+$/i.test(value)
     ? value
     : null;
 }
@@ -175,7 +259,7 @@ function defaultAppearance(): AppearanceConfig {
   return {
     theme: 'dark',
     themeExtension: null,
-    backgroundImage: null,
+    backgroundImagePath: null,
     backgroundImageName: null,
     backgroundOpacity: DEFAULT_BACKGROUND_OPACITY,
   };
@@ -186,12 +270,14 @@ export function readAppearance(storage: StorageLike): AppearanceConfig {
     const raw = storage.getItem(APPEARANCE_STORAGE_KEY);
     if (!raw) return defaultAppearance();
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const backgroundImage = normalizeBackgroundImage(parsed.backgroundImage);
+    const backgroundImagePath = normalizeBackgroundImagePath(
+      parsed.backgroundImagePath,
+    );
     return {
       theme: normalizeThemeId(parsed.theme),
       themeExtension: normalizeThemeExtension(parsed.themeExtension),
-      backgroundImage,
-      backgroundImageName: backgroundImage
+      backgroundImagePath,
+      backgroundImageName: backgroundImagePath
         ? normalizeBackgroundImageName(parsed.backgroundImageName)
         : null,
       backgroundOpacity: normalizeBackgroundOpacity(parsed.backgroundOpacity),
@@ -222,6 +308,7 @@ export function applyTheme(themeId: ThemeId, target?: HTMLElement): void {
 export function applyAppearance(
   appearance: AppearanceConfig,
   target?: HTMLElement,
+  backgroundImageUrl?: string | null,
 ): void {
   const element = target ?? globalThis.document?.documentElement;
   if (!element) return;
@@ -232,7 +319,7 @@ export function applyAppearance(
     element.style.setProperty(name, value);
   }
 
-  if (!appearance.backgroundImage) {
+  if (!appearance.backgroundImagePath || backgroundImageUrl === null) {
     delete element.dataset.customBackground;
     element.style.removeProperty('--custom-background-image');
     element.style.removeProperty('--workspace-bg');
@@ -248,10 +335,11 @@ export function applyAppearance(
     appearance.backgroundOpacity,
   );
   element.dataset.customBackground = 'true';
-  element.style.setProperty(
-    '--custom-background-image',
-    `url("${appearance.backgroundImage}")`,
-  );
+  if (backgroundImageUrl !== undefined)
+    element.style.setProperty(
+      '--custom-background-image',
+      `url("${backgroundImageUrl}")`,
+    );
   element.style.setProperty(
     '--workspace-bg',
     `color-mix(in srgb, var(--color-bg) ${surfaceOpacity}%, transparent)`,
@@ -366,18 +454,19 @@ export function importTheme(storage: StorageLike, source: string): void {
 
 export function setBackgroundImage(
   storage: StorageLike,
-  backgroundImage: string | null,
+  backgroundImagePath: string | null,
   backgroundImageName: string | null = null,
+  backgroundImageUrl?: string | null,
 ): void {
   const appearance = {
     ...readAppearance(storage),
-    backgroundImage: normalizeBackgroundImage(backgroundImage),
-    backgroundImageName: backgroundImage
+    backgroundImagePath: normalizeBackgroundImagePath(backgroundImagePath),
+    backgroundImageName: backgroundImagePath
       ? normalizeBackgroundImageName(backgroundImageName)
       : null,
   };
   writeAppearance(storage, appearance);
-  applyAppearance(appearance);
+  applyAppearance(appearance, undefined, backgroundImageUrl);
 }
 
 export function setBackgroundOpacity(

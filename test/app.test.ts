@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Workspace } from '../src/workspace/workspace.ts';
 import { App } from '../src/App.ts';
+import { readAppearance } from '../src/theme.ts';
+import { VaultConfigStore } from '../src/vault/config.ts';
 import { TestOpfsVault } from './support/opfs.ts';
 
 class MemoryStorage {
@@ -92,6 +94,42 @@ test('App exposes metadata cache export as a core ribbon action', async () => {
     .find((candidate) => candidate.id === 'export-metadata-cache');
   assert.equal(action?.title, '导出 Metadata Cache 到 .cnote');
   assert.equal(action?.position, 'bottom');
+});
+
+test('App copies background images into .cnote and keeps them selectable', async () => {
+  const { app } = await makeApp();
+  const config = new VaultConfigStore(app.vault);
+  await config.initialize();
+  app.configStore = config;
+
+  await app.importBackgroundImage(
+    new File([new Uint8Array([1, 2, 3])], 'wall.png', { type: 'image/png' }),
+  );
+  await app.importBackgroundImage(
+    new File([new Uint8Array([4, 5])], 'wall.png', { type: 'image/png' }),
+  );
+
+  assert.deepEqual(app.getBackgroundImages(), [
+    { name: 'wall-2.png', path: '.cnote/backgrounds/wall-2.png' },
+    { name: 'wall.png', path: '.cnote/backgrounds/wall.png' },
+  ]);
+  assert.deepEqual(
+    [...await app.vault.readBinary('.cnote/backgrounds/wall.png')],
+    [1, 2, 3],
+  );
+  assert.equal(
+    readAppearance(config).backgroundImagePath,
+    '.cnote/backgrounds/wall-2.png',
+  );
+
+  await app.selectBackgroundImage('.cnote/backgrounds/wall.png');
+  assert.equal(
+    readAppearance(config).backgroundImagePath,
+    '.cnote/backgrounds/wall.png',
+  );
+  await app.selectBackgroundImage(null);
+  assert.equal(readAppearance(config).backgroundImagePath, null);
+  await app.close();
 });
 
 test('Workspace caches runtime leaves and exposes the owning App through them', async () => {
