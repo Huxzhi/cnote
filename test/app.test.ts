@@ -19,15 +19,15 @@ async function makeApp(vault = new TestOpfsVault()) {
   return { ws, app, vault };
 }
 
-test('Ctrl+S is editor-scoped and does not save Workspace without an editable view', async () => {
+test('Ctrl+S is global and safely handles a non-editable active View', async () => {
   const { app } = await makeApp();
   const command = app.commands
     .listCommands()
-    .find((candidate) => candidate.id === 'editor:save-current-file');
+    .find((candidate) => candidate.id === 'app:save-active-view');
 
   assert.equal(command?.name, '保存当前文件');
-  assert.equal(command?.callback, undefined);
-  assert.equal(app.commands.executeCommandById('editor:save-current-file'), false);
+  assert.equal(typeof command?.callback, 'function');
+  assert.equal(app.commands.executeCommandById('app:save-active-view'), true);
 
   await app.close();
 });
