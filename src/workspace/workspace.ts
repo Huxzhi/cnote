@@ -62,7 +62,6 @@ export interface RibbonAction {
 export type WorkspaceEvents = {
   'active-leaf-change': (leaf: WorkspaceLeaf | null) => void
   'file-open': (path: string, leaf: WorkspaceLeaf) => void
-  'file-reveal': (path: string) => void
   'tab-menu': (menu: Menu, leaf: WorkspaceLeaf) => void
   'file-menu': (menu: Menu, entry: VaultEntry) => void
   'layout-change': (change: LayoutChange) => void
@@ -79,6 +78,7 @@ export class Workspace extends Events<WorkspaceEvents> {
   private storage: StorageLike
   private root: RootState
   private factories = new Map<string, ViewFactory>()
+  private viewIcons = new Map<string, IconNode>()
   private fileViewTypes = new Map<string, string>()
   private leaves = new Map<string, WorkspaceLeaf>()
   private activeViewIds = new Set<string>()
@@ -125,13 +125,19 @@ export class Workspace extends Events<WorkspaceEvents> {
 
   // ----- 视图注册表 -----
 
-  registerView(type: string, factory: ViewFactory): void {
+  registerView(type: string, factory: ViewFactory, icon?: IconNode): void {
     if (this.factories.has(type)) {
       throw new Error(`View type "${type}" already registered`)
     }
     this.factories.set(type, factory)
+    if (icon) this.viewIcons.set(type, icon)
     // 首次挂载前这只更新注册表；挂载后则重渲染可能存在的占位内容。
     this.commit(false)
+  }
+
+  /** 读取标签栏图标；只访问注册信息，不会提前创建 View 实例。 */
+  getViewIcon(type: string): IconNode | null {
+    return this.viewIcons.get(type) ?? null
   }
 
   /** 注册文件扩展名对应的 Workspace View；优先匹配最长的复合扩展名。 */
@@ -165,6 +171,7 @@ export class Workspace extends Events<WorkspaceEvents> {
   /** 注销视图类型：销毁该类型的所有实例，对应 leaf 退回占位；未注册则静默 */
   unregisterView(type: string): void {
     if (!this.factories.delete(type)) return
+    this.viewIcons.delete(type)
     for (const leafId of [...this.leaves.keys()]) {
       if (this.getLeafById(leafId)?.view.type === type)
         this.destroyInstance(leafId)
@@ -323,11 +330,6 @@ export class Workspace extends Events<WorkspaceEvents> {
     return leaf
   }
 
-  /** 请求文件浏览器展开并选中指定文件或文件夹。 */
-  revealFile(path: string): void {
-    this.trigger('file-reveal', path)
-  }
-
   onLayoutReady(callback: () => void): () => void {
     if (this.layoutReady) {
       callback()
@@ -384,6 +386,17 @@ export class Workspace extends Events<WorkspaceEvents> {
     return [...this.leaves.values()]
       .map((leaf) => leaf.view)
       .filter((view): view is View => view !== null)
+  }
+
+  /**
+   * Captures current View state and immediately flushes the workspace layout.
+   * Normal layout mutations still use the storage layer's debounce.
+   */
+  async save(): Promise<void> {
+    for (const leafId of this.leaves.keys()) this.snapshotViewState(leafId)
+    getActiveWorkspace(this.root).mtime = Date.now()
+    saveState(this.storage, this.root)
+    await this.storage.flush?.()
   }
 
   buildTabMenu(menu: Menu, leafId: string): void {
@@ -541,22 +554,25 @@ export class Workspace extends Events<WorkspaceEvents> {
    * 显示 Leaf 所在的标签页并展开侧栏，但不改变全局 activeLeaf。
    * 供文件树等辅助视图响应“显示位置”请求时使用。
    */
-  revealLeaf(leafId: string): void {
+  async revealLeaf(leafId: string): Promise<void> {
     const kind = this.findLeafRegion(leafId)
     if (!kind) return
     const ws = getActiveWorkspace(this.root)
     const owner = findLeafOwner(ws[kind].root, leafId)
     if (!owner) return
     const wasCollapsed = kind !== 'main' && ws[kind].collapsed
-    if (owner.activeId === leafId && !wasCollapsed) return
-    ws[kind].root = activateTab(ws[kind].root, owner.id, leafId)
-    const parts: LayoutPart[] = [kind]
-    if (kind !== 'main' && ws[kind].collapsed) {
-      ws[kind].collapsed = false
-      parts.push(kind === 'left' ? 'ribbon' : 'main')
+    if (owner.activeId !== leafId || wasCollapsed) {
+      ws[kind].root = activateTab(ws[kind].root, owner.id, leafId)
+      const parts: LayoutPart[] = [kind]
+      if (kind !== 'main' && ws[kind].collapsed) {
+        ws[kind].collapsed = false
+        parts.push(kind === 'left' ? 'ribbon' : 'main')
+      }
+      this.lastActiveTabs[kind] = owner.id
+      this.commit(true, parts)
     }
-    this.lastActiveTabs[kind] = owner.id
-    this.commit(true, parts)
+    // revealLeaf 完成时保证目标不再只是延迟状态，调用方可以安全访问 View。
+    this.getOrCreateViewInstance(leafId)
   }
 
   closeLeaf(leafId: string): void {

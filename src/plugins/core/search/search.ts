@@ -1,3 +1,4 @@
+import { Search } from 'lucide'
 import { ItemView } from '../../../components/ItemView.ts'
 import type { CachedMetadata } from '../../../metadata/metadataCache.ts'
 import type { Vault } from '../../../vault/vault.ts'
@@ -175,7 +176,7 @@ export class SearchPlugin extends Plugin {
   private searchLeafId: string | null = null
 
   onload(): void {
-    this.registerView('search', (leaf) => new SearchView(leaf))
+    this.registerView('search', (leaf) => new SearchView(leaf), Search)
     this.registerApi<SearchPluginApi>({
       openTag: (tag) => this.openTag(tag),
     })

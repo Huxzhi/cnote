@@ -1,3 +1,4 @@
+import { History } from 'lucide'
 import { ItemView } from '../../components/ItemView.ts'
 import { basename, dirname } from '../../vault/adapters/VaultAdapter.ts'
 import type { WorkspaceLeaf } from '../../workspace/runtime.ts'
@@ -79,7 +80,11 @@ export class RecentFilesPlugin extends Plugin {
         return () => this.renderers.delete(render)
       },
     })
-    this.registerView('recent-files', (leaf) => new RecentFilesView(leaf))
+    this.registerView(
+      'recent-files',
+      (leaf) => new RecentFilesView(leaf),
+      History,
+    )
 
     this.register(
       this.app.workspace.on('active-leaf-change', (leaf) => {

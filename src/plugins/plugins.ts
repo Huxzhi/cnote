@@ -1,3 +1,4 @@
+import type { IconNode } from 'lucide'
 import type { App } from '../App.ts'
 import type { Command } from '../commands.ts'
 import { Component } from '../components/Component.ts'
@@ -32,8 +33,12 @@ export abstract class Plugin extends Component {
   onunload?(): void
 
   /** 注册视图；插件卸载时自动注销（对应 leaf 退回占位） */
-  protected registerView(type: string, factory: ViewFactory): void {
-    this.app.workspace.registerView(type, factory)
+  protected registerView(
+    type: string,
+    factory: ViewFactory,
+    icon?: IconNode,
+  ): void {
+    this.app.workspace.registerView(type, factory, icon)
     this.register(() => this.app.workspace.unregisterView(type))
   }
 

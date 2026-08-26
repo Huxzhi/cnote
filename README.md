@@ -134,6 +134,8 @@ navigator.storage.getDirectory()
 | Settings | `src/settings/` | 设置分类、控件、设备设置与 Vault 设置 | 存储同步密钥到 `.cnote` |
 | Drag | `src/drag/` | 当前 App 内的拖拽 Session 和 Vault entry payload | 跨 Vault 共享运行状态 |
 | Sync 插件 | `src/plugins/core/sync/` | 实现 GitHub/WebDAV 远程源、设备侧配置、三方 revision 和安全拉取 | Vault 文件树、metadata 或通用文件 I/O |
+| Bases 插件 | `src/plugins/core/bases/` | 独立处理 `.base` YAML、MetadataCache 查询、内嵌 Base 与可编辑文件视图 | Canvas 文档、文件树或额外数据库 |
+| Canvas 插件 | `src/plugins/core/canvas/` | 独立处理 `.canvas` JSON、节点/连线编辑和画布视口状态 | Base 查询、Markdown metadata 或文件同步 |
 
 ## Vault 与 MetadataCache 体系
 
@@ -244,13 +246,15 @@ Workspace 的数据模型位于 `src/workspace/model.ts`，以 `SplitNode -> Tab
 
 新增内容展示通常应当：
 
-1. 实现 `View`、`ItemView` 或 `FileView` 子类。
+1. 实现 `View`、`ItemView` 或 `FileView` 子类；需要保存的文本格式优先继承 `TextFileView`。
 2. 在插件 `onload()` 中使用 `registerView()` 注册 View factory。
 3. 文件类型还需通过 `registerFileViewType()` 建立扩展名到 View type 的映射。
 4. 通过 `Workspace.openFile()`、`createLeaf()` 或插件 API 打开，不直接修改布局 DOM。
 5. 在 View 卸载时释放编辑器实例、事件监听和其他资源。
 
 Workspace 的持久状态只保存可序列化布局和 View state；临时 DOM、编辑器实例、导航栈等运行时对象不能写入配置。
+
+文件视图的继承层次是 `View -> ItemView -> FileView -> EditableFileView -> TextFileView`。`.base` 和 `.canvas` 都是 Vault 中的文本文件，因此各自由独立核心插件注册，并使用 `TextFileView` 统一处理读取、dirty 状态、延迟保存、关闭前保存和错误提示。Base 文件只保存 YAML 查询与视图配置；当前选择的 Base 视图和源码面板开关保存在 leaf state。Canvas 文件只保存 JSON Canvas 的 nodes/edges；平移、缩放和选择状态属于 Workspace，不写回 `.canvas`。
 
 ## 插件体系
 

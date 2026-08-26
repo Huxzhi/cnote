@@ -15,7 +15,13 @@ import { ItemView } from '../../../components/ItemView.ts'
 import { Menu } from '../../../components/Menu.ts'
 import { canMoveEntry } from '../../../fileManager.ts'
 import type { VaultEntry } from '../../../vault/adapters/VaultAdapter.ts'
-import { dirname, isValidName, joinPath } from '../../../vault/adapters/VaultAdapter.ts'
+import {
+  dirname,
+  findAvailableName,
+  isValidName,
+  joinPath,
+  withDefaultExtension,
+} from '../../../vault/adapters/VaultAdapter.ts'
 import type { VaultFolderNode } from '../../../vault/vault.ts'
 import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
 import {
@@ -45,7 +51,7 @@ function icon(node: IconNode): SVGElement {
 export class FileTreeView extends ItemView {
   private readonly expandedPaths = new Set<string>()
   private renderTree: (() => void) | null = null
-  private revealTree: ((path: string) => Promise<void>) | null = null
+  private revealTree: ((path: string) => Promise<boolean>) | null = null
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
@@ -193,10 +199,14 @@ export class FileTreeView extends ItemView {
       return bar
     }
 
-    async function revealTreePath(path: string): Promise<void> {
-      await app.vault.whenReady()
-      const entry = app.vault.getEntry(path)
-      if (!entry) return
+    async function revealTreePath(path: string): Promise<boolean> {
+      let entry = app.vault.getEntry(path)
+      if (!entry) {
+        await app.vault.whenReady()
+        entry = app.vault.getEntry(path)
+      }
+      if (!entry) return false
+      const expandedSize = expanded.size
       const parents: string[] = []
       let parent = entry.parent
       while (parent && parent.path !== '') {
@@ -209,10 +219,11 @@ export class FileTreeView extends ItemView {
       }
       if (entry.kind === 'folder') updateFolder(entry.path, true)
       selectPath(path)
-      persistExpandedPaths()
+      if (expanded.size !== expandedSize) persistExpandedPaths()
       queueMicrotask(() => {
         rowsByPath.get(path)?.scrollIntoView({ block: 'nearest' })
       })
+      return true
     }
 
     function renderList(): void {
@@ -457,6 +468,7 @@ export class FileTreeView extends ItemView {
       depth: number,
       renameTarget?: VaultEntry,
     ): HTMLElement {
+      const editSession = editing
       const row = document.createElement('div')
       row.className = 'file-tree__input-row'
       row.style.paddingLeft = `${8 + depth * 14}px`
@@ -464,15 +476,30 @@ export class FileTreeView extends ItemView {
       input.type = 'text'
       input.className = 'file-tree__input'
       if (renameTarget) input.value = renameTarget.name
+      else if (editing?.mode === 'create-file') {
+        const dir = editing.dir
+        input.value = findAvailableName('未命名.md', (name) =>
+          app.vault.getEntry(joinPath(dir, name)) !== null)
+      }
       row.appendChild(input)
       input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter')
+        if (e.key === 'Enter') {
+          e.preventDefault()
           void confirmInput(input.value.trim(), renameTarget)
+        }
         if (e.key === 'Escape') {
+          e.preventDefault()
           editing = null
           errorText = ''
           render()
         }
+      })
+      input.addEventListener('blur', () => {
+        // 成功或失败后的 render 已经替换了旧输入框，不再处理它的 blur。
+        if (!input.isConnected || editing !== editSession) return
+        editing = null
+        errorText = ''
+        render()
       })
       queueMicrotask(() => {
         input.focus()
@@ -494,6 +521,14 @@ export class FileTreeView extends ItemView {
       try {
         if (editing.mode === 'rename' && renameTarget) {
           const newPath = joinPath(dirname(renameTarget.path), name)
+          if (
+            newPath !== renameTarget.path &&
+            app.vault.getEntry(newPath)
+          ) {
+            errorText = `同一文件夹下已存在："${name}"`
+            render()
+            return
+          }
           if (newPath !== renameTarget.path) {
             await app.fileManager.renameEntry(renameTarget, newPath)
             if (
@@ -521,10 +556,23 @@ export class FileTreeView extends ItemView {
           }
           afterMutation()
         } else if (editing.mode === 'create-file') {
-          await app.fileManager.createFile(joinPath(editing.dir, name))
+          const fileName = withDefaultExtension(name, 'md')
+          const path = joinPath(editing.dir, fileName)
+          if (app.vault.getEntry(path)) {
+            errorText = `同一文件夹下已存在："${fileName}"`
+            render()
+            return
+          }
+          await app.fileManager.createFile(path)
           afterMutation()
         } else if (editing.mode === 'create-folder') {
-          await app.fileManager.createFolder(joinPath(editing.dir, name))
+          const path = joinPath(editing.dir, name)
+          if (app.vault.getEntry(path)) {
+            errorText = `同一文件夹下已存在："${name}"`
+            render()
+            return
+          }
+          await app.fileManager.createFolder(path)
           afterMutation()
         }
       } catch (err) {
@@ -579,10 +627,9 @@ export class FileTreeView extends ItemView {
     return { expanded: [...this.expandedPaths].sort() }
   }
 
-  revealPath(path: string): Promise<void> {
-    return this.revealTree?.(path) ?? Promise.resolve()
+  revealPath(path: string): Promise<boolean> {
+    return this.revealTree?.(path) ?? Promise.resolve(false)
   }
-
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

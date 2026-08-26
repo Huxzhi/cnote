@@ -12,12 +12,33 @@ class MemoryStorage {
   setItem(key, value) { this.store.set(key, value); }
 }
 
+class FlushableMemoryStorage extends MemoryStorage {
+  flushes = 0;
+  flush() { this.flushes += 1; }
+}
+
 async function makeApp(vault = new TestOpfsVault()) {
   const ws = new Workspace(new MemoryStorage());
   const app = new App(null, vault);
   await app.start({ workspace: ws });
   return { ws, app, vault };
 }
+
+test('Ctrl+S saves and immediately flushes the workspace', async () => {
+  const storage = new FlushableMemoryStorage();
+  const ws = new Workspace(storage);
+  const app = new App(null, new TestOpfsVault());
+  await app.start({ workspace: ws });
+
+  const command = app.commands
+    .listCommands()
+    .find((candidate) => candidate.id === 'workspace:save-active-view');
+  assert.ok(command?.callback);
+  await command.callback();
+  assert.equal(storage.flushes, 1);
+
+  await app.close();
+});
 
 function markdownPaths(ws) {
   return ws

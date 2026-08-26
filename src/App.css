@@ -1178,10 +1178,62 @@ button.calendar-view__day-item:hover {
 .base-file-view {
   height: 100%;
   min-width: 0;
-  overflow: auto;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  overflow: hidden;
   box-sizing: border-box;
   padding: 12px;
   color: var(--color-text);
+}
+
+.base-file-view__toolbar {
+  display: flex;
+  justify-content: flex-end;
+  min-height: 30px;
+}
+
+.base-file-view__source-toggle {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--workspace-control-radius);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.base-file-view__source-toggle:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.base-file-view__source {
+  width: 100%;
+  min-height: 140px;
+  max-height: 42vh;
+  resize: vertical;
+  box-sizing: border-box;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  outline: none;
+  background: var(--color-main-bg);
+  color: var(--color-text);
+  font: 12px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.base-file-view__source:focus {
+  border-color: var(--color-accent);
+}
+
+.base-file-view__preview {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
 }
 
 .cm-base-widget {

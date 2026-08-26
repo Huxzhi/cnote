@@ -1,5 +1,7 @@
 import { ItemView } from './ItemView.ts'
+import { Notice } from './Notice.ts'
 import type { WorkspaceLeaf } from '../workspace/runtime.ts'
+import type { FileExplorerApi } from '../plugins/core/file-explorer/fileExplorer.ts'
 import {
   ChevronLeft,
   ChevronRight,
@@ -121,7 +123,7 @@ export abstract class FileView extends ItemView {
         file.textContent = part
         file.title = `在文件浏览器中显示 ${path}`
         file.addEventListener('click', () => {
-          this.app.workspace.revealFile(path)
+          void this.revealInFileExplorer(path)
         })
         this.pathEl.appendChild(file)
         return
@@ -133,10 +135,22 @@ export abstract class FileView extends ItemView {
       folder.textContent = part
       folder.title = `在文件浏览器中显示 ${folderPath}`
       folder.addEventListener('click', () => {
-        this.app.workspace.revealFile(folderPath)
+        void this.revealInFileExplorer(folderPath)
       })
       this.pathEl.appendChild(folder)
     })
+  }
+
+  private async revealInFileExplorer(path: string): Promise<void> {
+    try {
+      const explorer = this.app.getPluginApi<FileExplorerApi>('file-explorer')
+      if (explorer && await explorer.revealPath(path)) return
+      new Notice(`无法在文件树中定位：${path}`)
+    } catch (error) {
+      console.error(`Reveal in file explorer failed: ${path}`, error)
+      const detail = error instanceof Error ? error.message : String(error)
+      new Notice(`文件树定位失败：${detail}`)
+    }
   }
 }
 

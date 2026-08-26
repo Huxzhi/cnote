@@ -44,9 +44,44 @@ body {
   height: 100%;
 }
 
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(
+    in srgb,
+    var(--color-text-muted) 48%,
+    transparent
+  ) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: color-mix(
+    in srgb,
+    var(--color-text-muted) 48%,
+    transparent
+  );
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(
+    in srgb,
+    var(--color-text-muted) 72%,
+    transparent
+  );
+}
+
 /* Chromium/Windows renders scrollbar arrow buttons by default. Keep the
    draggable thumb and wheel scrolling, but remove the arrows in every view. */
-::-webkit-scrollbar-button {
+*::-webkit-scrollbar-button {
   display: none;
   width: 0;
   height: 0;
@@ -159,6 +194,32 @@ body {
   white-space: nowrap;
   color: var(--color-text);
   font-size: 12px;
+  font-weight: 600;
+}
+
+.pane-tabs__tab-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.pane-tabs__tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pane-tabs--sidebar .pane-tabs__tab {
+  gap: 0;
+  padding-inline: 9px;
+}
+
+.pane-tabs--sidebar .pane-tabs__tab-title {
+  display: none;
+}
+
+.pane-tabs--sidebar .pane-tabs__tab-close {
+  display: none;
 }
 
 .pane-tabs__tab--active {

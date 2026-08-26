@@ -1,0 +1,298 @@
+.canvas-file-view {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: 40px minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--color-main-bg);
+  color: var(--color-text);
+}
+
+.canvas-toolbar {
+  z-index: 5;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+}
+
+.canvas-toolbar__spacer {
+  flex: 1;
+}
+
+.canvas-toolbar__button {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--workspace-control-radius);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.canvas-toolbar__button:hover,
+.canvas-toolbar__button--active {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.canvas-toolbar__button--active {
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+  color: var(--color-accent);
+}
+
+.canvas-viewport {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  outline: none;
+  cursor: grab;
+  background-color: var(--color-main-bg);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--color-text-muted) 26%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 24px 24px;
+}
+
+.canvas-viewport:active {
+  cursor: grabbing;
+}
+
+.canvas-stage {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.canvas-nodes,
+.canvas-edges {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.canvas-nodes {
+  width: 0;
+  height: 0;
+}
+
+.canvas-edges {
+  z-index: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+}
+
+.canvas-node {
+  --canvas-color: var(--color-border);
+  position: absolute;
+  min-width: 120px;
+  min-height: 80px;
+  overflow: hidden;
+  box-sizing: border-box;
+  border: 1px solid var(--canvas-color);
+  border-radius: 10px;
+  background: var(--color-surface);
+  box-shadow: 0 3px 14px color-mix(in srgb, var(--color-overlay) 50%, transparent);
+  color: var(--color-text);
+  cursor: move;
+  user-select: none;
+}
+
+.canvas-node--selected {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 30%, transparent),
+    0 4px 18px color-mix(in srgb, var(--color-overlay) 55%, transparent);
+}
+
+.canvas-node--connecting {
+  border-color: var(--color-accent);
+  outline: 2px dashed color-mix(in srgb, var(--color-accent) 65%, transparent);
+  outline-offset: 3px;
+}
+
+.canvas-node--text {
+  padding: 0;
+}
+
+.canvas-node__text {
+  width: 100%;
+  height: 100%;
+  display: block;
+  resize: none;
+  box-sizing: border-box;
+  padding: 14px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--color-text);
+  font: 14px/1.55 var(--workspace-font-family);
+  cursor: text;
+  user-select: text;
+}
+
+.canvas-node--file {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 18px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--color-accent) 13%, var(--color-surface)),
+    var(--color-surface) 58%
+  );
+}
+
+.canvas-node__file-title {
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-node__file-path {
+  margin-top: 5px;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-node__link {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 18px;
+  overflow: hidden;
+  color: var(--color-accent);
+  text-align: center;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  word-break: break-all;
+  cursor: pointer;
+  user-select: text;
+}
+
+.canvas-node--group {
+  overflow: visible;
+  border-style: dashed;
+  background: color-mix(in srgb, var(--canvas-color) 7%, transparent);
+  box-shadow: none;
+}
+
+.canvas-node__group-label {
+  max-width: calc(100% - 24px);
+  position: absolute;
+  top: -29px;
+  left: 8px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 5px;
+  outline: none;
+  background: var(--color-main-bg);
+  color: var(--color-text);
+  font: 600 13px/1.2 var(--workspace-font-family);
+  cursor: text;
+  user-select: text;
+}
+
+.canvas-node__resize {
+  width: 13px;
+  height: 13px;
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  border-right: 2px solid var(--color-text-muted);
+  border-bottom: 2px solid var(--color-text-muted);
+  border-radius: 0 0 3px;
+  cursor: nwse-resize;
+}
+
+.canvas-edge {
+  --canvas-color: var(--color-text-muted);
+}
+
+.canvas-edge__line {
+  fill: none;
+  stroke: var(--canvas-color);
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+
+.canvas-edge--selected .canvas-edge__line {
+  stroke: var(--color-accent);
+  stroke-width: 3;
+}
+
+.canvas-edge__hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.canvas-edge__arrow {
+  fill: var(--color-text-muted);
+}
+
+.canvas-edge__label {
+  fill: var(--color-text-muted);
+  font: 12px/1 var(--workspace-font-family);
+  paint-order: stroke;
+  stroke: var(--color-main-bg);
+  stroke-width: 4px;
+  text-anchor: middle;
+}
+
+.canvas-message {
+  align-self: start;
+  margin: 18px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--color-danger) 45%, transparent);
+  border-radius: 8px;
+  color: var(--color-danger);
+  white-space: pre-wrap;
+}
+
+[data-canvas-color='1'] {
+  --canvas-color: #ef6f6c;
+}
+
+[data-canvas-color='2'] {
+  --canvas-color: #e99a45;
+}
+
+[data-canvas-color='3'] {
+  --canvas-color: #d9bd4c;
+}
+
+[data-canvas-color='4'] {
+  --canvas-color: #67b279;
+}
+
+[data-canvas-color='5'] {
+  --canvas-color: #52aeb5;
+}
+
+[data-canvas-color='6'] {
+  --canvas-color: #9b78d0;
+}

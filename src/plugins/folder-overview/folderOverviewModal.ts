@@ -3,10 +3,12 @@ import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import type { App } from '../../App.ts'
 import { Modal } from '../../components/Modal.ts'
+import { Notice } from '../../components/Notice.ts'
 import { editorMarkdownSyntaxExtension } from '../../lib/cm6/parseMarkdown.ts'
 import { basename } from '../../vault/adapters/VaultAdapter.ts'
 import { darkHighlightStyle, darkTheme } from '../core/editor/cm6/cmTheme.ts'
 import { hideFrontmatterExtension } from '../core/editor/cm6/hideFrontmatterExtension.ts'
+import type { FileExplorerApi } from '../core/file-explorer/fileExplorer.ts'
 import { createLivePreviewExtension } from '../core/editor/cm6/livePreviewExtension.ts'
 import {
   analyzeFolder,
@@ -98,7 +100,7 @@ export class FolderOverviewModal extends Modal {
         '重要目录',
         analysis.importantFolders,
         '没有需要单独展示的重要子目录。',
-        (entry) => this.app.workspace.revealFile(entry.path),
+        (entry) => void this.revealInFileExplorer(entry.path),
       ),
     )
     body.appendChild(
@@ -299,13 +301,25 @@ export class FolderOverviewModal extends Modal {
       const count = document.createElement('span')
       count.textContent = `${folder.fileCount} 个文件 · ${folder.folderCount} 个目录`
       row.append(path, count)
-      row.addEventListener('click', () =>
-        this.app.workspace.revealFile(folder.path),
-      )
+      row.addEventListener('click', () => {
+        void this.revealInFileExplorer(folder.path)
+      })
       list.appendChild(row)
     }
     section.appendChild(list)
     return section
+  }
+
+  private async revealInFileExplorer(path: string): Promise<void> {
+    try {
+      const explorer = this.app.getPluginApi<FileExplorerApi>('file-explorer')
+      if (explorer && await explorer.revealPath(path)) return
+      new Notice(`无法在文件树中定位：${path}`)
+    } catch (error) {
+      console.error(`Reveal in file explorer failed: ${path}`, error)
+      const detail = error instanceof Error ? error.message : String(error)
+      new Notice(`文件树定位失败：${detail}`)
+    }
   }
 
   private createSection(titleText: string, count: number): HTMLElement {

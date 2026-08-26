@@ -1,13 +1,18 @@
 import type { IconNode } from 'lucide'
 import {
   createElement as createLucideElement,
+  File,
+  Folder,
   Layers,
+  Link2,
+  List,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   Pin,
   PinOff,
+  Search,
   SplitSquareHorizontal,
   X,
 } from 'lucide'
@@ -212,7 +217,7 @@ function renderPane(
 ): HTMLElement {
   return node.type === 'split'
     ? renderSplit(dragManager, ws, kind, node, topRightTabsId)
-    : renderTabs(dragManager, ws, node, node.id === topRightTabsId)
+    : renderTabs(dragManager, ws, kind, node, node.id === topRightTabsId)
 }
 
 function renderSplit(
@@ -250,16 +255,18 @@ function renderSplit(
 function renderTabs(
   dragManager: DragManager,
   ws: Workspace,
+  kind: RegionKind,
   node: TabsNode,
   showRightToggle: boolean,
 ): HTMLElement {
   const container = div('pane-tabs')
+  container.classList.toggle('pane-tabs--sidebar', kind !== 'main')
   const bar = div('pane-tabs__bar')
   const strip = div('pane-tabs__strip')
   attachHorizontalWheelScroll(strip)
 
   for (const leaf of node.children) {
-    const tabEl = createTab(ws, leaf, leaf.id === node.activeId)
+    const tabEl = createTab(ws, kind, leaf, leaf.id === node.activeId)
     makeTabDraggable(dragManager, tabEl, leaf.id)
     strip.appendChild(tabEl)
   }
@@ -312,14 +319,29 @@ function renderTabs(
 /** 标签 chrome 只依赖持久化 Leaf 元数据，不会实例化后台 View。 */
 function createTab(
   ws: Workspace,
+  kind: RegionKind,
   leaf: LeafNode,
   active: boolean,
 ): HTMLElement {
   const tabEl = div('pane-tabs__tab')
   tabEl.classList.toggle('pane-tabs__tab--active', active)
-  const titleEl = document.createElement('span')
-  titleEl.textContent =
+  tabEl.tabIndex = 0
+  tabEl.setAttribute('role', 'tab')
+  tabEl.setAttribute('aria-selected', String(active))
+  const title =
     ws.getViewOfLeaf(leaf.id)?.getDisplayText() ?? leaf.view.title
+  tabEl.title = title
+  const titleEl = document.createElement('span')
+  titleEl.className = 'pane-tabs__tab-title'
+  titleEl.textContent = title
+  if (kind !== 'main') {
+    const iconEl = document.createElement('span')
+    iconEl.className = 'pane-tabs__tab-icon'
+    iconEl.appendChild(
+      icon(ws.getViewIcon(leaf.view.type) ?? fallbackTabIcon(leaf)),
+    )
+    tabEl.appendChild(iconEl)
+  }
   const closeBtn = document.createElement('button')
   closeBtn.type = 'button'
   closeBtn.className = 'pane-tabs__tab-close'
@@ -329,11 +351,32 @@ function createTab(
     ws.closeLeaf(leaf.id)
   })
   tabEl.addEventListener('click', () => ws.setActiveLeaf(leaf.id))
+  tabEl.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    ws.setActiveLeaf(leaf.id)
+  })
   tabEl.addEventListener('contextmenu', (event) =>
     showTabMenu(ws, leaf.id, event),
   )
   tabEl.append(titleEl, closeBtn)
   return tabEl
+}
+
+function fallbackTabIcon(leaf: LeafNode): IconNode {
+  if (leaf.view.type !== 'placeholder') return File
+  switch (leaf.view.title) {
+    case 'Files':
+      return Folder
+    case 'Search':
+      return Search
+    case 'Outline':
+      return List
+    case 'Backlinks':
+      return Link2
+    default:
+      return File
+  }
 }
 
 function showTabMenu(

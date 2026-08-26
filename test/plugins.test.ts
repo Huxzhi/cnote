@@ -5,6 +5,8 @@ import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.
 import type { MarkdownEditorApi } from '../src/plugins/core/editor/cm6/extensionRegistry.ts'
 import { parseMarkdown } from '../src/lib/cm6/parseMarkdown.ts'
 import { BacklinksPlugin } from '../src/plugins/core/backlinks/backlinks.ts'
+import { BasesPlugin } from '../src/plugins/core/bases/bases.ts'
+import { CanvasPlugin } from '../src/plugins/core/canvas/canvas.ts'
 import { GlobalGraphPlugin } from '../src/plugins/global-graph/globalGraphPlugin.ts'
 import { buildTagTree, TagsPlugin } from '../src/plugins/core/tags/tags.ts'
 import {
@@ -399,6 +401,65 @@ test('tags plugin builds nested tag counts and registers a right sidebar view', 
     /already registered/,
   )
   manager.disposeAll()
+})
+
+test('Bases and Canvas are independent file-view plugins', async () => {
+  const { app, ws } = await makeApp()
+  const manager = new PluginManager(
+    app,
+    new MemoryStorage(),
+    [],
+    [MarkdownEditorPlugin, BasesPlugin, CanvasPlugin],
+  )
+
+  await manager.loadInitial()
+  assert.equal(ws.getFileViewType('Projects.base'), 'base')
+  assert.equal(ws.getFileViewType('Board.canvas'), 'canvas')
+  assert.equal(ws.getFileViewType('Note.md'), 'markdown')
+  assert.ok(app.commands.listCommands().some((command) =>
+    command.id === 'bases:create'
+  ))
+  assert.ok(app.commands.listCommands().some((command) =>
+    command.id === 'canvas:create'
+  ))
+
+  const fileMenuTitles: string[] = []
+  const fileMenu = {
+    addItem(configure) {
+      const item = {
+        setTitle(title) {
+          fileMenuTitles.push(title)
+          return this
+        },
+        setIcon() {
+          return this
+        },
+        onClick() {
+          return this
+        },
+      }
+      configure(item)
+      return this
+    },
+  }
+  ws.buildFileMenu(fileMenu, {
+    kind: 'folder',
+    name: 'Projects',
+    path: 'Projects',
+  })
+  assert.deepEqual(fileMenuTitles, ['新建 Base', '新建 Canvas'])
+
+  manager.disposeAll()
+  assert.equal(ws.getFileViewType('Projects.base'), 'markdown')
+  assert.equal(ws.getFileViewType('Board.canvas'), 'markdown')
+
+  fileMenuTitles.length = 0
+  ws.buildFileMenu(fileMenu, {
+    kind: 'folder',
+    name: 'Projects',
+    path: 'Projects',
+  })
+  assert.deepEqual(fileMenuTitles, [])
 })
 
 test('global graph is optional and opens its page from the ribbon', async () => {

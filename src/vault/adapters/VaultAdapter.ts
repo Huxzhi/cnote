@@ -127,6 +127,26 @@ export function basename(path: string): string {
   return i === -1 ? path : path.slice(i + 1)
 }
 
+export function withDefaultExtension(name: string, extension: string): string {
+  if (name.lastIndexOf('.') > 0) return name
+  const suffix = extension.startsWith('.') ? extension : `.${extension}`
+  return `${name}${suffix}`
+}
+
+export function findAvailableName(
+  preferred: string,
+  exists: (name: string) => boolean,
+): string {
+  if (!exists(preferred)) return preferred
+  const dot = preferred.lastIndexOf('.')
+  const hasExtension = dot > 0
+  const stem = hasExtension ? preferred.slice(0, dot) : preferred
+  const extension = hasExtension ? preferred.slice(dot) : ''
+  let suffix = 2
+  while (exists(`${stem} ${suffix}${extension}`)) suffix++
+  return `${stem} ${suffix}${extension}`
+}
+
 export function splitPath(path: string): string[] {
   return path === '' ? [] : path.split('/')
 }

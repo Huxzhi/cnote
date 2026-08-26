@@ -1,3 +1,4 @@
+import { Tags } from 'lucide'
 import { ItemView } from '../../../components/ItemView.ts'
 import type { CachedMetadata } from '../../../metadata/metadataCache.ts'
 import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
@@ -72,7 +73,7 @@ export class TagsPlugin extends Plugin {
       createInlineTagExtension,
       { order: 100, scope: 'both' },
     )
-    this.registerView('tags', (leaf) => new TagsView(leaf))
+    this.registerView('tags', (leaf) => new TagsView(leaf), Tags)
 
     const workspace = this.app.workspace
     if (!workspace.listLeaves().some((leaf) => leaf.view.type === 'tags')) {

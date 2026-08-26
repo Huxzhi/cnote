@@ -315,6 +315,8 @@ export interface RootState {
 export interface StorageLike {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
+  /** Optional durable flush for stores that debounce writes to files. */
+  flush?(): void | Promise<void>
 }
 
 export const STORAGE_KEY = 'cnote:workspace'

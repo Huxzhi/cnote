@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { File } from 'lucide'
 import { View } from '../src/components/View.ts'
 import {
   activateTab,
@@ -174,6 +175,14 @@ class MemoryStorage {
   }
 }
 
+class FlushableMemoryStorage extends MemoryStorage {
+  flushes = 0
+
+  flush() {
+    this.flushes += 1
+  }
+}
+
 test('clamp restricts to range', () => {
   assert.equal(clamp(250, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH), 250)
   assert.equal(clamp(50, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH), 200)
@@ -243,6 +252,28 @@ function makeWs() {
   const storage = new MemoryStorage()
   return { ws: new Workspace(storage), storage }
 }
+
+test('opening, closing, and activating leaves persist; save flushes immediately', async () => {
+  const storage = new FlushableMemoryStorage()
+  const ws = new Workspace(storage)
+  const first = ws.createLeaf({ type: 'markdown', title: 'first' })
+  const second = ws.createLeaf({ type: 'markdown', title: 'second' })
+
+  ws.setActiveLeaf(first)
+  assert.equal(new Workspace(storage).activeLeaf?.id, first)
+
+  ws.closeLeaf(second)
+  assert.equal(new Workspace(storage).getLeafById(second), null)
+
+  const opened = await ws.openFile('opened.md')
+  assert.deepEqual(new Workspace(storage).getLeafById(opened.id)?.view.state, {
+    path: 'opened.md',
+  })
+  assert.equal(storage.flushes, 0)
+
+  await ws.save()
+  assert.equal(storage.flushes, 1)
+})
 
 function makeView(leaf, hooks = {}) {
   return new (class extends View {
@@ -361,19 +392,24 @@ test('setActiveLeaf activates the tab, expands a collapsed sidebar, emits', () =
   assert.deepEqual(events, [second.id])
 })
 
-test('revealLeaf shows a sidebar leaf without stealing the active editor', () => {
+test('revealLeaf loads and shows a sidebar leaf without stealing the active editor', async () => {
   const { ws } = makeWs()
+  let opened = 0
+  ws.registerView('placeholder', (leaf) =>
+    makeView(leaf, { onOpen: () => opened += 1 }))
   const editorId = ws.createLeaf({ type: 'markdown', title: 'note' })
   const editor = ws.getOrCreateRuntimeLeaf(editorId)
   const leftTabs = findFirstTabs(ws.getRegionState('left').root)
   const targetId = leftTabs.children[1].id
   ws.getRegionState('left').collapsed = true
 
-  ws.revealLeaf(targetId)
+  await ws.revealLeaf(targetId)
 
   assert.equal(findFirstTabs(ws.getRegionState('left').root).activeId, targetId)
   assert.equal(ws.getRegionState('left').collapsed, false)
   assert.equal(ws.activeLeaf, editor)
+  assert.ok(ws.getViewOfLeaf(targetId))
+  assert.equal(opened, 1)
 })
 
 test('closeLeaf destroys the instance and removes the leaf; last leaf is a no-op', () => {
@@ -909,6 +945,24 @@ test('registerView emits a non-persisting full layout-change', () => {
   ws.registerView('late-view', (leaf) => makeView(leaf))
   assert.equal(changes.at(-1), 'all')
   assert.equal(storage.getItem(STORAGE_KEY), savedBefore)
+})
+
+test('registerView exposes tab icon metadata without creating a view', () => {
+  const { ws } = makeWs()
+  let created = 0
+  ws.registerView(
+    'icon-view',
+    (leaf) => {
+      created += 1
+      return makeView(leaf)
+    },
+    File,
+  )
+
+  assert.equal(ws.getViewIcon('icon-view'), File)
+  assert.equal(created, 0)
+  ws.unregisterView('icon-view')
+  assert.equal(ws.getViewIcon('icon-view'), null)
 })
 
 test('unregisterView destroys instances and falls back to placeholder until re-registered', () => {

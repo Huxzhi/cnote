@@ -1,3 +1,4 @@
+import { Link2 } from 'lucide'
 import { ItemView } from '../../../components/ItemView.ts'
 import { basename } from '../../../vault/adapters/VaultAdapter.ts'
 import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
@@ -98,7 +99,7 @@ export class BacklinksPlugin extends Plugin {
   }
 
   onload(): void {
-    this.registerView('backlinks', (leaf) => new BacklinksView(leaf))
+    this.registerView('backlinks', (leaf) => new BacklinksView(leaf), Link2)
 
     const workspace = this.app.workspace
     if (!workspace.listLeaves().some((leaf) => leaf.view.type === 'backlinks')) {

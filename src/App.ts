@@ -8,6 +8,7 @@ import { MetadataCache } from './metadata/metadataCache.ts'
 import { CalendarPlugin } from './plugins/calendar/calendar.ts'
 import { BacklinksPlugin } from './plugins/core/backlinks/backlinks.ts'
 import { BasesPlugin } from './plugins/core/bases/bases.ts'
+import { CanvasPlugin } from './plugins/core/canvas/canvas.ts'
 import { DailyNotesPlugin } from './plugins/core/daily-notes/dailyNotes.ts'
 import { MarkdownEditorPlugin } from './plugins/core/editor/markdownEditor.ts'
 import { FileExplorerPlugin } from './plugins/core/file-explorer/fileExplorer.ts'
@@ -407,13 +408,12 @@ export class App extends Events<AppEvents> {
     })
     this.commands.addCommand({
       id: 'workspace:save-active-view',
-      name: '保存当前文件',
+      name: '保存当前文件和工作区',
       hotkeys: [{ modifiers: ['Mod'], key: 's' }],
-      checkCallback: (checking) => {
+      callback: async () => {
         const view = workspace.activeLeaf?.getView() ?? null
-        if (!(view instanceof EditableFileView)) return false
-        if (!checking) void view.save()
-        return true
+        if (view instanceof EditableFileView) await view.save()
+        await workspace.save()
       },
     })
     this.disposers.push(
@@ -442,6 +442,7 @@ export class App extends Events<AppEvents> {
       [
         MarkdownEditorPlugin,
         BasesPlugin,
+        CanvasPlugin,
         BacklinksPlugin,
         FileExplorerPlugin,
         ImageViewerPlugin,
@@ -618,7 +619,8 @@ export class App extends Events<AppEvents> {
   }
 
   private async flushAppState(): Promise<void> {
-    await this.configStore?.flush()
+    if (this.workspace) await this.workspace.save()
+    else await this.configStore?.flush()
     if (!this.metadataCache) return
     await this.metadataCache.save().catch((error) => {
       console.error('Metadata cache export failed:', error)

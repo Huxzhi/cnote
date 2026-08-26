@@ -1,5 +1,10 @@
+import { Folder } from 'lucide'
 import { Plugin } from '../../plugins.ts'
 import { FileTreeView } from './fileTree.ts'
+
+export interface FileExplorerApi {
+  revealPath(path: string): Promise<boolean>
+}
 
 // 核心插件：注册左侧栏文件树，并负责“选择/重开文件夹”的入口（File
 // System Access 后端只有文件树 UI 需要，所以放在这里而非 App）。
@@ -11,14 +16,12 @@ export class FileExplorerPlugin extends Plugin {
   }
 
   onload(): void {
-    this.registerView('file-tree', (leaf) => new FileTreeView(leaf))
+    this.registerView('file-tree', (leaf) => new FileTreeView(leaf), Folder)
+    this.registerApi<FileExplorerApi>({
+      revealPath: (path) => this.revealPath(path),
+    })
 
     this.ensureFileTreeLeaf()
-    this.register(
-      this.app.workspace.on('file-reveal', (path) => {
-        void this.revealPath(path)
-      }),
-    )
   }
 
   private ensureFileTreeLeaf(): string {
@@ -32,14 +35,15 @@ export class FileExplorerPlugin extends Plugin {
     )
   }
 
-  private async revealPath(path: string): Promise<void> {
+  private async revealPath(path: string): Promise<boolean> {
     const ws = this.app.workspace
     const id = this.ensureFileTreeLeaf()
     const leaf = ws.getOrCreateRuntimeLeaf(id)
-    if (!leaf) return
+    if (!leaf) return false
     // 只显示辅助 Leaf，不改变当前编辑器的 activeLeaf。
-    leaf.reveal()
-    const view = ws.getOrCreateViewInstance(id)
-    if (view instanceof FileTreeView) await view.revealPath(path)
+    await leaf.reveal()
+    const view = leaf.getView()
+    if (!(view instanceof FileTreeView)) return false
+    return view.revealPath(path)
   }
 }

@@ -16,6 +16,7 @@ export interface BaseRendererOptions {
   openFile: (path: string) => void | Promise<void>
   sourcePath?: string
   viewName?: string
+  onViewChange?: (name: string) => void
 }
 
 export function renderBase(
@@ -87,6 +88,8 @@ export function renderBase(
 
   viewSelect.addEventListener('change', () => {
     viewIndex = Number(viewSelect.value)
+    const view = config.views[viewIndex]
+    if (view) options.onViewChange?.(view.name)
     renderRows()
   })
   searchInput.addEventListener('input', () => {
