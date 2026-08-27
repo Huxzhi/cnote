@@ -20,6 +20,7 @@ export abstract class TextFileView extends EditableFileView {
   protected requestSave(delay = 1500): void {
     this.dirty = true
     this.changeVersion++
+    this.notifySaveStateChanged()
     this.cancelPendingSave()
     this.saveTimer = window.setTimeout(() => {
       this.saveTimer = null
@@ -39,6 +40,7 @@ export abstract class TextFileView extends EditableFileView {
       this.cancelPendingSave()
       this.setViewData(content, true)
       this.dirty = false
+      this.notifySaveStateChanged()
     } catch {
       if (this.file === file) this.onFileError(`文件不存在: ${file}`)
     }
@@ -54,7 +56,7 @@ export abstract class TextFileView extends EditableFileView {
     this.cancelPendingSave()
     if (this.savePromise) return this.savePromise
     if (!this.dirty) return
-    this.savePromise = this.performSave()
+    this.savePromise = this.runWithSaveStatus(() => this.performSave())
     try {
       await this.savePromise
     } finally {
@@ -86,6 +88,7 @@ export abstract class TextFileView extends EditableFileView {
       // 保存期间可能继续输入；仅在内容没有继续变化时标记为干净。
       if (version === this.changeVersion) {
         this.dirty = false
+        this.notifySaveStateChanged()
       } else {
         // 不用旧快照覆盖保存期间的新输入；下一轮基于最新文档重新生成 frontmatter。
         this.requestSave()

@@ -13,13 +13,13 @@ import { createRemoteProvider } from './remoteProvider.ts'
 import {
   emptySyncConfig,
   normalizeSyncConfig,
-  SyncConfigStore,
   validateSyncConfig,
   type GitHubSyncConfig,
   type SyncConfig,
   type SyncProvider,
   type WebDavSyncConfig,
 } from './syncConfig.ts'
+import { SyncConfigStore } from './syncStorage.ts'
 
 export type SyncState = 'idle' | 'downloading' | 'completed' | 'error'
 

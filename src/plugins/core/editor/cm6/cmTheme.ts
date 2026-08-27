@@ -78,16 +78,33 @@ export const darkTheme = EditorView.theme(
     '.cm-table-widget-wrapper': {
       padding: '8px 0',
     },
+    '.cm-table-editor': {
+      position: 'relative',
+      width: '100%',
+      boxSizing: 'border-box',
+    },
+    '.cm-table-editor__scroller': {
+      width: '100%',
+      overflowX: 'auto',
+      padding: '2px 0',
+      boxSizing: 'border-box',
+    },
     '.cm-table-widget': {
       borderCollapse: 'collapse',
       width: '100%',
       fontSize: '14px',
     },
     '.cm-table-widget th, .cm-table-widget td': {
+      position: 'relative',
+      minWidth: '148px',
       border: '1px solid var(--color-border)',
-      padding: '4px 12px',
+      padding: '0',
       textAlign: 'left',
       color: 'var(--color-text)',
+    },
+    '.cm-table-editor--preview th, .cm-table-editor--preview td': {
+      minWidth: '112px',
+      padding: '5px 12px',
     },
     '.cm-table-widget thead': {
       background: 'var(--color-surface)',
@@ -95,6 +112,135 @@ export const darkTheme = EditorView.theme(
     '.cm-table-widget thead th': {
       color: 'var(--color-accent)',
       fontWeight: 'bold',
+    },
+    '.cm-table-widget [data-alignment="center"]': {
+      textAlign: 'center',
+    },
+    '.cm-table-widget [data-alignment="right"]': {
+      textAlign: 'right',
+    },
+    '.cm-table-editor__input': {
+      display: 'block',
+      width: '100%',
+      minWidth: '132px',
+      boxSizing: 'border-box',
+      padding: '6px 11px',
+      border: '0',
+      outline: 'none',
+      color: 'inherit',
+      background: 'transparent',
+      font: 'inherit',
+      textAlign: 'inherit',
+    },
+    '.cm-table-editor__input:focus': {
+      boxShadow: 'inset 0 0 0 2px var(--color-accent)',
+      background: 'var(--color-surface-raised)',
+    },
+    '.cm-table-widget thead .cm-table-editor__input': {
+      paddingRight: '78px',
+    },
+    '.cm-table-widget .cm-table-editor__action-cell': {
+      minWidth: '32px',
+      width: '32px',
+      padding: '0',
+      border: '0',
+      background: 'transparent',
+      whiteSpace: 'nowrap',
+    },
+    '.cm-table-editor__action-cell--leading': {
+      paddingRight: '4px !important',
+      textAlign: 'right !important',
+    },
+    '.cm-table-editor__action-cell--trailing': {
+      paddingLeft: '4px !important',
+      textAlign: 'left !important',
+    },
+    '.cm-table-editor__action, .cm-table-editor__tool, .cm-table-editor__add-row': {
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      width: '26px',
+      height: '26px',
+      padding: '5px',
+      border: '0',
+      borderRadius: 'var(--workspace-control-radius)',
+      color: 'var(--color-text-muted)',
+      background: 'transparent',
+      cursor: 'pointer',
+    },
+    '.cm-table-editor__action:hover, .cm-table-editor__tool:hover, .cm-table-editor__add-row:hover': {
+      color: 'var(--color-text)',
+      background: 'var(--color-surface-hover)',
+    },
+    '.cm-table-editor__action svg, .cm-table-editor__tool svg, .cm-table-editor__add-row svg': {
+      width: '14px',
+      height: '14px',
+    },
+    '.cm-table-editor__column-tools': {
+      position: 'absolute',
+      top: '2px',
+      right: '2px',
+      zIndex: '2',
+      display: 'flex',
+      alignItems: 'center',
+      padding: '1px',
+      borderRadius: 'var(--workspace-control-radius)',
+      opacity: '0',
+      background: 'var(--color-surface-raised)',
+      boxShadow: '0 1px 4px rgba(0, 0, 0, 0.18)',
+      transition: 'opacity 120ms ease',
+    },
+    '.cm-table-widget th:hover .cm-table-editor__column-tools, .cm-table-widget th:focus-within .cm-table-editor__column-tools': {
+      opacity: '1',
+    },
+    '.cm-table-editor__tool:disabled': {
+      opacity: '0.35',
+      cursor: 'default',
+    },
+    '.cm-table-editor__drag-handle': {
+      cursor: 'grab',
+      touchAction: 'none',
+    },
+    '.cm-table-editor__drag-handle:active': {
+      cursor: 'grabbing',
+    },
+    '.cm-table-widget tbody .cm-table-editor__action-cell > button': {
+      opacity: '0.42',
+    },
+    '.cm-table-widget tbody tr:hover .cm-table-editor__action-cell > button, .cm-table-widget tbody .cm-table-editor__action-cell > button:focus': {
+      opacity: '1',
+    },
+    '.cm-table-widget tr[data-drop-position] td:not(.cm-table-editor__action-cell)': {
+      background: 'var(--color-surface-hover)',
+    },
+    '.cm-table-widget tr[data-drop-position="before"] td': {
+      boxShadow: 'inset 0 3px 0 var(--color-accent)',
+    },
+    '.cm-table-widget tr[data-drop-position="after"] td': {
+      boxShadow: 'inset 0 -3px 0 var(--color-accent)',
+    },
+    '.cm-table-widget th[data-drop-position="before"]': {
+      boxShadow: 'inset 3px 0 0 var(--color-accent)',
+      background: 'var(--color-surface-hover)',
+    },
+    '.cm-table-widget th[data-drop-position="after"]': {
+      boxShadow: 'inset -3px 0 0 var(--color-accent)',
+      background: 'var(--color-surface-hover)',
+    },
+    '.cm-table-widget tr.cm-table-editor__drag-source > td, .cm-table-widget .cm-table-editor__drag-source': {
+      opacity: '0.3',
+      transition: 'opacity 100ms ease',
+    },
+    '.cm-table-editor--dragging .cm-table-editor__input': {
+      pointerEvents: 'none',
+    },
+    '.cm-table-editor--dragging .cm-table-editor__column-tools': {
+      opacity: '0',
+    },
+    '.cm-table-editor__add-row': {
+      width: '100%',
+      height: '24px',
+      marginTop: '2px',
     },
     '.cm-fenced-top': {
       display: 'flex',

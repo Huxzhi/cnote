@@ -1,9 +1,9 @@
 import {
-  readDeviceOperationIntents,
-  removeDeviceOperationIntent,
-  upsertDeviceSyncOutbox,
-  writeDeviceOperationIntent,
-} from '../../storage/IndexedDb.ts'
+  readOperationIntents,
+  recordPendingFileChange,
+  removeOperationIntent,
+  writeOperationIntent,
+} from './opfsState.ts'
 import {
   basename,
   dirname,
@@ -157,13 +157,13 @@ export class OpfsVault extends VaultAdapter {
   }
 
   async recoverPendingOperations(): Promise<void> {
-    const values = await readDeviceOperationIntents(this.cacheKey)
+    const values = await readOperationIntents(this.cacheKey)
     for (const value of values) {
       const intent = parseOperationIntent(value)
       if (!intent) continue
       try {
         await this.recoverIntent(intent)
-        await removeDeviceOperationIntent(this.cacheKey, intent.operationId)
+        await removeOperationIntent(this.cacheKey, intent.operationId)
       } catch {
         // Leave the intent in place. The next open retries the idempotent action.
       }
@@ -315,9 +315,9 @@ export class OpfsVault extends VaultAdapter {
       type: 'mkdir',
       path,
     }
-    await writeDeviceOperationIntent(this.cacheKey, operationId, intent)
+    await writeOperationIntent(this.cacheKey, operationId, intent)
     await this.createDirectory(path)
-    await removeDeviceOperationIntent(this.cacheKey, operationId)
+    await removeOperationIntent(this.cacheKey, operationId)
     this.trigger('create', path)
   }
 
@@ -336,10 +336,10 @@ export class OpfsVault extends VaultAdapter {
       newPath,
       movedFiles,
     }
-    await writeDeviceOperationIntent(this.cacheKey, operationId, intent)
+    await writeOperationIntent(this.cacheKey, operationId, intent)
     await this.applyRename(oldPath, newPath)
     await this.trackRename(oldPath, newPath, movedFiles)
-    await removeDeviceOperationIntent(this.cacheKey, operationId)
+    await removeOperationIntent(this.cacheKey, operationId)
     this.trigger('rename', oldPath, newPath)
   }
 
@@ -354,11 +354,11 @@ export class OpfsVault extends VaultAdapter {
       path,
       filePaths: removedFiles,
     }
-    await writeDeviceOperationIntent(this.cacheKey, operationId, intent)
+    await writeOperationIntent(this.cacheKey, operationId, intent)
     await this.removeIfPresent(path)
     for (const file of removedFiles)
-      await upsertDeviceSyncOutbox(this.cacheKey, file, 'remove')
-    await removeDeviceOperationIntent(this.cacheKey, operationId)
+      await recordPendingFileChange(this.cacheKey, file, 'remove')
+    await removeOperationIntent(this.cacheKey, operationId)
     this.trigger('delete', path)
   }
 
@@ -383,14 +383,14 @@ export class OpfsVault extends VaultAdapter {
       stagePath,
       trackLocalChange: options.trackLocalChange !== false,
     }
-    await writeDeviceOperationIntent(this.cacheKey, operationId, intent)
+    await writeOperationIntent(this.cacheKey, operationId, intent)
     await this.dirHandle(STAGING_ROOT, true)
     await this.writeRaw(stagePath, content, true)
     await this.copyFile(stagePath, path, true)
     await this.removeIfPresent(stagePath)
     if (intent.trackLocalChange)
-      await upsertDeviceSyncOutbox(this.cacheKey, path, 'set')
-    await removeDeviceOperationIntent(this.cacheKey, operationId)
+      await recordPendingFileChange(this.cacheKey, path, 'set')
+    await removeOperationIntent(this.cacheKey, operationId)
     this.trigger(existed ? 'modify' : 'create', path)
   }
 
@@ -413,8 +413,8 @@ export class OpfsVault extends VaultAdapter {
   ): Promise<void> {
     for (const oldFile of movedFiles) {
       const suffix = oldFile === oldPath ? '' : oldFile.slice(oldPath.length)
-      await upsertDeviceSyncOutbox(this.cacheKey, oldFile, 'remove')
-      await upsertDeviceSyncOutbox(this.cacheKey, `${newPath}${suffix}`, 'set')
+      await recordPendingFileChange(this.cacheKey, oldFile, 'remove')
+      await recordPendingFileChange(this.cacheKey, `${newPath}${suffix}`, 'set')
     }
   }
 
@@ -426,7 +426,7 @@ export class OpfsVault extends VaultAdapter {
           await this.removeIfPresent(intent.stagePath)
         }
         if (intent.trackLocalChange)
-          await upsertDeviceSyncOutbox(this.cacheKey, intent.path, 'set')
+          await recordPendingFileChange(this.cacheKey, intent.path, 'set')
         return
       case 'mkdir':
         await this.createDirectory(intent.path)
@@ -434,7 +434,7 @@ export class OpfsVault extends VaultAdapter {
       case 'remove':
         await this.removeIfPresent(intent.path)
         for (const file of intent.filePaths)
-          await upsertDeviceSyncOutbox(this.cacheKey, file, 'remove')
+          await recordPendingFileChange(this.cacheKey, file, 'remove')
         return
       case 'rename':
         if (await this.stat(intent.oldPath)) {

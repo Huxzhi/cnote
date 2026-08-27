@@ -1,26 +1,10 @@
-import { DeviceMapStore } from '../../../storage/IndexedDb.ts'
 import { OpfsVault } from '../../../vault/adapters/opfs.ts'
 import type { FileStat } from '../../../vault/adapters/VaultAdapter.ts'
 import type { RemoteFileEntry, RemoteFileSource } from './remoteProvider.ts'
-
-const REVISION_COLLECTION = 'device-sync-revisions'
-
-export interface SyncRevisionBase {
-  /** Revision of the OPFS file when both sides were last accepted as equal. */
-  local: string | null
-  /** Provider-native revision accepted at the same point. */
-  remote: string | null
-}
-
-/** Device-local three-way state. It is never written into the Vault. */
-export interface SyncFileRevisionState {
-  path: string
-  providerId: string
-  base: SyncRevisionBase | null
-  local: string | null
-  remote: string | null
-  updatedAt: number
-}
+import {
+  SyncRevisionStore,
+  type SyncFileRevisionState,
+} from './syncStorage.ts'
 
 export interface SyncDownloadResult {
   downloaded: number
@@ -28,28 +12,6 @@ export interface SyncDownloadResult {
   bytes: number
   conflicts: string[]
   configurationDownloaded: boolean
-}
-
-export class SyncRevisionStore {
-  private readonly storage: DeviceMapStore
-
-  constructor(vaultKey: string) {
-    this.storage = new DeviceMapStore(vaultKey)
-  }
-
-  async read(): Promise<Map<string, SyncFileRevisionState>> {
-    const values = await this.storage.read<unknown>(REVISION_COLLECTION)
-    if ([...values].every(([path, value]) =>
-      isSyncFileRevisionState(value) && value.path === path))
-      return values as Map<string, SyncFileRevisionState>
-    // Device sync state is disposable. Old or invalid formats are rebuilt.
-    await this.storage.remove(REVISION_COLLECTION)
-    return new Map()
-  }
-
-  save(values: ReadonlyMap<string, SyncFileRevisionState>): Promise<void> {
-    return this.storage.save(REVISION_COLLECTION, values, { journal: false })
-  }
 }
 
 /** Pull-only bootstrap service. It never deletes or uploads user files. */
@@ -183,28 +145,4 @@ function downloadPriority(path: string): number {
   if (path.endsWith('/HEAD.json')) return 2
   if (path.startsWith('.cnote/')) return 0
   return 1
-}
-
-function isSyncFileRevisionState(
-  value: unknown,
-): value is SyncFileRevisionState {
-  if (!isRecord(value)) return false
-  return typeof value.path === 'string' &&
-    typeof value.providerId === 'string' &&
-    isNullableString(value.local) &&
-    isNullableString(value.remote) &&
-    typeof value.updatedAt === 'number' &&
-    (value.base === null || (
-      isRecord(value.base) &&
-      isNullableString(value.base.local) &&
-      isNullableString(value.base.remote)
-    ))
-}
-
-function isNullableString(value: unknown): value is string | null {
-  return value === null || typeof value === 'string'
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

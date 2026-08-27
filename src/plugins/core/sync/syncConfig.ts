@@ -1,8 +1,3 @@
-import { DeviceMapStore } from '../../../storage/IndexedDb.ts'
-
-const CONFIG_COLLECTION = 'device-sync-config'
-const CONFIG_KEY = 'settings'
-
 export type SyncProvider = 'none' | 'webdav' | 'github'
 
 export interface DisabledSyncConfig {
@@ -34,28 +29,6 @@ export type SyncConfig =
 
 export const DEFAULT_SYNC_CONFIG: Readonly<DisabledSyncConfig> = {
   provider: 'none',
-}
-
-/** Device-only credentials. This collection is never exported to .cnote. */
-export class SyncConfigStore {
-  private readonly storage: DeviceMapStore
-
-  constructor(vaultKey: string) {
-    this.storage = new DeviceMapStore(vaultKey)
-  }
-
-  async load(): Promise<SyncConfig> {
-    const values = await this.storage.read(CONFIG_COLLECTION)
-    return parseSyncConfig(values.get(CONFIG_KEY))
-  }
-
-  async save(config: SyncConfig): Promise<void> {
-    await this.storage.save(
-      CONFIG_COLLECTION,
-      new Map([[CONFIG_KEY, normalizeSyncConfig(config)]]),
-      { journal: false },
-    )
-  }
 }
 
 export function emptySyncConfig(provider: SyncProvider): SyncConfig {
@@ -129,31 +102,6 @@ export function validateSyncConfig(config: SyncConfig): void {
   if (!config.branch) throw new Error('请输入 GitHub 分支')
 }
 
-function parseSyncConfig(value: unknown): SyncConfig {
-  if (!isRecord(value)) return { ...DEFAULT_SYNC_CONFIG }
-  if (value.provider === 'webdav') {
-    return normalizeSyncConfig({
-      provider: 'webdav',
-      endpoint: stringValue(value.endpoint),
-      rootPath: stringValue(value.rootPath),
-      username: stringValue(value.username),
-      secret: stringValue(value.secret),
-      authMode: value.authMode === 'bearer' ? 'bearer' : 'basic',
-    })
-  }
-  if (value.provider === 'github') {
-    return normalizeSyncConfig({
-      provider: 'github',
-      owner: stringValue(value.owner),
-      repository: stringValue(value.repository),
-      branch: stringValue(value.branch) || 'main',
-      rootPath: stringValue(value.rootPath),
-      token: stringValue(value.token),
-    })
-  }
-  return { ...DEFAULT_SYNC_CONFIG }
-}
-
 function normalizeRemoteRoot(value: string): string {
   return value.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
 }
@@ -161,12 +109,4 @@ function normalizeRemoteRoot(value: string): string {
 function validateRemoteRoot(value: string): void {
   if (value.split('/').some((part) => part === '.' || part === '..'))
     throw new Error('远程根目录不能包含 . 或 ..')
-}
-
-function stringValue(value: unknown): string {
-  return typeof value === 'string' ? value : ''
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

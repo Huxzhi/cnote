@@ -404,6 +404,48 @@ body {
   white-space: nowrap;
 }
 
+.file-view-navigation__save-status {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  margin-left: 6px;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.file-view-navigation__save-status[hidden] {
+  display: none;
+}
+
+.file-view-navigation__save-status svg {
+  width: 14px;
+  height: 14px;
+}
+
+.file-view-navigation__save-status--saving {
+  color: var(--color-accent);
+}
+
+.file-view-navigation__save-status--saving svg {
+  animation: file-view-saving-spin 0.85s linear infinite;
+}
+
+@keyframes file-view-saving-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-view-navigation__save-status--saving svg {
+    animation: none;
+  }
+}
+
 .markdown-file-title {
   flex: 0 0 auto;
   width: min(100%, var(--markdown-content-width, 864px));

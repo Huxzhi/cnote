@@ -23,6 +23,7 @@ import {
 import { bujoHighlight } from './bujoHighlight.ts'
 import type { LinkResolution } from '../../../../metadata/metadataCache.ts'
 import { refreshEmbedPreviews } from './embedExtension.ts'
+import { createTableEditorExtension } from './tableEditorExtension.ts'
 
 // ── Shared decorations ──────────────────────────────────────────────────────
 
@@ -180,59 +181,7 @@ class HRWidget extends WidgetType {
   }
 }
 
-class TableWidget extends WidgetType {
-  readonly text: string
-
-  constructor(text: string) {
-    super()
-    this.text = text
-  }
-
-  eq(other: TableWidget) {
-    return other.text === this.text
-  }
-
-  toDOM() {
-    const lines = this.text.split('\n').filter((l) => l.trim())
-    const parseRow = (line: string) =>
-      line
-        .split('|')
-        .slice(1, -1)
-        .map((c) => c.trim())
-
-    const headers = parseRow(lines[0] ?? '')
-    const dataRows = lines.slice(2).map(parseRow)
-
-    const table = document.createElement('table')
-    table.className = 'cm-table-widget'
-
-    const thead = table.createTHead()
-    const headerRow = thead.insertRow()
-    headers.forEach((h) => {
-      const th = document.createElement('th')
-      th.textContent = h
-      headerRow.appendChild(th)
-    })
-
-    const tbody = table.createTBody()
-    dataRows.forEach((cells) => {
-      const tr = tbody.insertRow()
-      cells.forEach((cell) => {
-        const td = tr.insertCell()
-        td.textContent = cell
-      })
-    })
-
-    // Wrap in a div using padding (not margin) so CM6's offsetHeight measurement
-    // includes the spacing, keeping cursor position mapping accurate below tables.
-    const wrapper = document.createElement('div')
-    wrapper.className = 'cm-table-widget-wrapper'
-    wrapper.appendChild(table)
-    return wrapper
-  }
-}
-
-// ── StateField: block decorations (Blockquote line class + HR + Table) ─────────
+// ── StateField: block decorations (Blockquote line class + HR) ────────────────
 
 const blockquoteLine = Decoration.line({ class: 'cm-blockquote' })
 
@@ -325,7 +274,7 @@ function buildBlockDecos(
         return false
       }
 
-      if (node.name === 'HorizontalRule' || node.name === 'Table') {
+      if (node.name === 'HorizontalRule') {
         // Skip HR nodes that are the --- delimiters of a frontmatter block
         if (fm && node.name === 'HorizontalRule' && node.from < fm.blockTo)
           return
@@ -333,22 +282,12 @@ function buildBlockDecos(
         const to = Math.min(node.to + 1, state.doc.length)
         if (!previewOnly && sel.from < to && sel.to >= node.from) return
 
-        if (node.name === 'HorizontalRule') {
-          builder.add(
-            node.from,
-            to,
-            Decoration.replace({ widget: new HRWidget(), block: true }),
-          )
-          return
-        }
-
-        const text = state.doc.sliceString(node.from, node.to)
         builder.add(
           node.from,
           to,
-          Decoration.replace({ widget: new TableWidget(text), block: true }),
+          Decoration.replace({ widget: new HRWidget(), block: true }),
         )
-        return false // skip Table children — handled as one unit
+        return
       }
     },
   })
@@ -662,6 +601,7 @@ export function createLivePreviewExtension(
     createInlinePreviewPlugin(resolveLink, previewOnly),
     createWikiLinkNavigation(resolveLink, openLink),
     createBlockPreviewField(previewOnly),
+    createTableEditorExtension(previewOnly),
     bujoHighlight,
   ]
 }

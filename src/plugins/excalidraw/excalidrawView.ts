@@ -25,6 +25,7 @@ export class ExcalidrawView extends EditableFileView {
   private sceneLoadVersion = 0
   private saveTimer: number | null = null
   private serializedScene: string | null = null
+  private savePromise: Promise<void> | null = null
   private saveErrorNotice: Notice | null = null
   private serializeDocument: (sceneJson: string) => string = (sceneJson) =>
     sceneJson
@@ -66,6 +67,7 @@ export class ExcalidrawView extends EditableFileView {
     await this.save()
     if (version !== this.sceneLoadVersion) return
     this.serializedScene = null
+    this.notifySaveStateChanged()
     this.path = path
     const vault = this.app.vault
     if (!vault) {
@@ -110,6 +112,7 @@ export class ExcalidrawView extends EditableFileView {
             files,
             'local',
           )
+          this.notifySaveStateChanged()
           this.armSave()
         },
       }),
@@ -132,9 +135,24 @@ export class ExcalidrawView extends EditableFileView {
 
   async save(): Promise<void> {
     this.cancelSaveTimer()
+    if (this.savePromise) return this.savePromise
     const sceneJson = this.serializedScene
     const path = this.path
-    if (!sceneJson || path === '') return
+    if (!sceneJson || path === '') {
+      this.notifySaveStateChanged()
+      return
+    }
+    const pending = this.runWithSaveStatus(() =>
+      this.performSave(path, sceneJson))
+    this.savePromise = pending
+    try {
+      await pending
+    } finally {
+      if (this.savePromise === pending) this.savePromise = null
+    }
+  }
+
+  private async performSave(path: string, sceneJson: string): Promise<void> {
     const vault = this.app.vault
     if (!vault) {
       this.showSaveError('保存 Excalidraw 失败：尚未打开文件夹')
@@ -145,16 +163,22 @@ export class ExcalidrawView extends EditableFileView {
         this.showSaveError(`保存 Excalidraw 失败：文件不存在 ${path}`)
         return
       }
-      this.serializedScene = null
       const content = this.serializeDocument(sceneJson)
       await vault.write(path, content)
+      if (this.serializedScene === sceneJson) {
+        this.serializedScene = null
+      } else {
+        this.armSave()
+      }
+      this.notifySaveStateChanged()
       this.saveErrorNotice?.hide()
       this.saveErrorNotice = null
       const time = new Date().toLocaleTimeString('zh-CN', { hour12: false })
       this.app.workspace.setStatusBar('right', `Excalidraw 已保存 ${time}`)
     } catch (error) {
-      // 保留未写入的场景，下次变更或关闭时再尝试。
+      // 保留未写入或保存期间继续修改的场景，下次变更或关闭时再尝试。
       this.serializedScene ??= sceneJson
+      this.notifySaveStateChanged()
       this.app.workspace.setStatusBar('right', 'Excalidraw 保存失败')
       const detail = error instanceof Error ? error.message : String(error)
       this.showSaveError(`保存 Excalidraw 失败：${detail}`)

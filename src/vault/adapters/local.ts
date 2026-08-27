@@ -15,6 +15,12 @@ import {
   splitPath,
 } from './VaultAdapter.ts'
 import { canObserveFileSystem, observeFileSystem } from './observer.ts'
+import {
+  requestResult,
+  transactionComplete,
+  usingIndexedDatabase,
+  type IndexedDatabaseDefinition,
+} from '../../lib/db/indexedDb.ts'
 
 // File System Access API 的 picker / 权限 / move 尚未进入 lib.dom，本地补型。
 declare global {
@@ -38,7 +44,6 @@ declare global {
 
 // ---- IndexedDB 句柄存储（刷新后重开上次的文件夹） ----
 
-const DB_NAME = 'cnote'
 const STORE = 'handles'
 const VAULT_KEY = 'vault-dir'
 const VAULTS_KEY = 'vault-dirs'
@@ -58,31 +63,31 @@ export interface StoredVaultInfo {
   permission: PermissionState
 }
 
-function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1)
-    req.onupgradeneeded = () => req.result.createObjectStore(STORE)
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
-  })
+const LOCAL_VAULT_DATABASE: IndexedDatabaseDefinition = {
+  name: 'cnote',
+  version: 1,
+  upgrade(database) {
+    if (!database.objectStoreNames.contains(STORE))
+      database.createObjectStore(STORE)
+  },
 }
 
 async function idbGet(key: string): Promise<unknown> {
-  const db = await openDb()
-  return new Promise((resolve, reject) => {
-    const req = db.transaction(STORE, 'readonly').objectStore(STORE).get(key)
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
+  return usingIndexedDatabase(LOCAL_VAULT_DATABASE, async (database) => {
+    const transaction = database.transaction(STORE, 'readonly')
+    const result = await requestResult(
+      transaction.objectStore(STORE).get(key),
+    )
+    await transactionComplete(transaction)
+    return result
   })
 }
 
 async function idbSet(key: string, value: unknown): Promise<void> {
-  const db = await openDb()
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite')
-    tx.objectStore(STORE).put(value, key)
-    tx.oncomplete = () => resolve()
-    tx.onerror = () => reject(tx.error)
+  await usingIndexedDatabase(LOCAL_VAULT_DATABASE, async (database) => {
+    const transaction = database.transaction(STORE, 'readwrite')
+    transaction.objectStore(STORE).put(value, key)
+    await transactionComplete(transaction)
   })
 }
 

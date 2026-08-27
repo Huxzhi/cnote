@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  readDeviceOperationIntents,
-  readDeviceSyncOutbox,
-  writeDeviceOperationIntent,
-} from '../src/storage/IndexedDb.ts'
+  readOperationIntents,
+  readPendingFileChanges,
+  writeOperationIntent,
+} from '../src/vault/adapters/opfsState.ts'
 import {
   createManagedVaultIn,
   listManagedVaultsIn,
@@ -64,7 +64,7 @@ test('OpfsVault records file-level local mutations for sync', async () => {
   )
   assert.equal(await vault.stat('note.md'), null)
   assert.deepEqual(
-    (await readDeviceSyncOutbox(cacheKey))
+    (await readPendingFileChanges(cacheKey))
       .map((record) => [record.path, record.operation])
       .sort((left, right) => String(left[0]).localeCompare(String(right[0]))),
     [
@@ -92,7 +92,7 @@ test('OpfsVault replays an interrupted staged write on reopen', async () => {
   const writable = await staged.createWritable()
   await writable.write('recovered')
   await writable.close()
-  await writeDeviceOperationIntent(cacheKey, 'recovery-write', {
+  await writeOperationIntent(cacheKey, 'recovery-write', {
     operationId: 'recovery-write',
     type: 'write',
     path: 'recovered.md',
@@ -110,5 +110,5 @@ test('OpfsVault replays an interrupted staged write on reopen', async () => {
     await reopened.stat('.cnote/opfs-staging/recovery-write'),
     null,
   )
-  assert.deepEqual(await readDeviceOperationIntents(cacheKey), [])
+  assert.deepEqual(await readOperationIntents(cacheKey), [])
 })

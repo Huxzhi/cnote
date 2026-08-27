@@ -1,39 +1,38 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  acknowledgeDeviceSyncOutbox,
-  DeviceMapStore,
-  readDeviceSyncOutbox,
-  upsertDeviceSyncOutbox,
-} from '../src/storage/IndexedDb.ts'
+  acknowledgePendingFileChanges,
+  readPendingFileChanges,
+  recordPendingFileChange,
+} from '../src/vault/adapters/opfsState.ts'
 import { MetadataCache } from '../src/metadata/metadataCache.ts'
-import {
-  SyncDownloadService,
-  SyncRevisionStore,
-} from '../src/plugins/core/sync/pullService.ts'
+import { SyncDownloadService } from '../src/plugins/core/sync/pullService.ts'
 import type {
   RemoteFileEntry,
   RemoteFileSource,
 } from '../src/plugins/core/sync/remoteProvider.ts'
 import {
-  SyncConfigStore,
   validateSyncConfig,
 } from '../src/plugins/core/sync/syncConfig.ts'
+import {
+  SyncConfigStore,
+  SyncRevisionStore,
+} from '../src/plugins/core/sync/syncStorage.ts'
 import { Vault } from '../src/vault/vault.ts'
 import { TestOpfsVault } from './support/opfs.ts'
 
-test('device outbox coalesces paths and only acknowledges the published revision', async () => {
-  const vaultKey = `test-outbox-${Date.now()}-${Math.random()}`
-  await upsertDeviceSyncOutbox(vaultKey, 'note.md', 'set')
-  const first = await readDeviceSyncOutbox(vaultKey)
+test('OPFS pending changes coalesce paths and acknowledge exact revisions', async () => {
+  const vaultKey = `test-pending-changes-${Date.now()}-${Math.random()}`
+  await recordPendingFileChange(vaultKey, 'note.md', 'set')
+  const first = await readPendingFileChanges(vaultKey)
   assert.equal(first.length, 1)
   assert.equal(first[0].localRevision, 1)
 
-  await upsertDeviceSyncOutbox(vaultKey, 'note.md', 'set')
-  await upsertDeviceSyncOutbox(vaultKey, 'removed.md', 'remove')
-  await acknowledgeDeviceSyncOutbox(vaultKey, first)
+  await recordPendingFileChange(vaultKey, 'note.md', 'set')
+  await recordPendingFileChange(vaultKey, 'removed.md', 'remove')
+  await acknowledgePendingFileChanges(vaultKey, first)
 
-  const changedDuringPublish = await readDeviceSyncOutbox(vaultKey)
+  const changedDuringPublish = await readPendingFileChanges(vaultKey)
   assert.deepEqual(
     changedDuringPublish.map((record) => [
       record.path,
@@ -45,17 +44,6 @@ test('device outbox coalesces paths and only acknowledges the published revision
       ['removed.md', 'remove', 1],
     ],
   )
-})
-
-test('named IndexedDB collections isolate device-only sync data', async () => {
-  const vaultKey = `test-named-entries-${Date.now()}-${Math.random()}`
-  const storage = new DeviceMapStore(vaultKey)
-  const config = new Map([['settings', { provider: 'none' }]])
-  const revisions = new Map([['A.md', { base: null, local: 'one', remote: null }]])
-  await storage.save('device-sync-config', config, { journal: false })
-  await storage.save('device-sync-revisions', revisions, { journal: false })
-  assert.deepEqual(await storage.read('device-sync-config'), config)
-  assert.deepEqual(await storage.read('device-sync-revisions'), revisions)
 })
 
 test('sync credentials are device-local and isolated by OPFS Vault cache key', async () => {
@@ -118,7 +106,7 @@ test('new sync service downloads changed remote files without deleting local-onl
   assert.equal(first.downloaded, 2)
   assert.equal(await vault.read('Notes/A.md'), '# A')
   assert.equal(await vault.read('local.md'), '# Local')
-  assert.deepEqual(await readDeviceSyncOutbox(vault.cacheKey), [])
+  assert.deepEqual(await readPendingFileChanges(vault.cacheKey), [])
   const state = (await new SyncRevisionStore(vault.cacheKey).read()).get(
     'Notes/A.md',
   )

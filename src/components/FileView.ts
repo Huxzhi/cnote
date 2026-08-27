@@ -6,8 +6,11 @@ import {
   ChevronLeft,
   ChevronRight,
   createElement as createLucideElement,
+  RefreshCw,
   type IconNode,
 } from 'lucide'
+
+type FileSaveStatus = 'clean' | 'dirty' | 'saving'
 
 /**
  * 与 vault 中单个文件关联的视图。
@@ -22,6 +25,7 @@ export abstract class FileView extends ItemView {
   private readonly backButton: HTMLButtonElement
   private readonly forwardButton: HTMLButtonElement
   private readonly pathEl: HTMLElement
+  private readonly saveStatusEl: HTMLElement
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
@@ -33,9 +37,18 @@ export abstract class FileView extends ItemView {
     this.forwardButton = createNavigationButton('前进', ChevronRight)
     this.pathEl = document.createElement('div')
     this.pathEl.className = 'file-view-navigation__path'
+    this.saveStatusEl = document.createElement('span')
+    this.saveStatusEl.className = 'file-view-navigation__save-status'
+    this.saveStatusEl.setAttribute('aria-live', 'polite')
+    this.saveStatusEl.hidden = true
     this.backButton.addEventListener('click', () => leaf.goBack())
     this.forwardButton.addEventListener('click', () => leaf.goForward())
-    navigationEl.append(this.backButton, this.forwardButton, this.pathEl)
+    navigationEl.append(
+      this.backButton,
+      this.forwardButton,
+      this.pathEl,
+      this.saveStatusEl,
+    )
     this.containerEl.insertBefore(navigationEl, this.contentEl)
     this.updateNavigationButtons()
   }
@@ -85,6 +98,30 @@ export abstract class FileView extends ItemView {
   protected onFileError(_message: string): void {}
 
   protected onFilePathChanged(_file: string | null): void {}
+
+  protected setFileSaveStatus(status: FileSaveStatus): void {
+    this.saveStatusEl.classList.toggle(
+      'file-view-navigation__save-status--saving',
+      status === 'saving',
+    )
+    this.saveStatusEl.replaceChildren()
+    if (status === 'clean') {
+      this.saveStatusEl.hidden = true
+      this.saveStatusEl.removeAttribute('title')
+      this.saveStatusEl.removeAttribute('aria-label')
+      return
+    }
+    this.saveStatusEl.hidden = false
+    if (status === 'dirty') {
+      this.saveStatusEl.textContent = '已修改'
+      this.saveStatusEl.title = '修改尚未保存到本地'
+      this.saveStatusEl.setAttribute('aria-label', '已修改，尚未保存到本地')
+      return
+    }
+    this.saveStatusEl.title = '正在保存到本地'
+    this.saveStatusEl.setAttribute('aria-label', '正在保存到本地')
+    this.saveStatusEl.appendChild(createLucideElement(RefreshCw))
+  }
 
   override onClose(): void {
     this.loadVersion++
@@ -175,6 +212,31 @@ function filePathFromState(state: unknown): string | null {
 
 /** 绑定文件且可以显式保存的视图。 */
 export abstract class EditableFileView extends FileView {
+  private savingOperations = 0
+
   abstract save(): void | Promise<void>
   abstract isDirty(): boolean
+
+  protected notifySaveStateChanged(): void {
+    this.setFileSaveStatus(
+      this.savingOperations > 0
+        ? 'saving'
+        : this.isDirty()
+          ? 'dirty'
+          : 'clean',
+    )
+  }
+
+  protected async runWithSaveStatus<T>(
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    this.savingOperations++
+    this.notifySaveStateChanged()
+    try {
+      return await operation()
+    } finally {
+      this.savingOperations--
+      this.notifySaveStateChanged()
+    }
+  }
 }

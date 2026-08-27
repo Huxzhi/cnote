@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { readDeviceSyncOutbox } from '../src/storage/IndexedDb.ts'
-import {
-  SyncDownloadService,
-  SyncRevisionStore,
-} from '../src/plugins/core/sync/pullService.ts'
+import { readPendingFileChanges } from '../src/vault/adapters/opfsState.ts'
+import { SyncDownloadService } from '../src/plugins/core/sync/pullService.ts'
 import type {
   RemoteFileEntry,
   RemoteFileSource,
 } from '../src/plugins/core/sync/remoteProvider.ts'
 import { createRemoteProvider } from '../src/plugins/core/sync/remoteProvider.ts'
 import {
-  SyncConfigStore,
   validateSyncConfig,
 } from '../src/plugins/core/sync/syncConfig.ts'
+import {
+  SyncConfigStore,
+  SyncRevisionStore,
+} from '../src/plugins/core/sync/syncStorage.ts'
 import { TestOpfsVault } from './support/opfs.ts'
 
 test('sync credentials are device-local and isolated by OPFS Vault cache key', async () => {
@@ -129,7 +129,7 @@ test('sync download preserves local edits when the remote revision also changed'
   assert.notEqual(state?.local, state?.base?.local)
 })
 
-test('OPFS lazily downloads known remote files without creating a local outbox entry', async () => {
+test('OPFS lazy downloads do not create pending local changes', async () => {
   const vault = new TestOpfsVault()
   const remote = new MemoryRemote({
     'lazy.md': { content: '# Lazy', revision: 'lazy-1' },
@@ -140,11 +140,11 @@ test('OPFS lazily downloads known remote files without creating a local outbox e
   assert.equal(await vault.stat('lazy.md'), null)
   assert.equal(await vault.read('lazy.md'), '# Lazy')
   assert.deepEqual(remote.reads, ['lazy.md'])
-  assert.deepEqual(await readDeviceSyncOutbox(vault.cacheKey), [])
+  assert.deepEqual(await readPendingFileChanges(vault.cacheKey), [])
 
   await vault.write('lazy.md', '# Edited')
   assert.deepEqual(
-    (await readDeviceSyncOutbox(vault.cacheKey)).map((record) => [
+    (await readPendingFileChanges(vault.cacheKey)).map((record) => [
       record.path,
       record.operation,
     ]),

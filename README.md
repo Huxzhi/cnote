@@ -38,7 +38,8 @@ flowchart TD
   Metadata <--> Cnote[(Vault/App.config.metadataCachePath<br/>HEAD + checkpoint + delta)]
   Plugins --> Remote[GitHub / WebDAV<br/>远程文件源]
   Remote --> Adapter
-  Plugins --> IDB[(IndexedDB<br/>凭据 + base/local/remote revision)]
+  Plugins --> IDB[(cnote-sync IndexedDB<br/>凭据 + 下载确认 revision)]
+  Adapter --> OpfsIDB[(cnote-opfs-state IndexedDB<br/>恢复意图 + 待发布本地变更)]
   Vault --> Cnote
   Plugins --> Cnote
 ```
@@ -51,7 +52,7 @@ flowchart TD
 - `Vault` 是 App 持有的文件整体，组合底层 adapter，并负责规范化 `fileMap`、`root` 与查询接口。
 - `MetadataCache` 对外只暴露 path→metadata；内容 hash、去重、文件身份校验和增量 change journal 都是内部实现。
 - 反链、已解析链接、标签汇总等派生数据只在当前 App 内存中计算；`App.config.metadataCachePath` 指向基础缓存的持久化与同步位置，默认是 `.cnote/metadataCache`。
-- IndexedDB 只保存同步凭据、远程目录、`base/local/remote` revision、操作意图、Vault 历史等设备侧数据，不保存 path 或 metadata。
+- IndexedDB 只保存同步凭据、`base/local/remote` 下载确认 revision、OPFS 操作意图、待发布本地变更和 Vault 历史等设备侧数据，不保存 MetadataCache 的 path 或 metadata。
 - 插件通过公开注册接口扩展功能，并将清理函数交给插件生命周期管理。
 
 ## 启动、切换与关闭时序
@@ -119,7 +120,7 @@ navigator.storage.getDirectory()
 | App | `src/App.ts` | 组合并管理一个 Vault 的 MetadataCache、Workspace、内置插件、浏览器生命周期和后台文件维护 | 具体视图渲染、远程协议实现或跨 App 全局状态 |
 | Adapter 抽象 | `src/vault/adapters/VaultAdapter.ts` | 文件 I/O、扫描、能力声明、文件变化事件、`files` 扫描快照与 `watchers` 打开路径 | 解析 Markdown、持有 Workspace 或 MetadataCache 归档 |
 | 本地适配器 | `src/vault/adapters/local.ts` | File System Access I/O、目录句柄历史、权限恢复、文件观察 | OPFS 命名空间和远程同步 |
-| OPFS 适配器 | `src/vault/adapters/opfs.ts` | 命名 Vault、OPFS I/O、操作意图、远程清单、按需下载和本地修改 outbox | WebDAV/GitHub 协议与凭据 |
+| OPFS 适配器 | `src/vault/adapters/opfs.ts` | 命名 Vault、OPFS I/O、操作意图、远程清单、按需下载和待发布本地变更 | WebDAV/GitHub 协议、凭据与下载确认状态 |
 | OPFS 远程源接口 | `src/vault/adapters/opfs/RemoteFileSource.ts` | 定义 OPFS 所需的远程 list/read/revision 能力 | 配置界面、协议认证或 Vault 文件树 |
 | Vault | `src/vault/vault.ts` | 组合 adapter，拥有 `fileMap`、`root`、规范化父子引用和文件树更新 | 持久化 Markdown metadata |
 | 文件树扫描 | `src/vault/scanFileTree.ts` | 通过 adapter 扫描目录并生成文件树批次 | metadata 解析或缓存持久化 |
@@ -210,9 +211,10 @@ MetadataCache 把本次 App 启动后的 Map 修改记录到类属性 `changeLog
 | 插件数据 | `.cnote/plugins/<plugin-id>/data.json` | 是 | 通过 `Plugin.loadData/saveData` 访问 |
 | path→metadata 运行缓存 | 当前 App 的 Map | 否 | 按 App/Vault 隔离，关闭 App 后释放；hash 不对外暴露 |
 | MetadataCache 归档 | `App.config.metadataCachePath` | 是 | 默认 `.cnote/metadataCache`；启动恢复、增量导出和跨设备同步 |
-| 同步配置、Token 和密码 | IndexedDB 的 `device-sync-config` | 否 | 只属于当前浏览器，禁止写入 `.cnote` |
-| 同步三方状态 | IndexedDB 的 `device-sync-revisions` | 否 | 每个路径保存 `base/local/remote revision`，用于变更判断和冲突保护 |
-| 本地修改 outbox | IndexedDB 的 `sync-outbox` | 否 | OPFS 本地 set/remove 的合并日志；远程下载不会写入 |
+| 同步配置、Token 和密码 | `cnote-sync` IndexedDB 的 `config` | 否 | 由同步插件独占，只属于当前浏览器，禁止写入 `.cnote` |
+| 已确认下载状态 | `cnote-sync` IndexedDB 的 `download-revisions` | 否 | 由同步插件按路径保存 `base/local/remote revision`，用于变更判断和冲突保护 |
+| 待发布本地变更 | `cnote-opfs-state` IndexedDB 的 `pending-file-changes` | 否 | OPFS 本地 set/remove 的合并日志；远程下载不会写入 |
+| OPFS 恢复意图 | `cnote-opfs-state` IndexedDB 的 `operation-intents` | 否 | 保证中断的 write/rename/remove 可以在下次打开时恢复 |
 | 最近本地目录句柄和上次 Vault | `cnote` IndexedDB | 否 | 用于启动恢复和 Gate 历史列表 |
 | 设备显示/扫描偏好 | `localStorage` | 否 | 不应改变 Vault 在其他设备的行为 |
 
@@ -300,11 +302,11 @@ export class ExamplePlugin extends Plugin {
 1. WebDAV 或 GitHub provider 获取远程完整文件列表。
 2. 校验路径、重复项、revision 和文件大小。
 3. 优先下载 `.cnote` 配置与 MetadataCache 归档，再下载普通文件，最后处理缓存 `HEAD.json`。
-4. 使用 IndexedDB 中的三方状态比较 revision。`base` 是上次确认一致时的 `{ local, remote }` revision 对；`local` 是当前 OPFS 文件身份；`remote` 是当前 GitHub blob SHA 或 WebDAV ETag/修改信息。
+4. 同步插件使用自己 IndexedDB 中的下载确认状态比较 revision。`base` 是上次确认一致时的 `{ local, remote }` revision 对；`local` 是当前 OPFS 文件身份；`remote` 是当前 GitHub blob SHA 或 WebDAV ETag/修改信息。
 5. 仅远端变化时下载并推进 base；本地变化时不覆盖，远端也变化或首次遇到同名本地文件时保留本地文件并报告冲突。远端缺失记录为 `remote: null`，但不会据此删除本地文件。
 6. 下载结束后让 Vault 刷新 `fileMap`，调用 MetadataCache `reload()`，再按本地文件状态校验 path→metadata 并重算运行时双链等派生数据。
 
-OPFS 的普通 write/rename/remove 会把文件级 set/remove 合并到 IndexedDB outbox；远程下载使用不写 outbox 的专用入口，为后续上传提供明确边界。当前明确不做：上传、删除本地独有文件、根据远程缺失删除文件、自动解决内容冲突。扩展同步协议时应实现 `RemoteFileSource`，且凭据必须保留在设备侧。
+OPFS 的普通 write/rename/remove 会把文件级 set/remove 合并到自己的 `pending-file-changes`；远程下载使用不写该日志的专用入口，为后续上传提供明确边界。当前明确不做：上传、删除本地独有文件、根据远程缺失删除文件、自动解决内容冲突。扩展同步协议时应实现 `RemoteFileSource`，且凭据和下载确认状态必须保留在同步插件的设备侧存储。
 
 ## 目录结构
 
@@ -321,7 +323,9 @@ src/
 ├── components/             # View 与通用 UI 基类
 ├── plugins/                # 插件框架和内置插件
 ├── settings/               # 设置注册、控件和持久化策略
-├── storage/                # 仅限设备配置、同步目录和 OPFS 操作意图的 IndexedDB
+├── lib/db/                 # 通用 IndexedDB 打开、关闭、request 与 transaction 生命周期
+├── plugins/core/sync/syncStorage.ts # 同步插件私有的凭据和下载确认状态
+├── vault/adapters/opfsState.ts      # OPFS 恢复意图与待发布本地文件变更
 ├── vault/scanFileTree.ts   # Vault 文件树扫描算法
 ├── drag/                   # 拖拽 Session
 ├── fileManager.ts          # 文件操作用例层
@@ -336,7 +340,7 @@ docs/                       # 专项设计、计划和 API 文档
 
 - 新增存储后端时，实现 `Vault`，为每个实际 Vault 提供稳定且唯一的 `cacheKey`，并补齐写操作事件和扫描能力测试。
 - 不要直接从 View 或插件操作 `FileSystemDirectoryHandle`；所有文件变更必须经过 `Vault`。
-- 不要把 path 或 metadata 写入 IndexedDB。它只保存设备侧配置、目录、历史和操作状态。
+- 不要把 MetadataCache 的 path 或 metadata 写入 IndexedDB。通用数据库生命周期放在 `lib/db`；业务表定义和数据校验留在对应的 Vault adapter 或插件中。
 - path/metadata Map、change journal、归档基线和 Vault 文档读写都属于 `MetadataCache`；不要重新引入 App 级数据库或独立归档服务。
 - 修改归档 HEAD 时必须同时维护 `headHash/tipHash/checkpointHash/generation` 基线；仅比较 checkpoint 无法区分共享 checkpoint 的不同 delta 链。
 - 不要把 Token、密码、授权句柄写入 `.cnote`，也不要通过同步插件上传这些数据。
