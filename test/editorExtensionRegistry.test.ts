@@ -10,6 +10,7 @@ import {
   type MarkdownEditorExtensionContext,
 } from '../src/plugins/core/editor/cm6/extensionRegistry.ts'
 import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.ts'
+import { MarkdownEditorContextMenuRegistry } from '../src/plugins/core/editor/cm6/contextMenu.ts'
 import { Plugin, PluginManager } from '../src/plugins/plugins.ts'
 import { Workspace } from '../src/workspace/workspace.ts'
 
@@ -77,6 +78,30 @@ test('CM6 registry rejects duplicate ids and unregisters idempotently', () => {
   assert.deepEqual(registry.listExtensions(), [])
 })
 
+test('editor context menu registry orders commands and unregisters safely', () => {
+  const registry = new MarkdownEditorContextMenuRegistry()
+  registry.register({ id: 'later', name: 'Later', order: 20, run() {} })
+  const unregister = registry.register({
+    id: 'first',
+    name: 'First',
+    order: 10,
+    section: 'format',
+    run() {},
+  })
+
+  assert.deepEqual(registry.list().map((command) => command.id), [
+    'first',
+    'later',
+  ])
+  assert.throws(
+    () => registry.register({ id: 'first', name: 'Duplicate', run() {} }),
+    /already registered/,
+  )
+  unregister()
+  unregister()
+  assert.deepEqual(registry.list().map((command) => command.id), ['later'])
+})
+
 test('registered extensions can be reconfigured in an existing CM6 state', () => {
   const registry = new MarkdownEditorExtensionRegistry()
   const slot = new Compartment()
@@ -131,6 +156,11 @@ test('Plugin registration helper unregisters CM6 extensions on disable', async (
     static manifest = { id: 'feature', name: 'Feature', description: '' }
     onload(): void {
       this.registerEditorExtension('sample', () => [])
+      this.registerEditorContextMenuCommand({
+        id: 'inspect',
+        name: 'Inspect',
+        run() {},
+      })
     }
   }
 
@@ -149,9 +179,23 @@ test('Plugin registration helper unregisters CM6 extensions on disable', async (
     () => editor.registerExtension('feature:sample', () => []),
     /already registered/,
   )
+  assert.throws(
+    () => editor.registerContextMenuCommand({
+      id: 'feature:inspect',
+      name: 'Inspect',
+      run() {},
+    }),
+    /already registered/,
+  )
 
   manager.disable('feature')
   const unregister = editor.registerExtension('feature:sample', () => [])
   unregister()
+  const unregisterMenu = editor.registerContextMenuCommand({
+    id: 'feature:inspect',
+    name: 'Inspect',
+    run() {},
+  })
+  unregisterMenu()
   manager.disposeAll()
 })

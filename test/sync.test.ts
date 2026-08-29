@@ -172,10 +172,12 @@ test('MetadataCache exports its runtime Maps through Vault files', async () => {
   const secondHead = JSON.parse(
     await vault.read('.cnote/metadataCache/HEAD.json'),
   )
-  assert.equal(secondHead.deltaHashes.length, 1)
+  assert.equal(secondHead.deltas.length, 1)
+  const runtimeDelta = secondHead.deltas[0]
   const delta = JSON.parse(await vault.read(
-    `.cnote/metadataCache/deltas/${secondHead.deltaHashes[0]}.json`,
+    `.cnote/metadataCache/deltas/${runtimeDelta.id}.json`,
   ))
+  assert.equal(delta.id, runtimeDelta.id)
   const metadataSet = delta.changes.findIndex((change) =>
     change.type === 'set' && change.collection === 'metadata')
   const pathSet = delta.changes.findIndex((change) =>
@@ -183,6 +185,39 @@ test('MetadataCache exports its runtime Maps through Vault files', async () => {
     change.key === 'A.md')
   assert.ok(metadataSet >= 0)
   assert.ok(pathSet > metadataSet)
+
+  const firstDeltaContent = JSON.stringify(delta)
+  await vault.write('A.md', '# Changed again')
+  await metadata.whenIdle()
+  await metadata.save()
+  const overwrittenHead = JSON.parse(await vault.read(
+    '.cnote/metadataCache/HEAD.json',
+  ))
+  assert.equal(overwrittenHead.deltas.length, 1)
+  assert.equal(overwrittenHead.deltas[0].id, runtimeDelta.id)
+  const overwrittenDelta = await vault.read(
+    `.cnote/metadataCache/deltas/${runtimeDelta.id}.json`,
+  )
+  assert.notEqual(overwrittenDelta, firstDeltaContent)
+
+  // A checkpoint contains the complete Maps and starts a new runtime Delta id.
+  for (let index = 0; index < 20; index++)
+    await vault.write(`Generated-${index}.md`, `# ${index}`)
+  await metadata.whenIdle()
+  await metadata.save()
+  const checkpointHead = JSON.parse(await vault.read(
+    '.cnote/metadataCache/HEAD.json',
+  ))
+  assert.equal(checkpointHead.deltas.length, 0)
+
+  await vault.write('A.md', '# After checkpoint')
+  await metadata.whenIdle()
+  await metadata.save()
+  const rotatedHead = JSON.parse(await vault.read(
+    '.cnote/metadataCache/HEAD.json',
+  ))
+  assert.equal(rotatedHead.deltas.length, 1)
+  assert.notEqual(rotatedHead.deltas[0].id, runtimeDelta.id)
 
   metadata.dispose()
   vault.dispose()
@@ -209,6 +244,39 @@ test('MetadataCache reads and writes its configured Vault archive path', async (
   assert.equal(await vault.stat('.cnote/metadataCache'), null)
   metadata.dispose()
   vault.dispose()
+})
+
+test('a new MetadataCache lifetime appends a new runtime Delta UUID', async () => {
+  const adapter = new TestOpfsVault({ 'A.md': '# A' })
+  const firstVault = new Vault(adapter)
+  await firstVault.initialize()
+  const first = await MetadataCache.create(firstVault)
+  await first.rebuild()
+  await first.save()
+  await firstVault.write('A.md', '# First runtime')
+  await first.whenIdle()
+  await first.save()
+  const firstHead = JSON.parse(await firstVault.read(
+    '.cnote/metadataCache/HEAD.json',
+  ))
+  const firstDeltaId = firstHead.deltas[0].id
+  first.dispose()
+  firstVault.dispose()
+
+  const secondVault = new Vault(adapter)
+  await secondVault.initialize()
+  const second = await MetadataCache.create(secondVault)
+  await secondVault.write('A.md', '# Second runtime')
+  await second.whenIdle()
+  await second.save()
+  const secondHead = JSON.parse(await secondVault.read(
+    '.cnote/metadataCache/HEAD.json',
+  ))
+  assert.equal(secondHead.deltas.length, 2)
+  assert.equal(secondHead.deltas[0].id, firstDeltaId)
+  assert.notEqual(secondHead.deltas[1].id, firstDeltaId)
+  second.dispose()
+  secondVault.dispose()
 })
 
 test('OpfsVault binary writes preserve bytes and report byte size', async () => {

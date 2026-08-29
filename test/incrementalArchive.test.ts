@@ -17,7 +17,7 @@ class TestDocuments {
   publish(output: ArchiveDocumentOutput): void {
     if (output.checkpoint)
       this.checkpoints.set(output.checkpoint.hash, output.checkpoint.content)
-    if (output.delta) this.deltas.set(output.delta.hash, output.delta.content)
+    if (output.delta) this.deltas.set(output.delta.id, output.delta.content)
     this.head = output.head.content
   }
 
@@ -27,7 +27,7 @@ class TestDocuments {
     return {
       head: this.head,
       checkpoint: this.checkpoints.get(references.checkpoint)!,
-      deltas: references.deltas.map((hash) => this.deltas.get(hash)!),
+      deltas: references.deltas.map((delta) => this.deltas.get(delta.id)!),
     }
   }
 }
@@ -50,6 +50,8 @@ test('pure incremental archive functions convert Maps to documents', async () =>
       },
     ],
     base: null,
+    deltaId: '11111111-1111-4111-8111-111111111111',
+    lastExportedRevision: 0,
   }
 
   const checkpoint = await prepareArchiveExport(first, documents.input())
@@ -72,15 +74,40 @@ test('pure incremental archive functions convert Maps to documents', async () =>
       },
     ],
     base: checkpoint.token.base,
+    deltaId: '22222222-2222-4222-8222-222222222222',
+    lastExportedRevision: 0,
   }
   const delta = await prepareArchiveExport(second, { head: documents.head! })
   documents.publish(delta)
   assert.equal(delta.snapshot.head.generation, 2)
-  assert.equal(delta.snapshot.head.deltaHashes.length, 1)
+  assert.equal(delta.snapshot.head.deltas.length, 1)
+  assert.equal(delta.snapshot.head.deltas[0].id, second.deltaId)
+
+  const overwritten = await prepareArchiveExport({
+    ...second,
+    entries: [
+      { collection: 'people', key: 'u1', value: { name: 'Ada Lovelace' } },
+      { collection: 'people', key: 'u2', value: { name: 'Lin' } },
+    ],
+    pending: [
+      ...second.pending,
+      { collection: 'people', key: 'u1', operation: 'set', localRevision: 5 },
+    ],
+    base: delta.token.base,
+    lastExportedRevision: delta.token.lastExportedRevision,
+  }, { head: documents.head! })
+  documents.publish(overwritten)
+  assert.equal(overwritten.snapshot.head.deltas.length, 1)
+  assert.equal(overwritten.delta?.id, second.deltaId)
+  assert.notEqual(
+    overwritten.snapshot.head.deltas[0].hash,
+    delta.snapshot.head.deltas[0].hash,
+  )
+  assert.equal(documents.deltas.size, 1)
 
   const restored = await loadArchiveDocuments(documents.input()!)
   assert.deepEqual(restored.entries, [
-    { collection: 'people', key: 'u1', value: { name: 'Ada' } },
+    { collection: 'people', key: 'u1', value: { name: 'Ada Lovelace' } },
     { collection: 'people', key: 'u2', value: { name: 'Lin' } },
   ])
 })

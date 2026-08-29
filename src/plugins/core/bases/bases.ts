@@ -19,7 +19,11 @@ export class BasesPlugin extends Plugin {
   }
 
   onload(): void {
-    this.registerView('base', (leaf) => new BaseView(leaf), Database)
+    this.registerView(
+      'base',
+      (leaf) => new BaseView(leaf),
+      Database,
+    )
     this.registerFileViewType('base', 'base')
     this.registerEditorExtension(
       'code-block',

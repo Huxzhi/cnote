@@ -5,6 +5,7 @@ import { renderBase } from './baseRenderer.ts'
 
 export class BaseView extends TextFileView {
   private source = ''
+  private readonly toolbarEl: HTMLElement
   private readonly previewEl: HTMLElement
   private readonly sourceEl: HTMLTextAreaElement
   private readonly sourceToggle: HTMLButtonElement
@@ -14,8 +15,8 @@ export class BaseView extends TextFileView {
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
     this.contentEl.className = 'workspace-view-content base-file-view'
-    const toolbar = document.createElement('div')
-    toolbar.className = 'base-file-view__toolbar'
+    this.toolbarEl = document.createElement('div')
+    this.toolbarEl.className = 'base-file-view__toolbar'
     this.sourceToggle = document.createElement('button')
     this.sourceToggle.type = 'button'
     this.sourceToggle.className = 'base-file-view__source-toggle'
@@ -24,7 +25,7 @@ export class BaseView extends TextFileView {
       this.updateSourceVisibility()
       this.persistViewState()
     })
-    toolbar.appendChild(this.sourceToggle)
+    this.toolbarEl.appendChild(this.sourceToggle)
 
     this.sourceEl = document.createElement('textarea')
     this.sourceEl.className = 'base-file-view__source'
@@ -38,7 +39,7 @@ export class BaseView extends TextFileView {
 
     this.previewEl = document.createElement('div')
     this.previewEl.className = 'base-file-view__preview'
-    this.contentEl.append(toolbar, this.sourceEl, this.previewEl)
+    this.contentEl.append(this.toolbarEl, this.sourceEl, this.previewEl)
     this.updateSourceVisibility()
 
     const refresh = () => this.render()
@@ -92,6 +93,10 @@ export class BaseView extends TextFileView {
     this.showMessage(message)
   }
 
+  protected override onViewStateChanged(): void {
+    this.updateSourceVisibility()
+  }
+
   private render(): void {
     if (!this.file) return
     renderBase(this.previewEl, {
@@ -118,7 +123,9 @@ export class BaseView extends TextFileView {
   }
 
   private updateSourceVisibility(): void {
-    this.sourceEl.hidden = !this.sourceVisible
+    const readOnly = this.getMode() === 'view'
+    this.toolbarEl.hidden = readOnly
+    this.sourceEl.hidden = readOnly || !this.sourceVisible
     this.sourceToggle.title = this.sourceVisible
       ? '隐藏 Base 配置'
       : '编辑 Base 配置'

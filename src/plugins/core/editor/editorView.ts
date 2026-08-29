@@ -12,6 +12,7 @@ import {
   type MarkdownEmbedExtensionContext,
 } from './cm6/embedExtension.ts'
 import { frontmatterField } from './cm6/frontmatterField.ts'
+import { hideFrontmatterExtension } from './cm6/hideFrontmatterExtension.ts'
 import { frontmatterStateField } from '../../../lib/cm6/frontmatterState.ts'
 import { headingsField } from '../../../lib/cm6/headingsField.ts'
 import { createLivePreviewExtension } from './cm6/livePreviewExtension.ts'
@@ -34,6 +35,10 @@ import type {
 } from './cm6/extensionRegistry.ts'
 import { refreshMarkdownEditorExtensions } from './cm6/extensionRegistry.ts'
 import { MarkdownFileTitle } from './MarkdownFileTitle.ts'
+import {
+  createMarkdownEditorContextMenu,
+  type MarkdownEditorContextMenuRegistry,
+} from './cm6/contextMenu.ts'
 
 /** Markdown 文本文件视图：TextFileView 负责文件读写，CM6 负责编辑。 */
 export class MarkdownView extends TextFileView {
@@ -45,16 +50,20 @@ export class MarkdownView extends TextFileView {
   private relatedOptions: MarkdownRelatedOptions
   private readonly registeredExtensions = new Compartment()
   private readonly extensionRegistry: MarkdownEditorExtensionRegistry
+  private readonly contextMenuRegistry: MarkdownEditorContextMenuRegistry
   private readonly unwatchExtensions: () => void
   private readonly fileTitle: MarkdownFileTitle
   private mainExtensionContext: MarkdownEditorExtensionContext | null = null
+  private renderedMode: 'view' | 'edit' | null = null
 
   constructor(
     leaf: WorkspaceLeaf,
     extensionRegistry: MarkdownEditorExtensionRegistry,
+    contextMenuRegistry: MarkdownEditorContextMenuRegistry,
   ) {
     super(leaf)
     this.extensionRegistry = extensionRegistry
+    this.contextMenuRegistry = contextMenuRegistry
     this.relatedOptions = this.getDefaultRelatedOptions()
     this.containerEl.classList.add('markdown-view')
     const scrollEl = document.createElement('div')
@@ -91,10 +100,15 @@ export class MarkdownView extends TextFileView {
       this.app.metadataCache.on('changed', refreshMetadata),
       this.app.metadataCache.on('deleted', refreshMetadata),
       this.app.metadataCache.on('resolved', refreshMetadata),
+      this.app.workspace.on('file-view-registry-change', () => {
+        this.embedRevision++
+        this.refreshRegisteredExtensionData(true)
+      }),
     ]
     this.unwatchExtensions = extensionRegistry.onChange(() => {
       this.embedRevision++
-      this.reconfigureRegisteredExtensions()
+      if (this.getMode() === 'view') this.reloadFile()
+      else this.reconfigureRegisteredExtensions()
     })
   }
 
@@ -130,10 +144,15 @@ export class MarkdownView extends TextFileView {
 
   protected override onFilePathChanged(file: string | null): void {
     this.fileTitle.setPath(file)
+    this.fileTitle.setDisplayOptions({
+      editable: this.getMode() === 'edit',
+      hidden: this.isEmbedded(),
+    })
   }
 
   protected setViewData(data: string, clear: boolean): void {
     this.messageEl.style.display = 'none'
+    if (this.cm && this.renderedMode !== this.getMode()) this.destroyEditor()
     if (!this.cm) {
       const resolveLink = (target: string) =>
         this.app.metadataCache.resolveLink(target)
@@ -162,6 +181,7 @@ export class MarkdownView extends TextFileView {
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
           editorMarkdownSyntaxExtension,
+          hideFrontmatterExtension,
           syntaxHighlighting(darkHighlightStyle),
           darkTheme,
           createLivePreviewExtension(resolveLink, openLink, {
@@ -169,6 +189,10 @@ export class MarkdownView extends TextFileView {
           }),
           createEmbedPreviewPlugin({
             getVault: () => this.app.vault,
+            getFileViewType: (path) =>
+              this.app.workspace.getFileDisplayViewType(path),
+            createFileView: (path, requestLayout) =>
+              this.app.workspace.createFileView(path, requestLayout),
             resolveLink,
             getSourcePath: () => context.sourcePath,
             getRevision,
@@ -180,6 +204,21 @@ export class MarkdownView extends TextFileView {
           embedTheme,
           EditorView.lineWrapping,
         ]
+      }
+
+      if (this.getMode() === 'view') {
+        this.cm = new EditorView({
+          doc: data,
+          extensions: createNestedMarkdownExtensions({
+            sourcePath: this.file ?? '',
+            embedStack: [],
+          }),
+          parent: this.contentEl,
+        })
+        this.renderedMode = 'view'
+        this.renderRelatedPages()
+        this.requestLayout()
+        return
       }
 
       this.mainExtensionContext = {
@@ -213,6 +252,10 @@ export class MarkdownView extends TextFileView {
             ),
             createEmbedPreviewPlugin({
               getVault: () => this.app.vault,
+              getFileViewType: (path) =>
+                this.app.workspace.getFileDisplayViewType(path),
+              createFileView: (path, requestLayout) =>
+                this.app.workspace.createFileView(path, requestLayout),
               resolveLink,
               getSourcePath: () => this.file ?? undefined,
               getRevision,
@@ -230,6 +273,12 @@ export class MarkdownView extends TextFileView {
             ),
             createFileDropExtension(this.app.dragManager, (target) =>
               this.app.metadataCache.resolveLink(target)),
+            createMarkdownEditorContextMenu({
+              app: this.app,
+              leaf: this.leaf,
+              sourcePath: () => this.file ?? undefined,
+              registry: this.contextMenuRegistry,
+            }),
             EditorView.lineWrapping,
           ],
           EditorView.updateListener.of((update) => {
@@ -241,6 +290,7 @@ export class MarkdownView extends TextFileView {
         ],
         parent: this.contentEl,
       })
+      this.renderedMode = 'edit'
       this.renderRelatedPages()
       return
     }
@@ -258,14 +308,23 @@ export class MarkdownView extends TextFileView {
     this.messageEl.style.display = 'block'
   }
 
+  protected override onViewStateChanged(): void {
+    this.fileTitle.setDisplayOptions({
+      editable: this.getMode() === 'edit',
+      hidden: this.isEmbedded(),
+    })
+    if (!this.cm || this.renderedMode === this.getMode()) return
+    const data = this.cm.state.doc.toString()
+    this.destroyEditor()
+    this.setViewData(data, false)
+  }
+
   override onClose(): void {
     this.unwatchMetadata.forEach((unwatch) => unwatch())
     this.unwatchExtensions()
     this.fileTitle.destroy()
     super.onClose()
-    this.cm?.destroy()
-    this.cm = null
-    this.mainExtensionContext = null
+    this.destroyEditor()
     this.relatedPagesEl.replaceChildren()
   }
 
@@ -279,6 +338,11 @@ export class MarkdownView extends TextFileView {
   }
 
   private renderRelatedPages(): void {
+    if (this.isEmbedded()) {
+      this.relatedPagesEl.replaceChildren()
+      this.relatedPagesEl.hidden = true
+      return
+    }
     renderMarkdownRelatedPages(this.relatedPagesEl, {
       getPath: () => this.file,
       getOptions: () => this.relatedOptions,
@@ -309,6 +373,15 @@ export class MarkdownView extends TextFileView {
     const effects = [refreshMarkdownEditorExtensions.of(undefined)]
     if (refreshEmbeds) effects.push(refreshEmbedPreviews.of(undefined))
     this.cm.dispatch({ effects })
+  }
+
+  private destroyEditor(): void {
+    const dom = this.cm?.dom
+    this.cm?.destroy()
+    dom?.remove()
+    this.cm = null
+    this.mainExtensionContext = null
+    this.renderedMode = null
   }
 }
 

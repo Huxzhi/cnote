@@ -6,16 +6,28 @@ import {
 } from '../src/plugins/core/editor/cm6/embedExtension.ts'
 
 const resolveLink = (target: string) => {
-  if (target === '待处理任务')
+  if (target === '待处理任务.md')
     return {
       kind: 'resolved' as const,
       path: 'tasks/待处理任务.md',
       via: 'stem' as const,
     }
-  if (target === 'cover')
+  if (target === 'cover.png')
     return {
       kind: 'resolved' as const,
       path: 'assets/cover.png',
+      via: 'stem' as const,
+    }
+  if (target === 'Board.canvas')
+    return {
+      kind: 'resolved' as const,
+      path: 'boards/Board.canvas',
+      via: 'stem' as const,
+    }
+  if (target === 'Sketch.excalidraw')
+    return {
+      kind: 'resolved' as const,
+      path: 'drawings/Sketch.excalidraw',
       via: 'stem' as const,
     }
   return { kind: 'missing' as const }
@@ -53,11 +65,94 @@ test('resolves markdown embeds, aliases, anchors, and same-file anchors', () => 
       label: '当前 › ^task-list',
     },
   )
-  assert.deepEqual(resolveEmbedTarget('cover|封面', resolveLink), {
+  assert.deepEqual(resolveEmbedTarget('cover.png|封面', resolveLink), {
     kind: 'image',
     path: 'assets/cover.png',
     alt: '封面',
   })
+})
+
+test('extensionless embeds only resolve as markdown files', () => {
+  const requested: string[] = []
+  const resolve = (target: string) => {
+    requested.push(target)
+    return resolveLink(target)
+  }
+
+  assert.equal(resolveEmbedTarget('cover', resolve), null)
+  assert.deepEqual(requested, ['cover.md'])
+})
+
+test('registered FileViews render inside markdown embeds', () => {
+  assert.deepEqual(
+    resolveEmbedTarget(
+      'Board.canvas|看板',
+      resolveLink,
+      undefined,
+      (path) => path.endsWith('.canvas') ? 'canvas' : null,
+    ),
+    {
+      kind: 'view',
+      path: 'boards/Board.canvas',
+      viewType: 'canvas',
+      label: '看板',
+    },
+  )
+  assert.equal(
+    resolveEmbedTarget('Board.canvas', resolveLink, undefined, () => null),
+    null,
+  )
+  assert.deepEqual(
+    resolveEmbedTarget(
+      'Sketch.excalidraw',
+      resolveLink,
+      undefined,
+      () => 'excalidraw',
+    ),
+    {
+      kind: 'view',
+      path: 'drawings/Sketch.excalidraw',
+      viewType: 'excalidraw',
+      label: 'Sketch.excalidraw',
+    },
+  )
+  assert.deepEqual(
+    resolveEmbedTarget('cover.png', resolveLink, undefined, () => 'image'),
+    {
+      kind: 'view',
+      path: 'assets/cover.png',
+      viewType: 'image',
+      label: 'cover.png',
+    },
+  )
+  assert.deepEqual(
+    resolveEmbedTarget(
+      '待处理任务',
+      resolveLink,
+      undefined,
+      () => 'markdown',
+    ),
+    {
+      kind: 'view',
+      path: 'tasks/待处理任务.md',
+      viewType: 'markdown',
+      label: '待处理任务',
+    },
+  )
+  assert.deepEqual(
+    resolveEmbedTarget(
+      '待处理任务#今天',
+      resolveLink,
+      undefined,
+      () => 'markdown',
+    ),
+    {
+      kind: 'markdown',
+      path: 'tasks/待处理任务.md',
+      anchor: '今天',
+      label: '待处理任务 › 今天',
+    },
+  )
 })
 
 test('full-note embeds hide frontmatter', () => {

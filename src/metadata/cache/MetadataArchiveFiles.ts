@@ -30,8 +30,8 @@ export async function readMetadataArchiveDocuments(
       `${root}/checkpoints/${references.checkpoint}.json`,
     ),
     deltas: await Promise.all(
-      references.deltas.map((hash) =>
-        vault.read(`${root}/deltas/${hash}.json`)),
+      references.deltas.map((delta) =>
+        vault.read(`${root}/deltas/${delta.id}.json`)),
     ),
   }
 }
@@ -43,18 +43,41 @@ export async function publishMetadataArchive(
   output: ArchiveDocumentOutput,
 ): Promise<boolean> {
   await ensureArchiveDirectories(vault, root)
-  if (output.checkpoint)
-    await writeImmutable(vault, root, 'checkpoints', output.checkpoint)
-  if (output.delta)
-    await writeImmutable(vault, root, 'deltas', output.delta)
 
-  const path = `${root}/HEAD.json`
+  const headPath = `${root}/HEAD.json`
   const current = await readMetadataArchiveHead(vault, root)
   const currentHash = current === null ? null : await hashText(current)
   if (currentHash !== output.expectedHeadHash) return false
-  if (currentHash !== output.head.hash)
-    await vault.write(path, output.head.content)
-  return true
+
+  if (output.checkpoint)
+    await writeImmutable(vault, root, 'checkpoints', output.checkpoint)
+
+  if (!output.delta) {
+    if (currentHash !== output.head.hash)
+      await vault.write(headPath, output.head.content)
+    return true
+  }
+
+  const deltaPath = `${root}/deltas/${output.delta.id}.json`
+  const previousDelta = (await vault.stat(deltaPath))
+    ? await vault.read(deltaPath)
+    : null
+  if (previousDelta !== output.delta.content)
+    await vault.write(deltaPath, output.delta.content)
+
+  try {
+    const latestHead = await readMetadataArchiveHead(vault, root)
+    const latestHeadHash = latestHead === null ? null : await hashText(latestHead)
+    if (latestHeadHash !== output.expectedHeadHash) {
+      await restoreDelta(vault, deltaPath, previousDelta)
+      return false
+    }
+    await vault.write(headPath, output.head.content)
+    return true
+  } catch (error) {
+    await restoreDelta(vault, deltaPath, previousDelta)
+    throw error
+  }
 }
 
 export async function clearMetadataArchive(
@@ -87,6 +110,18 @@ async function writeImmutable(
     return
   }
   await vault.write(path, document.content)
+}
+
+async function restoreDelta(
+  vault: Vault,
+  path: string,
+  content: string | null,
+): Promise<void> {
+  if (content === null) {
+    if (await vault.stat(path)) await vault.remove(path)
+    return
+  }
+  await vault.write(path, content)
 }
 
 async function ensureArchiveDirectories(

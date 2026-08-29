@@ -9,10 +9,8 @@ import type {
   MarkdownEditorExtensionFactory,
   MarkdownEditorExtensionOptions,
 } from './core/editor/cm6/extensionRegistry.ts'
-import type {
-  RibbonAction,
-  ViewFactory,
-} from '../workspace/workspace.ts'
+import type { MarkdownEditorContextMenuCommand } from './core/editor/cm6/contextMenu.ts'
+import type { RibbonAction, ViewFactory } from '../workspace/workspace.ts'
 import type { StorageLike } from '../workspace/model.ts'
 
 export const PLUGINS_STORAGE_KEY = 'cnote:community-plugins'
@@ -98,6 +96,19 @@ export abstract class Plugin extends Component {
         options,
       ),
     )
+  }
+
+  /** 向 Markdown 编辑器右键菜单注册命令；插件卸载时自动移除。 */
+  protected registerEditorContextMenuCommand(
+    command: MarkdownEditorContextMenuCommand,
+  ): void {
+    const editor = this.app.getPluginApi<MarkdownEditorApi>('markdown-editor')
+    if (!editor)
+      throw new Error('Markdown editor context menu registry is unavailable')
+    this.register(editor.registerContextMenuCommand({
+      ...command,
+      id: `${this.manifest.id}:${command.id}`,
+    }))
   }
 }
 

@@ -154,6 +154,18 @@ export class WorkspaceLeaf {
     this.workspace.buildTabMenu(menu, this.id)
   }
 
+  canPreview(): boolean {
+    return this.workspace.canPreviewLeaf(this.id)
+  }
+
+  isPreview(): boolean {
+    return this.workspace.isLeafPreview(this.id)
+  }
+
+  setPreview(preview: boolean): Promise<void> {
+    return this.workspace.setLeafPreview(this.id, preview)
+  }
+
   getEphemeralState(): unknown {
     return this.workspace.getLeafEphemeralState(this.id)
   }

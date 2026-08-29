@@ -123,6 +123,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private metadataRecords = new Map<string, StoredContentMetadata>()
   private readonly changeLog = new Map<string, ArchivePendingChange>()
   private archiveBase: ArchiveBaseState | null = null
+  private deltaId = crypto.randomUUID()
+  private lastExportedLogRevision = 0
   private nextLogRevision = 1
   private readonly archivePath: string
   private cacheExportPromise: Promise<void> | null = null
@@ -414,7 +416,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       for (const path of paths) candidates.set(path, { path, via })
     }
 
-    const exactPath = this.canonicalMarkdownPath(withoutAnchor)
+    const exactPath = this.canonicalLinkPath(withoutAnchor)
     if (this.files.has(exactPath))
       return { kind: 'resolved', path: exactPath, via: 'path' }
 
@@ -662,8 +664,9 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     return cached.contentHash ?? null
   }
 
-  private canonicalMarkdownPath(target: string): string {
-    return target.endsWith('.md') ? target : `${target}.md`
+  private canonicalLinkPath(target: string): string {
+    const name = basename(target)
+    return name.lastIndexOf('.') > 0 ? target : `${target}.md`
   }
 
   private addToMap(
@@ -870,6 +873,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       entries,
       pending: [...this.changeLog.values()],
       base: this.archiveBase ? { ...this.archiveBase } : null,
+      deltaId: this.deltaId,
+      lastExportedRevision: this.lastExportedLogRevision,
     }
   }
 
@@ -901,10 +906,16 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   }
 
   private acknowledgeArchive(token: ArchiveExportToken): void {
-    for (const change of token.changes) {
-      const id = changeId(change.collection, change.key)
-      if (this.changeLog.get(id)?.localRevision === change.localRevision)
-        this.changeLog.delete(id)
+    if (token.checkpointCreated) {
+      for (const change of token.changes) {
+        const id = changeId(change.collection, change.key)
+        if (this.changeLog.get(id)?.localRevision === change.localRevision)
+          this.changeLog.delete(id)
+      }
+      this.deltaId = crypto.randomUUID()
+      this.lastExportedLogRevision = 0
+    } else {
+      this.lastExportedLogRevision = token.lastExportedRevision
     }
     this.archiveBase = { ...token.base }
   }
@@ -925,6 +936,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private resetArchiveBase(): void {
     this.archiveBase = null
     this.changeLog.clear()
+    this.lastExportedLogRevision = 0
     this.nextLogRevision = 1
     for (const key of this.metadataRecords.keys())
       this.recordChange('metadata', key, 'set')
@@ -937,6 +949,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.metadataRecords.clear()
     this.changeLog.clear()
     this.archiveBase = null
+    this.lastExportedLogRevision = 0
     this.nextLogRevision = 1
   }
 

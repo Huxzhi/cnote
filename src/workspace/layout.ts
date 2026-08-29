@@ -61,7 +61,7 @@ export function mountWorkspace(
   const statusEl = div('workspace-statusbar')
   const switcher = createSwitcher(ws)
   bodyEl.append(ribbonEl, leftEl, mainEl, rightEl)
-  shell.append(bodyEl, statusEl, switcher.el)
+  shell.append(bodyEl, switcher.el)
   container.appendChild(shell)
 
   // 局部重渲染：按 layout-change 携带的变更范围只更新受影响的部分。
@@ -72,7 +72,11 @@ export function mountWorkspace(
     const has = (p: string) => parts === 'all' || parts.includes(p)
     if (has('ribbon')) renderRibbon(ws, ribbonEl, switcher)
     if (has('left')) renderRegion(dragManager, ws, leftEl, 'left')
-    if (has('main')) renderRegion(dragManager, ws, mainEl, 'main')
+    if (has('main')) {
+      renderRegion(dragManager, ws, mainEl, 'main')
+      // 状态栏以 main region 为定位容器，不随右侧栏贴到窗口最右侧。
+      mainEl.appendChild(statusEl)
+    }
     if (has('right')) renderRegion(dragManager, ws, rightEl, 'right')
     if (has('statusbar')) renderStatusBar(ws, statusEl)
     switcher.render()
@@ -396,6 +400,14 @@ function showTabMenu(
       .setIcon(leaf.isPinned() ? PinOff : Pin)
       .onClick(() => leaf.setPinned(!leaf.isPinned())),
   )
+  if (leaf.canPreview() || leaf.isPreview()) {
+    menu.addItem((item) =>
+      item
+        .setTitle('预览模式')
+        .setChecked(leaf.isPreview())
+        .onClick(() => leaf.setPreview(!leaf.isPreview())),
+    )
+  }
   menu.addItem((item) =>
     item
       .setTitle('向右分屏')

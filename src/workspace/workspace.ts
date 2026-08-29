@@ -1,5 +1,9 @@
 import type { IconNode } from 'lucide'
 import type { App } from '../App.ts'
+import {
+  EditableFileView,
+  FileView,
+} from '../components/FileView.ts'
 import type { Menu } from '../components/Menu.ts'
 import type { ViewCachePolicy, ViewState } from '../components/View.ts'
 import { View } from '../components/View.ts'
@@ -64,6 +68,7 @@ export type WorkspaceEvents = {
   'file-open': (path: string, leaf: WorkspaceLeaf) => void
   'tab-menu': (menu: Menu, leaf: WorkspaceLeaf) => void
   'file-menu': (menu: Menu, entry: VaultEntry) => void
+  'file-view-registry-change': () => void
   'layout-change': (change: LayoutChange) => void
 }
 
@@ -72,6 +77,7 @@ export type FileOpenTarget = LeafTarget | WorkspaceLeaf | CreateLeafTarget
 export type ViewRuntimeState = 'deferred' | 'active' | 'cached'
 
 const REGION_KINDS: RegionKind[] = ['left', 'main', 'right']
+let nextEmbeddedFileViewId = 0
 
 export class Workspace extends Events<WorkspaceEvents> {
   private appInstance: App | null = null
@@ -131,6 +137,7 @@ export class Workspace extends Events<WorkspaceEvents> {
     }
     this.factories.set(type, factory)
     if (icon) this.viewIcons.set(type, icon)
+    this.trigger('file-view-registry-change')
     // 首次挂载前这只更新注册表；挂载后则重渲染可能存在的占位内容。
     this.commit(false)
   }
@@ -147,13 +154,16 @@ export class Workspace extends Events<WorkspaceEvents> {
       throw new Error(`File extension "${key}" already registered`)
     }
     this.fileViewTypes.set(key, viewType)
+    this.trigger('file-view-registry-change')
     return () => {
-      if (this.fileViewTypes.get(key) === viewType)
+      if (this.fileViewTypes.get(key) === viewType) {
         this.fileViewTypes.delete(key)
+        this.trigger('file-view-registry-change')
+      }
     }
   }
 
-  getFileViewType(path: string): string {
+  getRegisteredFileViewType(path: string): string | null {
     const name = basename(path).toLowerCase()
     let bestMatch = ''
     let viewType: string | null = null
@@ -165,13 +175,53 @@ export class Workspace extends Events<WorkspaceEvents> {
       bestMatch = extension
       viewType = type
     }
-    return viewType ?? 'markdown'
+    return viewType
+  }
+
+  getFileViewType(path: string): string {
+    return this.getRegisteredFileViewType(path) ?? 'markdown'
+  }
+
+  /** 返回确实具有 FileView 展示页的已注册文件类型。 */
+  getFileDisplayViewType(path: string): string | null {
+    const viewType = this.getRegisteredFileViewType(path)
+    return viewType && this.factories.has(viewType) ? viewType : null
+  }
+
+  /** 为 Markdown 嵌入创建一个不进入布局树的临时 FileView。 */
+  createFileView(
+    path: string,
+    requestLayout: () => void,
+  ): FileView | null {
+    const viewType = this.getRegisteredFileViewType(path)
+    const factory = viewType ? this.factories.get(viewType) : null
+    if (!factory) return null
+    const leaf = new WorkspaceLeaf(
+      this,
+      `embedded-file-view-${++nextEmbeddedFileViewId}`,
+    )
+    const view = factory(leaf)
+    if (!(view instanceof FileView)) {
+      view.destroy()
+      return null
+    }
+    leaf.setView(view)
+    view.setRequestLayout(requestLayout)
+    try {
+      view.setState({ path, mode: 'view', embedded: true })
+      view.onOpen()
+      return view
+    } catch (error) {
+      view.destroy()
+      throw error
+    }
   }
 
   /** 注销视图类型：销毁该类型的所有实例，对应 leaf 退回占位；未注册则静默 */
   unregisterView(type: string): void {
     if (!this.factories.delete(type)) return
     this.viewIcons.delete(type)
+    this.trigger('file-view-registry-change')
     for (const leafId of [...this.leaves.keys()]) {
       if (this.getLeafById(leafId)?.view.type === type)
         this.destroyInstance(leafId)
@@ -402,6 +452,48 @@ export class Workspace extends Events<WorkspaceEvents> {
   buildTabMenu(menu: Menu, leafId: string): void {
     if (!this.getLeafById(leafId)) return
     this.trigger('tab-menu', menu, this.getOrCreateRuntimeLeaf(leafId)!)
+  }
+
+  canPreviewLeaf(leafId: string): boolean {
+    const view = this.getLeafById(leafId)?.view
+    const path = filePathFromState(view?.state)
+    const instance = this.getOrCreateViewInstance(leafId)
+    return !!view && !!path && instance instanceof EditableFileView &&
+      this.getRegisteredFileViewType(path) === view.type
+  }
+
+  isLeafPreview(leafId: string): boolean {
+    const view = this.getLeafById(leafId)?.view
+    return !!view && this.canPreviewLeaf(leafId) &&
+      fileViewModeFromState(view.state) === 'view'
+  }
+
+  /** 切换前先保存可编辑文件，再把新 state 交给同一个 View 实例。 */
+  async setLeafPreview(leafId: string, preview: boolean): Promise<void> {
+    const initial = this.getLeafById(leafId)
+    if (!initial || this.isLeafPreview(leafId) === preview) return
+    if (preview && !this.canPreviewLeaf(leafId)) return
+
+    this.snapshotViewState(leafId)
+    const instance = this.leaves.get(leafId)?.view
+    if (!(instance instanceof EditableFileView)) return
+    if (preview) {
+      await instance.save()
+      if (instance.isDirty()) return
+    }
+
+    const current = this.getLeafById(leafId)
+    const kind = this.findLeafRegion(leafId)
+    if (!current || !kind) return
+    const state = {
+      ...asStateRecord(current.view.state),
+      mode: preview ? 'view' : 'edit',
+      embedded: false,
+    }
+    const ws = getActiveWorkspace(this.root)
+    ws[kind].root = updateLeaf(ws[kind].root, leafId, { state })
+    instance.setState(state)
+    this.commit(true, [kind])
   }
 
   splitLeafAtSelf(leafId: string, edge: Edge): void {
@@ -975,6 +1067,21 @@ function withPath(state: unknown, path: string): { path: string } {
     return { ...(state as Record<string, unknown>), path }
   }
   return { path }
+}
+
+function asStateRecord(state: unknown): Record<string, unknown> {
+  return state && typeof state === 'object' && !Array.isArray(state)
+    ? state as Record<string, unknown>
+    : {}
+}
+
+function filePathFromState(state: unknown): string | null {
+  const path = asStateRecord(state).path
+  return typeof path === 'string' && path !== '' ? path : null
+}
+
+function fileViewModeFromState(state: unknown): 'view' | 'edit' {
+  return asStateRecord(state).mode === 'view' ? 'view' : 'edit'
 }
 
 function isCreateLeafTarget(

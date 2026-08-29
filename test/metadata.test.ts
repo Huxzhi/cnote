@@ -81,6 +81,7 @@ test('unchanged metadata verification does not broadcast resolved again', async 
 test('metadata cache resolves stems before lower-priority aliases', async () => {
   const { app } = await makeMetadataApp({
     'Daily.md': '# Daily',
+    'boards/Daily.canvas': '{}',
     'AliasOwner.md': '---\naliases: [Daily]\n---\n',
     'OnlyAlias.md': '---\naliases: [Shortcut]\n---\n',
   });
@@ -94,6 +95,11 @@ test('metadata cache resolves stems before lower-priority aliases', async () => 
     kind: 'resolved',
     path: 'OnlyAlias.md',
     via: 'alias',
+  });
+  assert.deepEqual(app.metadataCache.resolveLink('boards/Daily.canvas'), {
+    kind: 'resolved',
+    path: 'boards/Daily.canvas',
+    via: 'path',
   });
 });
 

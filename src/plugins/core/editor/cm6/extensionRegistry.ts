@@ -3,6 +3,7 @@ import type { App } from '../../../../App.ts'
 import { Events } from '../../../../events.ts'
 import type { LinkResolution } from '../../../../metadata/metadataCache.ts'
 import type { WorkspaceLeaf } from '../../../../workspace/runtime.ts'
+import type { MarkdownEditorContextMenuCommand } from './contextMenu.ts'
 
 export type MarkdownEditorExtensionScope = 'main' | 'embed' | 'both'
 
@@ -39,6 +40,9 @@ export interface MarkdownEditorApi {
     id: string,
     factory: MarkdownEditorExtensionFactory,
     options?: MarkdownEditorExtensionOptions,
+  ): () => void
+  registerContextMenuCommand(
+    command: MarkdownEditorContextMenuCommand,
   ): () => void
 }
 

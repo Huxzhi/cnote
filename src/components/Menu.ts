@@ -81,7 +81,8 @@ export class MenuItem {
     this.dom.setAttribute('aria-haspopup', 'menu')
     let submenu: Menu | null = null
     const open = () => {
-      submenu?.hide()
+      if (submenu?.isVisible()) return
+      this.menu.closeSubmenus()
       submenu = new Menu(this.menu)
       build(submenu)
       const rect = this.dom.getBoundingClientRect()
@@ -129,6 +130,14 @@ export class Menu extends Component {
     return this
   }
 
+  isVisible(): boolean {
+    return this.visible
+  }
+
+  closeSubmenus(): void {
+    for (const submenu of [...this.submenus]) submenu.hideSelf()
+  }
+
   showAtMouseEvent(event: MouseEvent): void {
     event.preventDefault()
     this.showAtPosition({ x: event.clientX, y: event.clientY })
@@ -138,6 +147,8 @@ export class Menu extends Component {
     if (!this.parentMenu) {
       Menu.activeRoot?.hide()
       Menu.activeRoot = this
+      document.addEventListener('pointerdown', this.handleOutsidePointerDown, true)
+      document.addEventListener('keydown', this.handleKeydown)
     }
     this.visible = true
     document.body.appendChild(this.dom)
@@ -146,8 +157,6 @@ export class Menu extends Component {
     const y = Math.max(4, Math.min(position.y, window.innerHeight - rect.height - 4))
     this.dom.style.left = `${x}px`
     this.dom.style.top = `${y}px`
-    document.addEventListener('pointerdown', this.handleOutsidePointerDown, true)
-    document.addEventListener('keydown', this.handleKeydown)
     this.dom.querySelector<HTMLButtonElement>('.menu-item:not(:disabled)')?.focus()
   }
 
@@ -158,7 +167,7 @@ export class Menu extends Component {
     }
     if (!this.visible) return
     this.visible = false
-    for (const submenu of [...this.submenus]) submenu.hideSelf()
+    this.closeSubmenus()
     document.removeEventListener('pointerdown', this.handleOutsidePointerDown, true)
     document.removeEventListener('keydown', this.handleKeydown)
     this.dom.remove()
@@ -169,7 +178,7 @@ export class Menu extends Component {
   private hideSelf(): void {
     if (!this.visible) return
     this.visible = false
-    for (const submenu of [...this.submenus]) submenu.hideSelf()
+    this.closeSubmenus()
     this.submenus.clear()
     this.dom.remove()
     this.parentMenu?.submenus.delete(this)

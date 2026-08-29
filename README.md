@@ -173,7 +173,7 @@ Vault 直接维护运行时文件树和 adapter 的扫描快照；它不解析�
 
 `MetadataCache` 内部拥有 `path` 和 `metadata` 两个 collection。每个 App 都创建全新的 MetadataCache，因此不同 Vault 自然隔离，不使用全局 Map，也不把缓存复制到 IndexedDB。hash 和 collection 不属于公开 API。
 
-MetadataCache 把本次 App 启动后的 Map 修改记录到类属性 `changeLog`，按 `collection + key` 合并，并使用单调 revision 防止旧导出确认误删后续修改。归档基线保存在类属性 `archiveBase`：
+MetadataCache 创建时为本次 App 运行期生成一个随机 UUID，并把启动后的 Map 修改记录到类属性 `changeLog`。日志按 `collection + key` 合并，并使用单调 revision 防止旧导出确认误删后续修改。归档基线保存在类属性 `archiveBase`：
 
 ```ts
 {
@@ -184,15 +184,17 @@ MetadataCache 把本次 App 启动后的 Map 修改记录到类属性 `changeLog
 }
 ```
 
-`MetadataCache.save()` 先整理内部 collection，再通过 Vault 从 `App.config.metadataCachePath` 读取当前 HEAD。无状态纯函数根据 snapshot、archive base 与 changeLog 生成 delta；普通增量导出不读取完整 checkpoint。基线不一致时，才通过 Vault 读取 checkpoint/delta、由纯函数恢复临时记录，并重放当前 App 尚未导出的变化。Ribbon 和设置页通过 `exportCache()` 调用同一流程并显示结果。
+`MetadataCache.save()` 先整理内部 collection，再通过 Vault 从 `App.config.metadataCachePath` 读取当前 HEAD。无状态纯函数根据 snapshot、archive base 与 changeLog 生成 delta；普通增量导出不读取完整 checkpoint。一个 App 运行期的所有导出都使用同一个 UUID 文件名，并覆盖该 Delta；因此 changeLog 在普通 Delta 导出后继续保留该运行期的累计变化。没有新 revision 时重复保存不会重写。生成 checkpoint 后，已包含的日志才会清除，同时立即生成新的 UUID，后续变化写入新的 Delta。关闭并重新创建 App 也会自然获得新的 UUID。
 
-归档使用 HEAD、checkpoint 和 delta 文档，并通过内容哈希和发布确认避免部分写入成为有效版本。HEAD 同时记录两个 collection 的 root hash 和记录数：
+基线不一致时，才通过 Vault 读取 checkpoint/delta、由纯函数恢复临时记录，并重放当前 App 的累计变化。Ribbon 和设置页通过 `exportCache()` 调用同一流程并显示结果。
+
+归档使用 HEAD、checkpoint 和 delta 文档。Checkpoint 仍以内容 hash 命名；HEAD 对每个 Delta 保存 `{ id, hash }`，其中 UUID `id` 决定可覆盖文件名，`hash` 用于内容校验。HEAD 同时记录两个 collection 的 root hash 和记录数：
 
 ```text
 <App.config.metadataCachePath>/
 ├── HEAD.json
 ├── checkpoints/<hash>.json
-└── deltas/<hash>.json
+└── deltas/<runtime-uuid>.json
 ```
 
 `MetadataCache.create(vault, options)` 在创建服务时自动完成启动恢复，`App.start()` 不调用导入方法。缓存路径来自 `.cnote/settings.json` 中的 `metadataCachePath`，由文件设置页修改并保存在 `App.config`，默认 `.cnote/metadataCache`，且必须位于 `.cnote` 内。公开的 `reload()` 只用于同步插件下载了新归档后的运行期重新加载。缓存可以根据 Vault 文件重建，不提供旧格式迁移；格式不合法时通过 Vault 清理配置位置，再从本地文件重新生成。
@@ -258,6 +260,12 @@ Workspace 的持久状态只保存可序列化布局和 View state；临时 DOM�
 
 文件视图的继承层次是 `View -> ItemView -> FileView -> EditableFileView -> TextFileView`。`.base` 和 `.canvas` 都是 Vault 中的文本文件，因此各自由独立核心插件注册，并使用 `TextFileView` 统一处理读取、dirty 状态、延迟保存、关闭前保存和错误提示。Base 文件只保存 YAML 查询与视图配置；当前选择的 Base 视图和源码面板开关保存在 leaf state。Canvas 文件只保存 JSON Canvas 的 nodes/edges；平移、缩放和选择状态属于 Workspace，不写回 `.canvas`。
 
+文件类型仍通过普通的 `registerView()` 注册唯一 factory，`registerFileViewType()` 只建立扩展名到 View type 的映射。Workspace 不保存“编辑 factory”和“预览 factory”，也不负责生成文件页面里的 DOM；插件创建的同一个 View 实例根据 state 自己选择渲染方式。
+
+所有 `FileView` state 都显式包含 `mode` 与 `embedded`。只读 `FileView` 始终归一化为 `{ mode: 'view' }`，但既可以作为普通标签页，也可以用 `{ embedded: true }` 嵌入其他页面。`EditableFileView` 默认 `{ mode: 'edit', embedded: false }`，并支持在 `'edit'` 与 `'view'` 间切换。标签页右键“预览模式”只更新当前 Leaf state 并调用同一实例的 `setState()`；进入预览前先保存，路径、Viewport 和插件自定义 state 均继续保留。
+
+Markdown `![[path]]` 根据扩展名找到已注册 factory，创建一个不进入布局树的临时 View，并传入 `{ path, mode: 'view', embedded: true }`；嵌入销毁时同时释放该 View。Markdown 的标题或块引用仍由只读 CM6 截取指定片段，路径没有扩展名时只补全为 `.md` 后解析。Markdown、Base、Canvas 与 Excalidraw 都在各自插件内部响应模式变化；PDF、图片等不可编辑类型只需实现 `FileView`。
+
 ## 插件体系
 
 插件入口位于 `src/plugins/plugins.ts`。每个插件类需要静态 `manifest` 并继承 `Plugin`：
@@ -283,6 +291,22 @@ export class ExamplePlugin extends Plugin {
 ```
 
 插件可以注册 View、Ribbon、命令、设置页、文件扩展名、CodeMirror 扩展和跨插件 API。注册方法会把清理函数挂到 `Component`，禁用插件或切换 Vault 时统一撤销。
+
+Markdown 编辑器右键菜单也使用插件注册点。`section` 可以是 `insert`、`format`、`clipboard` 或 `root`；命令 id 会自动加上插件 id 前缀，并在插件卸载时注销。回调上下文提供当前 `EditorView`、Leaf、文件路径、右键位置和选区快照：
+
+```ts
+this.registerEditorContextMenuCommand({
+  id: 'insert-callout',
+  name: '插入 Callout',
+  section: 'insert',
+  order: 80,
+  check: ({ view }) => !view.state.readOnly,
+  run: ({ view }) => {
+    view.dispatch(view.state.replaceSelection('> [!note]\n> '))
+    view.focus()
+  },
+})
+```
 
 插件分为两组：
 

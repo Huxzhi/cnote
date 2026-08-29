@@ -18,6 +18,7 @@ interface ImageLeafState {
 }
 
 export class ImageView extends FileView {
+  override readonly presentation = 'image' as const
   private setStateHandler: (state: unknown) => void = () => {}
   private closeHandler: () => void = () => {}
 
@@ -34,6 +35,7 @@ export class ImageView extends FileView {
     let objectUrl: string | null = null
     let loadVersion = 0
     let path = ''
+    const requestLayout = () => this.requestLayout()
 
     function clearObjectUrl(): void {
       if (!objectUrl) return
@@ -66,6 +68,7 @@ export class ImageView extends FileView {
         img.src = objectUrl
         img.alt = target
         delete el.dataset.message
+        requestLayout()
       } catch {
         if (version === loadVersion) showMessage(`无法打开图片: ${target}`)
       }

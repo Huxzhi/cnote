@@ -10,6 +10,7 @@ import {
   MarkdownEditorExtensionRegistry,
   type MarkdownEditorApi,
 } from './cm6/extensionRegistry.ts'
+import { MarkdownEditorContextMenuRegistry } from './cm6/contextMenu.ts'
 // 核心插件：注册 Markdown 编辑视图。从 this.app 取依赖，自己完成注册。
 export class MarkdownEditorPlugin extends Plugin {
   static manifest = {
@@ -18,17 +19,21 @@ export class MarkdownEditorPlugin extends Plugin {
     description: '基于 CodeMirror 6 的 Markdown 编辑视图。',
   }
   private readonly extensions = new MarkdownEditorExtensionRegistry()
+  private readonly contextMenu = new MarkdownEditorContextMenuRegistry()
 
   onload(): void {
     const api: MarkdownEditorApi = {
       registerExtension: (id, factory, options) =>
         this.extensions.registerExtension(id, factory, options),
+      registerContextMenuCommand: (command) =>
+        this.contextMenu.register(command),
     }
     this.registerApi(api)
     this.registerView(
       'markdown',
-      (leaf) => new MarkdownView(leaf, this.extensions),
+      (leaf) => new MarkdownView(leaf, this.extensions, this.contextMenu),
     )
+    this.registerFileViewType('md', 'markdown')
     this.register(
       this.app.workspace.on('tab-menu', (menu, leaf) => {
         const viewState = leaf.getViewState()

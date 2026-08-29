@@ -40,6 +40,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 export class CanvasView extends TextFileView {
   private document: CanvasDocument | null = { nodes: [], edges: [] }
   private source = ''
+  private readonly toolbarEl: HTMLElement
   private readonly viewportEl: HTMLElement
   private readonly stageEl: HTMLElement
   private readonly edgesEl: SVGSVGElement
@@ -58,9 +59,9 @@ export class CanvasView extends TextFileView {
     super(leaf)
     this.contentEl.className = 'workspace-view-content canvas-file-view'
 
-    const toolbar = document.createElement('div')
-    toolbar.className = 'canvas-toolbar'
-    toolbar.append(
+    this.toolbarEl = document.createElement('div')
+    this.toolbarEl.className = 'canvas-toolbar'
+    this.toolbarEl.append(
       this.createTool(StickyNote, '新建文本卡片', () => this.addTextNode()),
       this.createTool(FilePlus2, '添加 Vault 文件', () => this.addFileNode()),
       this.createTool(Globe2, '添加网页链接', () => this.addLinkNode()),
@@ -72,11 +73,11 @@ export class CanvasView extends TextFileView {
       this.updateConnectionButton()
       this.updateSelectionClasses()
     })
-    toolbar.appendChild(this.connectButton)
+    this.toolbarEl.appendChild(this.connectButton)
 
     const spacer = document.createElement('span')
     spacer.className = 'canvas-toolbar__spacer'
-    toolbar.append(
+    this.toolbarEl.append(
       spacer,
       this.createTool(Minus, '缩小', () => this.setZoom(this.viewport.zoom / 1.2)),
       this.createTool(Plus, '放大', () => this.setZoom(this.viewport.zoom * 1.2)),
@@ -100,7 +101,7 @@ export class CanvasView extends TextFileView {
     this.messageEl = document.createElement('div')
     this.messageEl.className = 'canvas-message'
     this.messageEl.hidden = true
-    this.contentEl.append(toolbar, this.viewportEl, this.messageEl)
+    this.contentEl.append(this.toolbarEl, this.viewportEl, this.messageEl)
 
     this.bindViewportInteractions()
     this.updateTransform()
@@ -144,6 +145,13 @@ export class CanvasView extends TextFileView {
     return this.document
       ? serializeCanvasDocument(this.document)
       : this.source
+  }
+
+  protected override onViewStateChanged(): void {
+    const readOnly = this.getMode() === 'view'
+    this.toolbarEl.hidden = readOnly
+    this.viewportEl.inert = readOnly
+    this.contentEl.classList.toggle('canvas-file-view--read-only', readOnly)
   }
 
   protected setViewData(data: string, _clear: boolean): void {

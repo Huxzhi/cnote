@@ -1,4 +1,9 @@
-import { Excalidraw, serializeAsJSON } from '@excalidraw/excalidraw'
+import {
+  Excalidraw,
+  exportToSvg,
+  getNonDeletedElements,
+  serializeAsJSON,
+} from '@excalidraw/excalidraw'
 import type { OrderedExcalidrawElement } from '@excalidraw/excalidraw/element/types'
 import type { AppState, BinaryFiles } from '@excalidraw/excalidraw/types'
 import { createElement } from 'react'
@@ -7,22 +12,20 @@ import { EditableFileView } from '../../components/FileView.ts'
 import { Notice } from '../../components/Notice.ts'
 import type { WorkspaceLeaf } from '../../workspace/runtime.ts'
 import { parseExcalidrawDocument } from './excalidrawDocument.ts'
-
-interface ExcalidrawScene {
-  type: 'excalidraw'
-  version?: number
-  source?: string
-  elements: readonly OrderedExcalidrawElement[]
-  appState?: Partial<AppState>
-  files?: BinaryFiles
-}
+import {
+  parseExcalidrawScene,
+  type ExcalidrawScene,
+} from './excalidrawScene.ts'
 
 export class ExcalidrawView extends EditableFileView {
+  override readonly presentation = 'image' as const
   private readonly editorEl: HTMLElement
+  private readonly previewEl: HTMLElement
   private readonly messageEl: HTMLElement
   private root: Root | null = null
   private path = ''
   private sceneLoadVersion = 0
+  private previewLoadVersion = 0
   private saveTimer: number | null = null
   private serializedScene: string | null = null
   private savePromise: Promise<void> | null = null
@@ -35,9 +38,12 @@ export class ExcalidrawView extends EditableFileView {
     this.contentEl.className = 'workspace-view-content excalidraw-view'
     this.editorEl = document.createElement('div')
     this.editorEl.className = 'excalidraw-view__editor'
+    this.previewEl = document.createElement('div')
+    this.previewEl.className = 'excalidraw-preview-view'
+    this.previewEl.hidden = true
     this.messageEl = document.createElement('div')
     this.messageEl.className = 'excalidraw-view__message'
-    this.contentEl.append(this.editorEl, this.messageEl)
+    this.contentEl.append(this.editorEl, this.previewEl, this.messageEl)
   }
 
   getViewType(): string {
@@ -45,7 +51,24 @@ export class ExcalidrawView extends EditableFileView {
   }
 
   protected onLoadFile(file: string): void {
-    void this.load(file)
+    if (this.getMode() === 'view') void this.loadPreview(file)
+    else void this.load(file)
+  }
+
+  protected override onViewStateChanged(): void {
+    const file = this.file
+    if (!file) return
+    if (this.getMode() === 'view') {
+      this.sceneLoadVersion++
+      this.root?.unmount()
+      this.root = null
+      this.editorEl.replaceChildren()
+      void this.loadPreview(file)
+    } else {
+      this.previewLoadVersion++
+      this.previewEl.replaceChildren()
+      void this.load(file)
+    }
   }
 
   protected override onFileError(message: string): void {
@@ -54,6 +77,7 @@ export class ExcalidrawView extends EditableFileView {
 
   onClose(): void {
     this.sceneLoadVersion++
+    this.previewLoadVersion++
     this.cancelSaveTimer()
     void this.save()
     super.onClose()
@@ -78,7 +102,7 @@ export class ExcalidrawView extends EditableFileView {
     let scene: ExcalidrawScene
     try {
       const document = parseExcalidrawDocument(await vault.read(path), path)
-      scene = parseScene(document.sceneJson)
+      scene = parseExcalidrawScene(document.sceneJson)
       this.serializeDocument = document.serialize
     } catch (error) {
       if (version === this.sceneLoadVersion) {
@@ -89,7 +113,7 @@ export class ExcalidrawView extends EditableFileView {
     }
     if (version !== this.sceneLoadVersion) return
 
-    this.hideMessage()
+    this.showEditor()
     this.root ??= createRoot(this.editorEl)
     this.root.render(
       createElement(Excalidraw, {
@@ -189,6 +213,51 @@ export class ExcalidrawView extends EditableFileView {
     return this.serializedScene !== null
   }
 
+  private async loadPreview(path: string): Promise<void> {
+    const version = ++this.previewLoadVersion
+    this.previewEl.replaceChildren()
+    this.editorEl.hidden = true
+    this.previewEl.hidden = false
+    this.messageEl.textContent = '正在生成 Excalidraw 预览…'
+    this.messageEl.style.display = 'grid'
+    try {
+      const source = await this.app.vault.read(path)
+      if (
+        version !== this.previewLoadVersion ||
+        this.file !== path ||
+        this.getMode() !== 'view'
+      ) return
+      const document = parseExcalidrawDocument(source, path)
+      const scene = parseExcalidrawScene(document.sceneJson)
+      const svg = await exportToSvg({
+        elements: getNonDeletedElements(scene.elements),
+        appState: {
+          ...scene.appState,
+          exportBackground: scene.appState?.exportBackground ?? true,
+          viewBackgroundColor:
+            scene.appState?.viewBackgroundColor ?? '#ffffff',
+        },
+        files: scene.files ?? null,
+        exportPadding: 16,
+        renderEmbeddables: true,
+      })
+      if (
+        version !== this.previewLoadVersion ||
+        this.file !== path ||
+        this.getMode() !== 'view'
+      ) return
+      svg.setAttribute('role', 'img')
+      svg.setAttribute('aria-label', path)
+      this.messageEl.style.display = 'none'
+      this.previewEl.replaceChildren(svg)
+      this.requestLayout()
+    } catch (error) {
+      if (version !== this.previewLoadVersion || this.file !== path) return
+      const detail = error instanceof Error ? error.message : String(error)
+      this.showMessage(`无法生成 Excalidraw 预览：${detail}`)
+    }
+  }
+
   private showSaveError(message: string): void {
     if (this.saveErrorNotice?.isShown()) {
       this.saveErrorNotice.setMessage(message).setDuration(5000)
@@ -201,30 +270,15 @@ export class ExcalidrawView extends EditableFileView {
     this.root?.unmount()
     this.root = null
     this.editorEl.replaceChildren()
-    this.editorEl.style.display = 'none'
+    this.editorEl.hidden = true
+    this.previewEl.hidden = true
     this.messageEl.textContent = text
     this.messageEl.style.display = 'grid'
   }
 
-  private hideMessage(): void {
-    this.editorEl.style.display = 'block'
+  private showEditor(): void {
+    this.editorEl.hidden = false
+    this.previewEl.hidden = true
     this.messageEl.style.display = 'none'
-  }
-}
-
-export function parseScene(content: string): ExcalidrawScene {
-  const value: unknown = JSON.parse(content)
-  if (!value || typeof value !== 'object') throw new Error('场景不是 JSON 对象')
-  const scene = value as Partial<ExcalidrawScene>
-  if (scene.type !== 'excalidraw' || !Array.isArray(scene.elements)) {
-    throw new Error('不是有效的 Excalidraw 场景')
-  }
-  return {
-    type: 'excalidraw',
-    version: scene.version,
-    source: scene.source,
-    elements: scene.elements,
-    appState: scene.appState,
-    files: scene.files,
   }
 }

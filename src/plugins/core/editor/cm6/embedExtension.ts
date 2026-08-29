@@ -13,6 +13,7 @@ import {
 } from '@codemirror/view'
 import type { LinkResolution } from '../../../../metadata/metadataCache.ts'
 import type { Vault } from '../../../../vault/vault.ts'
+import type { FileView } from '../../../../components/FileView.ts'
 
 export const IMAGE_EXTS = new Set([
   '.png',
@@ -33,6 +34,11 @@ export interface MarkdownEmbedExtensionContext {
 
 export interface EmbedPreviewContext {
   getVault(): Vault | null
+  getFileViewType?(path: string): string | null
+  createFileView?(
+    path: string,
+    requestLayout: () => void,
+  ): FileView | null
   resolveLink(target: string): LinkResolution
   getSourcePath?(): string | undefined
   getRevision?(path: string): string | number | undefined
@@ -60,15 +66,25 @@ interface MarkdownEmbed {
   embedStack: readonly string[]
 }
 
+interface FileViewEmbed {
+  kind: 'view'
+  path: string
+  viewType: string
+  label: string
+  revision?: string | number
+}
+
 export type ResolvedEmbedTarget =
   | Omit<ImageEmbed, 'revision'>
   | Omit<MarkdownEmbed, 'revision' | 'embedStack'>
+  | Omit<FileViewEmbed, 'revision'>
 
 interface EmbedDom extends HTMLElement {
   embedState?: {
     alive: boolean
     objectUrl: string | null
     nestedView: EditorView | null
+    fileView: FileView | null
   }
 }
 
@@ -102,6 +118,7 @@ class ImageEmbedWidget extends WidgetType {
       alive: true,
       objectUrl: null as string | null,
       nestedView: null as EditorView | null,
+      fileView: null as FileView | null,
     }
     el.embedState = state
     const vault = this.getVault()
@@ -182,6 +199,7 @@ class MarkdownEmbedWidget extends WidgetType {
       alive: true,
       objectUrl: null as string | null,
       nestedView: null as EditorView | null,
+      fileView: null as FileView | null,
     }
     el.embedState = state
 
@@ -227,6 +245,80 @@ class MarkdownEmbedWidget extends WidgetType {
         parentView.requestMeasure()
       })
 
+    return el
+  }
+
+  destroy(dom: HTMLElement): void {
+    destroyEmbedDom(dom)
+  }
+}
+
+class FileViewEmbedWidget extends WidgetType {
+  private readonly ctx: EmbedPreviewContext
+  private readonly embed: FileViewEmbed
+
+  constructor(ctx: EmbedPreviewContext, embed: FileViewEmbed) {
+    super()
+    this.ctx = ctx
+    this.embed = embed
+  }
+
+  eq(other: FileViewEmbedWidget): boolean {
+    return other.embed.path === this.embed.path &&
+      other.embed.viewType === this.embed.viewType &&
+      other.embed.label === this.embed.label &&
+      other.embed.revision === this.embed.revision
+  }
+
+  toDOM(parentView: EditorView): HTMLElement {
+    const el = document.createElement('section') as EmbedDom
+    el.className = 'cm-embed cm-embed--view'
+    el.dataset.viewType = this.embed.viewType
+
+    const header = document.createElement('button')
+    header.type = 'button'
+    header.className = 'cm-embed__header'
+    header.textContent = this.embed.label
+    header.title = `打开 ${this.embed.path}`
+    header.disabled = !this.ctx.openLink
+    header.addEventListener('mousedown', (event) => event.preventDefault())
+    header.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      void this.ctx.openLink?.(this.embed.path)
+    })
+
+    const body = document.createElement('div')
+    body.className = 'cm-embed__view'
+    el.append(header, body)
+    const state = {
+      alive: true,
+      objectUrl: null as string | null,
+      nestedView: null as EditorView | null,
+      fileView: null as FileView | null,
+    }
+    el.embedState = state
+
+    try {
+      const fileView = this.ctx.createFileView?.(
+        this.embed.path,
+        () => parentView.requestMeasure(),
+      ) ?? null
+      if (!fileView) {
+        body.dataset.message = `无法创建 ${this.embed.viewType} 预览`
+        return el
+      }
+      state.fileView = fileView
+      el.classList.toggle(
+        'cm-embed--view-image',
+        fileView.presentation === 'image',
+      )
+      body.appendChild(fileView.containerEl)
+      parentView.requestMeasure()
+    } catch (error) {
+      console.error(`Embedded view failed: ${this.embed.path}`, error)
+      body.dataset.message = `无法加载嵌入文件：${this.embed.path}`
+    }
     return el
   }
 
@@ -316,12 +408,18 @@ function buildEmbedDecorations(
         rawTarget,
         ctx.resolveLink,
         ctx.getSourcePath?.(),
+        ctx.getFileViewType,
       )
       if (!resolved) return false
 
       let widget: WidgetType
       if (resolved.kind === 'image') {
         widget = new ImageEmbedWidget(ctx.getVault, {
+          ...resolved,
+          revision: ctx.getRevision?.(resolved.path),
+        })
+      } else if (resolved.kind === 'view') {
+        widget = new FileViewEmbedWidget(ctx, {
           ...resolved,
           revision: ctx.getRevision?.(resolved.path),
         })
@@ -369,6 +467,7 @@ export function resolveEmbedTarget(
   rawTarget: string,
   resolveLink: (target: string) => LinkResolution,
   sourcePath?: string,
+  getFileViewType?: (path: string) => string | null,
 ): ResolvedEmbedTarget | null {
   const pipe = rawTarget.indexOf('|')
   const target = (pipe === -1 ? rawTarget : rawTarget.slice(0, pipe)).trim()
@@ -385,11 +484,23 @@ export function resolveEmbedTarget(
     path = sourcePath
   } else {
     if (!fileTarget) return null
-    const result = resolveLink(fileTarget)
+    const targetWithExtension = hasFileExtension(fileTarget)
+      ? fileTarget
+      : `${fileTarget}.md`
+    const result = resolveLink(targetWithExtension)
     if (result.kind !== 'resolved') return null
     path = result.path
   }
 
+  const viewType = getFileViewType?.(path) ?? null
+  if (viewType && (!anchor || viewType !== 'markdown')) {
+    return {
+      kind: 'view',
+      path,
+      viewType,
+      label: alias || basenameWithoutExtension(path),
+    }
+  }
   if (isImagePath(path)) {
     return {
       kind: 'image',
@@ -397,7 +508,7 @@ export function resolveEmbedTarget(
       alt: alias || path,
     }
   }
-  if (!isMarkdownPath(path)) return null
+  if (!isMarkdownPath(path) && viewType !== 'markdown') return null
 
   const stem = basenameWithoutExtension(path)
   return {
@@ -545,6 +656,11 @@ function isMarkdownPath(path: string): boolean {
   return path.toLocaleLowerCase().endsWith('.md')
 }
 
+function hasFileExtension(path: string): boolean {
+  const name = path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1)
+  return name.lastIndexOf('.') > 0
+}
+
 function basenameWithoutExtension(path: string): string {
   const name = path.slice(path.lastIndexOf('/') + 1)
   return name.replace(/\.md$/i, '')
@@ -578,6 +694,8 @@ function destroyEmbedDom(dom: HTMLElement): void {
   state.alive = false
   state.nestedView?.destroy()
   state.nestedView = null
+  state.fileView?.destroy()
+  state.fileView = null
   if (state.objectUrl) URL.revokeObjectURL(state.objectUrl)
 }
 
@@ -630,6 +748,18 @@ export const embedTheme = EditorView.baseTheme({
     padding: '12px 16px',
     color: 'var(--text-muted, var(--color-text-muted))',
   },
+  '.cm-embed__view[data-message]::after': {
+    content: 'attr(data-message)',
+    display: 'block',
+    padding: '12px 16px',
+    color: 'var(--text-muted, var(--color-text-muted))',
+  },
+  '.cm-embed__view > [data-message]::after': {
+    content: 'attr(data-message)',
+    display: 'block',
+    padding: '12px 16px',
+    color: 'var(--text-muted, var(--color-text-muted))',
+  },
   '.cm-embed--markdown': {
     overflow: 'hidden',
     border: '1px solid var(--color-border)',
@@ -658,6 +788,45 @@ export const embedTheme = EditorView.baseTheme({
   '.cm-embed__markdown': {
     maxHeight: '70vh',
     overflow: 'auto',
+  },
+  '.cm-embed--view': {
+    overflow: 'hidden',
+    border: '1px solid var(--color-border)',
+    borderRadius: '8px',
+    background: 'var(--color-surface)',
+  },
+  '.cm-embed__view': {
+    height: 'min(70vh, 560px)',
+    minHeight: '240px',
+    overflow: 'hidden',
+  },
+  '.cm-embed__view > .workspace-view': {
+    height: '100%',
+  },
+  '.cm-embed__view .file-view-navigation': {
+    display: 'none',
+  },
+  '.cm-embed__view .canvas-toolbar': {
+    display: 'none',
+  },
+  '.cm-embed--view-image .cm-embed__view': {
+    height: 'auto',
+    minHeight: '0',
+    overflow: 'auto',
+  },
+  '.cm-embed--view-image .cm-embed__view > *': {
+    display: 'grid',
+    placeItems: 'center',
+    minHeight: '120px',
+    padding: '12px',
+    boxSizing: 'border-box',
+  },
+  '.cm-embed--view-image .cm-embed__view svg, .cm-embed--view-image .cm-embed__view img': {
+    display: 'block',
+    maxWidth: '100%',
+    maxHeight: '70vh',
+    width: 'auto',
+    height: 'auto',
   },
   '.cm-embed__markdown > .cm-editor': {
     height: 'auto',

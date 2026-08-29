@@ -11,6 +11,14 @@ import {
 } from 'lucide'
 
 type FileSaveStatus = 'clean' | 'dirty' | 'saving'
+export type FileViewPresentation = 'document' | 'image'
+export type FileViewMode = 'view' | 'edit'
+
+export type FileViewState = Record<string, unknown> & {
+  path?: string
+  mode: FileViewMode
+  embedded: boolean
+}
 
 /**
  * 与 vault 中单个文件关联的视图。
@@ -18,9 +26,17 @@ type FileSaveStatus = 'clean' | 'dirty' | 'saving'
  */
 export abstract class FileView extends ItemView {
   override readonly navigation = true
+  /** 嵌入宿主据此选择固定文档视口或内容自适应布局。 */
+  readonly presentation: FileViewPresentation = 'document'
   file: string | null = null
   allowNoFile = false
   private loadVersion = 0
+  private viewState: FileViewState = {
+    mode: 'view',
+    embedded: false,
+  }
+  private stateInitialized = false
+  private requestLayoutCallback: () => void = () => {}
   private stopWatchingFile: (() => void) | null = null
   private readonly backButton: HTMLButtonElement
   private readonly forwardButton: HTMLButtonElement
@@ -51,22 +67,64 @@ export abstract class FileView extends ItemView {
     )
     this.containerEl.insertBefore(navigationEl, this.contentEl)
     this.updateNavigationButtons()
+    this.register(this.app.vault.on('modify', (path) => {
+      if (path === this.file) this.onExternalFileModify(path)
+    }))
   }
 
   override setState(state: unknown): void {
+    const previous: FileViewState = {
+      ...this.viewState,
+      mode: this.getMode(),
+      embedded: this.isEmbedded(),
+    }
+    const record = asRecord(state)
+    this.stateInitialized = true
+    this.viewState = {
+      ...record,
+      mode: this.normalizeMode(record.mode),
+      embedded: record.embedded === true,
+    }
     const path = filePathFromState(state)
     if (path === null && !this.allowNoFile) {
       void this.openFile(null)
       this.onFileError('无效的文件路径')
       this.updateNavigationButtons()
+      this.onViewStateChanged(previous, this.viewState)
       return
     }
     void this.openFile(path)
     this.updateNavigationButtons()
+    this.onViewStateChanged(previous, this.viewState)
   }
 
   override getState(): unknown {
-    return this.file === null ? {} : { path: this.file }
+    const state = {
+      ...this.viewState,
+      mode: this.getMode(),
+      embedded: this.isEmbedded(),
+    }
+    delete state.path
+    return this.file === null ? state : { ...state, path: this.file }
+  }
+
+  getMode(): FileViewMode {
+    return this.stateInitialized
+      ? this.viewState.mode
+      : this.normalizeMode(undefined)
+  }
+
+  isEmbedded(): boolean {
+    return this.viewState.embedded
+  }
+
+  isEditable(): this is EditableFileView {
+    return false
+  }
+
+  /** Workspace 创建临时嵌入 View 时注入；普通标签页保持为空操作。 */
+  setRequestLayout(callback: () => void): void {
+    this.requestLayoutCallback = callback
   }
 
   protected async openFile(file: string | null): Promise<void> {
@@ -99,6 +157,21 @@ export abstract class FileView extends ItemView {
 
   protected onFilePathChanged(_file: string | null): void {}
 
+  /** 同一个 View 实例收到模式或插件自定义状态变更时，由插件选择如何重绘。 */
+  protected onViewStateChanged(
+    _previous: Readonly<FileViewState>,
+    _current: Readonly<FileViewState>,
+  ): void {}
+
+  protected normalizeMode(_mode: unknown): FileViewMode {
+    return 'view'
+  }
+
+  /** 只读 FileView 默认重新读取；编辑页自行处理外部修改与冲突。 */
+  protected onExternalFileModify(_file: string): void {
+    this.reloadFile()
+  }
+
   protected setFileSaveStatus(status: FileSaveStatus): void {
     this.saveStatusEl.classList.toggle(
       'file-view-navigation__save-status--saving',
@@ -121,6 +194,10 @@ export abstract class FileView extends ItemView {
     this.saveStatusEl.title = '正在保存到本地'
     this.saveStatusEl.setAttribute('aria-label', '正在保存到本地')
     this.saveStatusEl.appendChild(createLucideElement(RefreshCw))
+  }
+
+  protected requestLayout(): void {
+    this.requestLayoutCallback()
   }
 
   override onClose(): void {
@@ -205,17 +282,32 @@ function createNavigationButton(
 }
 
 function filePathFromState(state: unknown): string | null {
-  if (!state || typeof state !== 'object') return null
-  const path = (state as { path?: unknown }).path
+  const path = asRecord(state).path
   return typeof path === 'string' && path !== '' ? path : null
 }
 
-/** 绑定文件且可以显式保存的视图。 */
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {}
+}
+
+/** 文件类型可选的第二种页面，负责编辑与显式保存。 */
 export abstract class EditableFileView extends FileView {
   private savingOperations = 0
 
   abstract save(): void | Promise<void>
   abstract isDirty(): boolean
+
+  override isEditable(): this is EditableFileView {
+    return true
+  }
+
+  protected override normalizeMode(mode: unknown): FileViewMode {
+    return mode === 'view' ? 'view' : 'edit'
+  }
+
+  protected override onExternalFileModify(_file: string): void {}
 
   protected notifySaveStateChanged(): void {
     this.setFileSaveStatus(

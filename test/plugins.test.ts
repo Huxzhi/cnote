@@ -416,6 +416,8 @@ test('Bases and Canvas are independent file-view plugins', async () => {
   assert.equal(ws.getFileViewType('Projects.base'), 'base')
   assert.equal(ws.getFileViewType('Board.canvas'), 'canvas')
   assert.equal(ws.getFileViewType('Note.md'), 'markdown')
+  assert.equal(ws.getFileDisplayViewType('Projects.base'), 'base')
+  assert.equal(ws.getFileDisplayViewType('Board.canvas'), 'canvas')
   assert.ok(app.commands.listCommands().some((command) =>
     command.id === 'bases:create'
   ))

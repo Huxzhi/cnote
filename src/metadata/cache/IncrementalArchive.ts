@@ -24,6 +24,8 @@ export interface ArchiveCapture {
   entries: ArchiveEntry[]
   pending: ArchivePendingChange[]
   base: ArchiveBaseState | null
+  deltaId: string
+  lastExportedRevision: number
 }
 
 export interface IncrementalArchiveConfig {
@@ -43,7 +45,7 @@ export interface IncrementalArchiveHead {
   generation: number
   tipHash: string
   checkpointHash: string
-  deltaHashes: string[]
+  deltas: ArchiveDeltaReference[]
   collections: Record<string, ArchiveCollectionState>
 }
 
@@ -65,22 +67,33 @@ export interface ArchiveDocumentReference {
   content: string
 }
 
+export interface ArchiveDeltaDocumentReference extends ArchiveDocumentReference {
+  id: string
+}
+
+export interface ArchiveDeltaReference {
+  id: string
+  hash: string
+}
+
 export interface ArchiveDocumentReferences {
   checkpoint: string
-  deltas: string[]
+  deltas: ArchiveDeltaReference[]
 }
 
 export interface ArchiveExportToken {
   changes: ArchivePendingChange[]
   base: ArchiveBaseState
+  checkpointCreated: boolean
+  lastExportedRevision: number
 }
 
-/** Immutable objects must be persisted before the mutable HEAD is published. */
+/** Checkpoints are immutable; one runtime Delta is replaced before HEAD moves. */
 export interface ArchiveDocumentOutput {
   expectedHeadHash: string | null
   head: ArchiveDocumentReference
   checkpoint?: ArchiveDocumentReference
-  delta?: ArchiveDocumentReference
+  delta?: ArchiveDeltaDocumentReference
   token: ArchiveExportToken
   snapshot: IncrementalArchiveSnapshot
 }
@@ -99,6 +112,7 @@ interface CheckpointDocument {
 interface DeltaDocument {
   version: number
   kind: 'delta'
+  id: string
   generation: number
   parentTipHash: string
   changes: ArchiveChange[]
@@ -111,11 +125,11 @@ export function inspectArchiveHead(
 ): ArchiveDocumentReferences {
   const head = parseHead(
     parseJson(serializedHead, 'HEAD'),
-    config.formatVersion ?? 2,
+    config.formatVersion ?? 3,
   )
   return {
     checkpoint: head.checkpointHash,
-    deltas: [...head.deltaHashes],
+    deltas: head.deltas.map((delta) => ({ ...delta })),
   }
 }
 
@@ -125,7 +139,7 @@ export async function inspectArchiveBase(
 ): Promise<ArchiveBaseState> {
   const head = parseHead(
     parseJson(serializedHead, 'HEAD'),
-    config.formatVersion ?? 2,
+    config.formatVersion ?? 3,
   )
   return {
     headHash: await hashText(serializedHead),
@@ -139,7 +153,7 @@ export async function loadArchiveDocuments(
   input: ArchiveDocumentInput,
   config: IncrementalArchiveConfig = {},
 ): Promise<IncrementalArchiveSnapshot> {
-  const version = config.formatVersion ?? 2
+  const version = config.formatVersion ?? 3
   const validate = config.validateEntry ?? (() => true)
   const head = parseHead(parseJson(input.head, 'HEAD'), version)
   const headHash = await hashText(input.head)
@@ -175,7 +189,7 @@ async function prepareArchive(
   config: IncrementalArchiveConfig,
   forceCheckpoint: boolean,
 ): Promise<ArchiveDocumentOutput> {
-    const version = config.formatVersion ?? 2
+    const version = config.formatVersion ?? 3
     const maxDeltas = config.maxDeltas ?? 64
     const checkpointChangeRatio = config.checkpointChangeRatio ?? 0.3
     const capture = normalizeCapture(
@@ -208,7 +222,19 @@ async function prepareArchive(
       })
     }
 
-    if (previous && changes.length === 0 && !forceCheckpoint) {
+    const latestDelta = previous?.head.deltas.at(-1)
+    const sameRuntimeDelta = latestDelta?.id === capture.deltaId
+    const newestLocalRevision = capture.pending.reduce(
+      (revision, change) => Math.max(revision, change.localRevision),
+      0,
+    )
+    const hasNewRuntimeChanges =
+      newestLocalRevision > capture.lastExportedRevision
+
+    if (
+      previous && !forceCheckpoint &&
+      (changes.length === 0 || (sameRuntimeDelta && !hasNewRuntimeChanges))
+    ) {
       const snapshot = {
         head: previous.head,
         headHash: previous.headHash,
@@ -217,21 +243,29 @@ async function prepareArchive(
       return {
         expectedHeadHash: previous.headHash,
         head: { hash: previous.headHash, content: input!.head },
-        token: { changes: capture.pending, base: baseOf(snapshot) },
+        token: {
+          changes: capture.pending,
+          base: baseOf(snapshot),
+          checkpointCreated: false,
+          lastExportedRevision: newestLocalRevision,
+        },
         snapshot,
       }
     }
 
     const generation = (previous?.head.generation ?? 0) + 1
     const shouldCheckpoint = forceCheckpoint || !previous ||
-      previous.head.deltaHashes.length >= maxDeltas ||
+      previous.head.deltas.length >= maxDeltas ||
+      previous.head.deltas.some((delta, index) =>
+        delta.id === capture.deltaId && index !== previous.head.deltas.length - 1
+      ) ||
       changes.length > Math.max(
         32,
         Math.ceil(capture.entries.length * checkpointChangeRatio),
       )
     let head: IncrementalArchiveHead
     let checkpoint: ArchiveDocumentReference | undefined
-    let delta: ArchiveDocumentReference | undefined
+    let delta: ArchiveDeltaDocumentReference | undefined
     const collections = await collectionStates(
       capture.entries,
       capture.collections,
@@ -248,23 +282,30 @@ async function prepareArchive(
         generation,
         tipHash: checkpoint.hash,
         checkpointHash: checkpoint.hash,
-        deltaHashes: [],
+        deltas: [],
         collections,
       }
     } else {
-      delta = await serializeDocument({
+      const retainedDeltas = sameRuntimeDelta
+        ? previous.head.deltas.slice(0, -1)
+        : previous.head.deltas
+      const parentTipHash = retainedDeltas.at(-1)?.hash ??
+        previous.head.checkpointHash
+      const serializedDelta = await serializeDocument({
         version,
         kind: 'delta',
+        id: capture.deltaId,
         generation,
-        parentTipHash: previous.head.tipHash,
+        parentTipHash,
         changes: sortChanges(changes),
       } satisfies DeltaDocument)
+      delta = { ...serializedDelta, id: capture.deltaId }
       head = {
         version,
         generation,
         tipHash: delta.hash,
         checkpointHash: previous.head.checkpointHash,
-        deltaHashes: [...previous.head.deltaHashes, delta.hash],
+        deltas: [...retainedDeltas, { id: delta.id, hash: delta.hash }],
         collections,
       }
     }
@@ -276,7 +317,12 @@ async function prepareArchive(
       head: { hash: headHash, content: serializedHead },
       ...(checkpoint ? { checkpoint } : {}),
       ...(delta ? { delta } : {}),
-      token: { changes: capture.pending, base: baseOf(snapshot) },
+      token: {
+        changes: capture.pending,
+        base: baseOf(snapshot),
+        checkpointCreated: shouldCheckpoint,
+        lastExportedRevision: newestLocalRevision,
+      },
       snapshot,
     }
 }
@@ -325,12 +371,13 @@ async function loadChain(
         throw new ArchiveFormatError('Invalid archive checkpoint entry')
       entries.set(entryId(entry), entry)
     }
-    if (input.deltas.length !== head.deltaHashes.length)
+    if (input.deltas.length !== head.deltas.length)
       throw new ArchiveFormatError('Incomplete archive delta chain')
     let parent = head.checkpointHash
     let generation = checkpoint.generation
-    for (let index = 0; index < head.deltaHashes.length; index++) {
-      const hash = head.deltaHashes[index]
+    for (let index = 0; index < head.deltas.length; index++) {
+      const reference = head.deltas[index]
+      const hash = reference.hash
       const serialized = input.deltas[index]
       if (await hashText(serialized) !== hash)
         throw new ArchiveFormatError('Archive delta checksum mismatch')
@@ -338,6 +385,7 @@ async function loadChain(
       if (
         delta.version !== version ||
         delta.kind !== 'delta' ||
+        delta.id !== reference.id ||
         delta.parentTipHash !== parent ||
         !Number.isInteger(delta.generation) ||
         delta.generation <= generation ||
@@ -401,6 +449,12 @@ function normalizeCapture(
   }
   if (capture.base && !isArchiveBaseState(capture.base))
     throw new ArchiveFormatError('Invalid cache archive state')
+  if (!isUuid(capture.deltaId))
+    throw new ArchiveFormatError('Invalid archive delta id')
+  if (
+    !Number.isInteger(capture.lastExportedRevision) ||
+    capture.lastExportedRevision < 0
+  ) throw new ArchiveFormatError('Invalid exported changelog revision')
   const collections = [...new Set(capture.collections)].sort()
   if (
     collections.length !== capture.collections.length ||
@@ -411,7 +465,14 @@ function normalizeCapture(
     entries.some((entry) => !known.has(entry.collection)) ||
     pending.some((change) => !known.has(change.collection))
   ) throw new ArchiveFormatError('Archive entry uses an unknown collection')
-  return { collections, entries, pending, base: capture.base }
+  return {
+    collections,
+    entries,
+    pending,
+    base: capture.base,
+    deltaId: capture.deltaId,
+    lastExportedRevision: capture.lastExportedRevision,
+  }
 }
 
 function parseHead(value: unknown, version: number): IncrementalArchiveHead {
@@ -421,8 +482,8 @@ function parseHead(value: unknown, version: number): IncrementalArchiveHead {
     !Number.isInteger(value.generation) ||
     !isHash(value.tipHash) ||
     !isHash(value.checkpointHash) ||
-    !Array.isArray(value.deltaHashes) ||
-    !value.deltaHashes.every(isHash) ||
+    !Array.isArray(value.deltas) ||
+    !value.deltas.every(isDeltaReference) ||
     !isCollectionStates(value.collections)
   ) throw new ArchiveFormatError('Invalid archive HEAD')
   return {
@@ -430,7 +491,7 @@ function parseHead(value: unknown, version: number): IncrementalArchiveHead {
     generation: value.generation as number,
     tipHash: value.tipHash,
     checkpointHash: value.checkpointHash,
-    deltaHashes: value.deltaHashes,
+    deltas: value.deltas,
     collections: value.collections,
   }
 }
@@ -550,6 +611,16 @@ function canonicalize(value: unknown): unknown {
 
 function isHash(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+}
+
+function isUuid(value: unknown): value is string {
+  return typeof value === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+      .test(value)
+}
+
+function isDeltaReference(value: unknown): value is ArchiveDeltaReference {
+  return isRecord(value) && isUuid(value.id) && isHash(value.hash)
 }
 
 function isRecord(value: unknown): value is Record<string, any> {

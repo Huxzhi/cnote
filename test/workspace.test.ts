@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { File } from 'lucide'
+import { EditableFileView, FileView } from '../src/components/FileView.ts'
 import { View } from '../src/components/View.ts'
 import {
   activateTab,
@@ -39,10 +40,56 @@ import { Workspace } from '../src/workspace/workspace.ts'
 globalThis.document ??= {
   createElement: () => ({
     className: '',
-    classList: { toggle() {} },
+    classList: { toggle() {}, add() {}, remove() {} },
+    dataset: {},
+    hidden: false,
     addEventListener() {},
     append() {},
+    appendChild() {},
+    insertBefore() {},
+    removeAttribute() {},
+    replaceChildren() {},
+    setAttribute() {},
   }),
+  createElementNS: () => ({
+    append() {},
+    appendChild() {},
+    setAttribute() {},
+  }),
+}
+
+class TestFileView extends FileView {
+  destroyed = false
+
+  getViewType(): string {
+    return 'canvas'
+  }
+
+  protected onLoadFile(): void {}
+
+  override onClose(): void {
+    this.destroyed = true
+    super.onClose()
+  }
+}
+
+class TestEditableFileView extends EditableFileView {
+  destroyed = false
+
+  getViewType(): string {
+    return 'canvas'
+  }
+
+  protected onLoadFile(): void {}
+  save(): void {}
+  isDirty(): boolean {
+    return false
+  }
+
+  override onClose(): void {
+    this.destroyed = true
+    super.onClose()
+  }
 }
 
 function leaf(title) {
@@ -252,6 +299,96 @@ function makeWs() {
   const storage = new MemoryStorage()
   return { ws: new Workspace(storage), storage }
 }
+
+test('registered FileViews expose a normalized view state to embeds', () => {
+  const { ws } = makeWs()
+  const changes = []
+  ws.attachApp({
+    vault: { on: () => () => {}, watchFile: () => () => {} },
+  } as never)
+  ws.on('file-view-registry-change', () => changes.push(true))
+  ws.registerView('canvas', (runtimeLeaf) => new TestFileView(runtimeLeaf))
+  const unregisterType = ws.registerFileViewType('canvas', 'canvas')
+
+  const before = ws.listLeaves().length
+  const preview = ws.createFileView('boards/plan.canvas', () => {})
+
+  assert.ok(preview instanceof TestFileView)
+  assert.equal(preview.file, 'boards/plan.canvas')
+  assert.deepEqual(preview.getState(), {
+    path: 'boards/plan.canvas',
+    mode: 'view',
+    embedded: true,
+  })
+  assert.equal(ws.getRegisteredFileViewType('boards/plan.canvas'), 'canvas')
+  assert.equal(ws.getFileDisplayViewType('boards/plan.canvas'), 'canvas')
+  assert.equal(ws.getRegisteredFileViewType('boards/plan.unknown'), null)
+  assert.equal(ws.listLeaves().length, before)
+
+  preview.destroy()
+  assert.equal(preview.destroyed, true)
+  ws.unregisterView('canvas')
+  assert.equal(ws.getFileDisplayViewType('boards/plan.canvas'), null)
+  unregisterType()
+  assert.equal(ws.getRegisteredFileViewType('boards/plan.canvas'), null)
+  assert.equal(changes.length, 4)
+})
+
+test('FileView classes expose their default mode before Leaf state arrives', () => {
+  const { ws } = makeWs()
+  ws.attachApp({
+    vault: { on: () => () => {}, watchFile: () => () => {} },
+  } as never)
+  const leaf = new WorkspaceLeaf(ws, 'detached-file-view')
+  const readOnly = new TestFileView(leaf)
+  const editable = new TestEditableFileView(leaf)
+
+  assert.equal(readOnly.getMode(), 'view')
+  assert.equal(editable.getMode(), 'edit')
+  assert.deepEqual(editable.getState(), { mode: 'edit', embedded: false })
+})
+
+test('an editable file tab switches mode on the same View instance', async () => {
+  const { ws, storage } = makeWs()
+  ws.attachApp({
+    vault: { on: () => () => {}, watchFile: () => () => {} },
+  } as never)
+  ws.registerView(
+    'canvas',
+    (runtimeLeaf) => new TestEditableFileView(runtimeLeaf),
+  )
+  ws.registerFileViewType('canvas', 'canvas')
+  const id = ws.createLeaf({
+    type: 'canvas',
+    title: 'Board.canvas',
+    state: {
+      path: 'Board.canvas',
+      canvasViewport: { x: 10, y: 20, zoom: 1.5 },
+    },
+  })
+
+  const editable = ws.getOrCreateViewInstance(id) as TestEditableFileView
+  assert.ok(editable instanceof TestEditableFileView)
+  assert.equal(editable.getMode(), 'edit')
+  await ws.setLeafPreview(id, true)
+  assert.equal(ws.getLeafById(id).view.state.mode, 'view')
+  assert.deepEqual(ws.getLeafById(id).view.state.canvasViewport, {
+    x: 10,
+    y: 20,
+    zoom: 1.5,
+  })
+  const preview = ws.getOrCreateViewInstance(id)
+  assert.equal(preview, editable)
+  assert.equal(editable.getMode(), 'view')
+  assert.equal(editable.destroyed, false)
+  assert.equal(new Workspace(storage).getLeafById(id).view.state.mode, 'view')
+
+  await ws.setLeafPreview(id, false)
+  assert.equal(editable.destroyed, false)
+  assert.equal(ws.getLeafById(id).view.state.mode, 'edit')
+  assert.equal(ws.getOrCreateViewInstance(id), editable)
+  assert.equal(editable.getMode(), 'edit')
+})
 
 test('opening, closing, and activating leaves persist; save flushes immediately', async () => {
   const storage = new FlushableMemoryStorage()

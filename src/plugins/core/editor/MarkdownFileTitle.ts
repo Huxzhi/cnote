@@ -66,6 +66,13 @@ export class MarkdownFileTitle {
     this.nameButton.title = `点击编辑文件名：${title}`
   }
 
+  setDisplayOptions(options: { editable: boolean; hidden: boolean }): void {
+    this.containerEl.hidden = options.hidden || this.options.getPath() === null
+    this.nameButton.disabled = !options.editable
+    this.nameButton.title = options.editable ? '点击编辑文件名' : '文件名'
+    if (!options.editable && this.editing) this.cancelEdit()
+  }
+
   destroy(): void {
     this.editing = false
     this.containerEl.remove()
