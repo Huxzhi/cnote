@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CommandManager, formatHotkey, matchesHotkey } from '../src/commands.ts'
+import { filterCommands } from '../src/components/CommandPalette.ts'
 
 class FakeDocument {
   listener = null
@@ -71,9 +72,28 @@ test('checkCallback controls availability and execution', () => {
   })
 
   assert.equal(commands.executeCommandById('test:checked'), false)
+  assert.equal(commands.isCommandAvailable('test:checked'), false)
   enabled = true
+  assert.equal(commands.isCommandAvailable('test:checked'), true)
   assert.equal(commands.executeCommandById('test:checked'), true)
-  assert.deepEqual(phases, [true, true, false])
+  assert.deepEqual(phases, [true, true, true, true, false])
+})
+
+test('command palette filters names and ids with stable relevance', () => {
+  const commands = [
+    { id: 'workspace:close', name: '关闭标签页', callback() {} },
+    { id: 'app:open-settings', name: '打开设置', callback() {} },
+    { id: 'daily-notes:open', name: '打开今日日记', callback() {} },
+  ]
+
+  assert.deepEqual(
+    filterCommands(commands, '打开').map((command) => command.id),
+    ['app:open-settings', 'daily-notes:open'],
+  )
+  assert.deepEqual(
+    filterCommands(commands, 'daily').map((command) => command.id),
+    ['daily-notes:open'],
+  )
 })
 
 test('hotkey matching requires exact modifiers', () => {

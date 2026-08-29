@@ -32,6 +32,18 @@ test('Ctrl+S is global and safely handles a non-editable active View', async () 
   await app.close();
 });
 
+test('Ctrl+P command palette is registered as a core command', async () => {
+  const { app } = await makeApp();
+  const command = app.commands
+    .listCommands()
+    .find((candidate) => candidate.id === 'app:open-command-palette');
+
+  assert.equal(command?.name, '打开命令面板');
+  assert.deepEqual(command?.hotkeys, [{ modifiers: ['Mod'], key: 'p' }]);
+
+  await app.close();
+});
+
 function markdownPaths(ws) {
   return ws
     .listLeaves()

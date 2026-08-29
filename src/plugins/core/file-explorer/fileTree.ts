@@ -257,7 +257,11 @@ export class FileTreeView extends ItemView {
       depth: number,
     ): void {
       for (const entry of folder.children) {
-        if (editing?.mode === 'rename' && editing.entry.path === entry.path) {
+        if (
+          entry.kind === 'file' &&
+          editing?.mode === 'rename' &&
+          editing.entry.path === entry.path
+        ) {
           list.appendChild(buildInputRow(depth, entry))
           continue
         }
@@ -304,7 +308,10 @@ export class FileTreeView extends ItemView {
       const group = document.createElement('div')
       group.className = 'file-tree__folder'
       group.dataset.path = entry.path
-      const row = buildRow(entry, depth)
+      const row =
+        editing?.mode === 'rename' && editing.entry.path === entry.path
+          ? buildInputRow(depth, entry)
+          : buildRow(entry, depth)
       const folderIcon = row.querySelector<HTMLElement>(
         '.file-tree__folder-icon',
       )!
@@ -480,6 +487,20 @@ export class FileTreeView extends ItemView {
       const row = document.createElement('div')
       row.className = 'file-tree__input-row'
       row.style.paddingLeft = `${8 + depth * 14}px`
+      if (renameTarget?.kind === 'folder') {
+        const folderIcon = document.createElement('span')
+        folderIcon.className = 'file-tree__folder-icon'
+        folderIcon.setAttribute('aria-hidden', 'true')
+        folderIcon.appendChild(
+          icon(expanded.has(renameTarget.path) ? ChevronDown : ChevronRight),
+        )
+        row.appendChild(folderIcon)
+      } else {
+        const spacer = document.createElement('span')
+        spacer.className = 'file-tree__spacer'
+        spacer.setAttribute('aria-hidden', 'true')
+        row.appendChild(spacer)
+      }
       const input = document.createElement('input')
       input.type = 'text'
       input.className = 'file-tree__input'

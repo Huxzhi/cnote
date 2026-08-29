@@ -47,6 +47,12 @@ export class CommandManager {
     return this.execute(command)
   }
 
+  isCommandAvailable(id: string): boolean {
+    const command = this.commands.get(id)
+    if (!command) return false
+    return !command.checkCallback || command.checkCallback(true)
+  }
+
   dispose(): void {
     this.target?.removeEventListener('keydown', this.handleKeydown, true)
     this.commands.clear()

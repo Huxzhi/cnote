@@ -7,6 +7,7 @@ import { parseMarkdown } from '../src/lib/cm6/parseMarkdown.ts'
 import { BacklinksPlugin } from '../src/plugins/core/backlinks/backlinks.ts'
 import { BasesPlugin } from '../src/plugins/core/bases/bases.ts'
 import { CanvasPlugin } from '../src/plugins/core/canvas/canvas.ts'
+import { addExcalidrawCreateMenuItem } from '../src/plugins/excalidraw/excalidrawPlugin.ts'
 import { GlobalGraphPlugin } from '../src/plugins/global-graph/globalGraphPlugin.ts'
 import { buildTagTree, TagsPlugin } from '../src/plugins/core/tags/tags.ts'
 import {
@@ -467,6 +468,39 @@ test('Bases and Canvas are independent file-view plugins', async () => {
     path: 'Projects',
   })
   assert.deepEqual(fileMenuTitles, [])
+})
+
+test('Excalidraw contributes a create action for the selected file folder', () => {
+  const titles: string[] = []
+  const directories: string[] = []
+  const menu = {
+    addItem(configure) {
+      const item = {
+        setTitle(title) {
+          titles.push(title)
+          return this
+        },
+        setIcon() {
+          return this
+        },
+        onClick(callback) {
+          callback()
+          return this
+        },
+      }
+      configure(item)
+      return this
+    },
+  }
+
+  addExcalidrawCreateMenuItem(
+    menu,
+    { kind: 'file', name: 'Note.md', path: 'Projects/Note.md' },
+    (dir) => directories.push(dir),
+  )
+
+  assert.deepEqual(titles, ['新建 Excalidraw'])
+  assert.deepEqual(directories, ['Projects'])
 })
 
 test('global graph is optional and opens its page from the ribbon', async () => {

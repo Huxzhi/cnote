@@ -1,6 +1,7 @@
 import { Download, Settings } from 'lucide'
 import { CommandManager } from './commands.ts'
 import { EditableFileView } from './components/FileView.ts'
+import { openCommandPalette } from './components/CommandPalette.ts'
 import { DragManager } from './drag/DragManager.ts'
 import { Events } from './events.ts'
 import { FileManager } from './fileManager.ts'
@@ -376,6 +377,15 @@ export class App extends Events<AppEvents> {
     this.commands = new CommandManager()
     this.settings = new SettingsRegistry()
     this.pluginData = pluginData
+
+    this.commands.addCommand({
+      id: 'app:open-command-palette',
+      name: '打开命令面板',
+      hotkeys: [{ modifiers: ['Mod'], key: 'p' }],
+      callback: () => {
+        if (this.container) openCommandPalette(this.container, this.commands)
+      },
+    })
 
     workspace.addRibbonAction({
       id: 'export-metadata-cache',
