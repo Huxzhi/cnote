@@ -117,7 +117,7 @@ export class GlobalGraphView extends ItemView {
       const title = document.createElementNS(SVG_NAMESPACE, 'title')
       title.textContent = `${node.path}\n${node.inbound} 个入链 · ${node.outbound} 个出链`
       group.append(circle, label, title)
-      const open = () => this.app.openFile(node.path)
+      const open = () => this.app.workspace.openFile(node.path)
       group.addEventListener('click', open)
       group.addEventListener('keydown', (event) => {
         if (event.key !== 'Enter' && event.key !== ' ') return

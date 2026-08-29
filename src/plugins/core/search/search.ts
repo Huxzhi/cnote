@@ -160,7 +160,9 @@ export class SearchView extends ItemView {
       button.appendChild(path)
       if (result.kind === 'content' || result.text !== result.path)
         button.appendChild(text)
-      button.addEventListener('click', () => this.app.openFile(result.path))
+      button.addEventListener('click', () =>
+        this.app.workspace.openFile(result.path),
+      )
       this.resultsEl.appendChild(button)
     }
   }

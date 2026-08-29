@@ -155,29 +155,42 @@ test('Workspace caches runtime leaves and exposes the owning App through them', 
   assert.equal(first?.app, app);
 });
 
-test('openFile dedupes; openViewTab dedupes', async () => {
+test('Workspace owns file opening while App only owns view-tab opening', async () => {
   const { ws, app } = await makeApp();
-  app.openFile('a.md');
-  app.openFile('a.md');
+  assert.equal('openFile' in app, false);
+  ws.openFile('a.md');
+  ws.openFile('a.md');
   assert.deepEqual(markdownPaths(ws), ['a.md']);
   app.openViewTab('settings', '设置');
   app.openViewTab('settings', '设置');
   assert.equal(ws.listLeaves().filter((l) => l.view.type === 'settings').length, 1);
 });
 
+test('openFile focuses an existing file tab instead of honoring a duplicate target', async () => {
+  const { ws } = await makeApp();
+  const first = await ws.openFile('a.md', 'tab');
+  await ws.openFile('b.md', 'tab');
+
+  const reopened = await ws.openFile('a.md', { split: 'right' });
+
+  assert.equal(reopened.id, first.id);
+  assert.equal(ws.activeLeaf?.id, first.id);
+  assert.deepEqual(markdownPaths(ws), ['a.md', 'b.md']);
+});
+
 test('openFile routes registered extensions to their view type', async () => {
   const { ws, app } = await makeApp();
   const unregister = app.registerFileViewType('png', 'image');
 
-  app.openFile('photo.png');
-  app.openFile('photo.png');
-  app.openFile('note.md');
+  ws.openFile('photo.png');
+  ws.openFile('photo.png');
+  ws.openFile('note.md');
 
   assert.equal(ws.listLeaves().filter((l) => l.view.type === 'image').length, 0);
   assert.deepEqual(markdownPaths(ws), ['note.md']);
 
   unregister();
-  app.openFile('other.png');
+  ws.openFile('other.png');
   assert.deepEqual(markdownPaths(ws), ['other.png']);
 });
 
@@ -185,7 +198,7 @@ test('openFile routes PDF files to the registered native PDF view', async () => 
   const { ws, app } = await makeApp();
   app.registerFileViewType('pdf', 'pdf');
 
-  app.openFile('documents/report.pdf');
+  ws.openFile('documents/report.pdf');
 
   assert.equal(ws.activeLeaf?.getViewType(), 'pdf');
   assert.deepEqual(ws.activeLeaf?.getViewData(), {
@@ -194,16 +207,16 @@ test('openFile routes PDF files to the registered native PDF view', async () => 
 });
 
 test('openFile reuses an unpinned file leaf but preserves pinned leaves', async () => {
-  const { ws, app } = await makeApp();
+  const { ws } = await makeApp();
 
-  app.openFile('first.md');
+  ws.openFile('first.md');
   const reusable = ws.activeLeaf;
-  app.openFile('second.md');
+  ws.openFile('second.md');
   assert.equal(ws.activeLeaf?.id, reusable?.id);
   assert.deepEqual(markdownPaths(ws), ['second.md']);
 
   ws.activeLeaf?.setPinned(true);
-  app.openFile('third.md');
+  ws.openFile('third.md');
   assert.notEqual(ws.activeLeaf?.id, reusable?.id);
   assert.deepEqual(markdownPaths(ws), ['second.md', 'third.md']);
 });
@@ -213,7 +226,7 @@ test('openFile prefers the longest registered compound extension', async () => {
   app.registerFileViewType('md', 'markdown');
   app.registerFileViewType('excalidraw.md', 'excalidraw');
 
-  app.openFile('drawing.excalidraw.md');
+  ws.openFile('drawing.excalidraw.md');
 
   assert.equal(ws.activeLeaf?.getViewType(), 'excalidraw');
 });
@@ -243,18 +256,18 @@ test('WorkspaceLeaf.openFile and Workspace.openFile use the same navigation flow
 
 test('renaming open files updates their leaves in place; deleting closes them', async () => {
   const vault = new TestOpfsVault({ 'a.md': 'A', 'b.md': 'B', 'dir/note.md': 'N' });
-  const { ws, app } = await makeApp(vault);
-  app.openFile('a.md');
+  const { ws } = await makeApp(vault);
+  ws.openFile('a.md');
   const aLeaf = ws.listLeaves().find((leaf) => leaf.view.state?.path === 'a.md');
   await vault.rename('a.md', 'c.md');
   assert.deepEqual(markdownPaths(ws), ['c.md']);
   assert.equal(ws.listLeaves().find((leaf) => leaf.view.state?.path === 'c.md')?.id, aLeaf?.id);
 
-  app.openFile('dir/note.md');
+  ws.openFile('dir/note.md');
   await vault.rename('dir', 'renamed');
   assert.ok(ws.listLeaves().some((leaf) => leaf.view.state?.path === 'renamed/note.md'));
 
-  app.openFile('b.md');
+  ws.openFile('b.md');
   await vault.remove('b.md');
   assert.ok(!ws.listLeaves().some((leaf) => leaf.view.state?.path === 'b.md'));
 });

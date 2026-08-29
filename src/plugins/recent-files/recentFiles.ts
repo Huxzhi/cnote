@@ -38,7 +38,7 @@ export class RecentFilesView extends ItemView {
         filenameEl.className = 'recent-files__filename'
         filenameEl.textContent = `/${basename(path)}`
         row.appendChild(filenameEl)
-        row.addEventListener('click', () => this.app.openFile(path))
+        row.addEventListener('click', () => this.app.workspace.openFile(path))
         listEl.appendChild(row)
       }
     }

@@ -116,6 +116,126 @@
   text-align: center;
 }
 
+.markdown-related-pages__link-group--contextual
+  .markdown-related-pages__link-list {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 0;
+}
+
+.markdown-related-pages__backlink {
+  min-width: 0;
+  padding: 2px 0 3px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.markdown-related-pages__backlink:last-child {
+  border-bottom: 0;
+}
+
+.markdown-related-pages__backlink-summary {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 2px;
+  color: var(--color-text);
+  cursor: pointer;
+  list-style: none;
+}
+
+.markdown-related-pages__backlink-summary::-webkit-details-marker {
+  display: none;
+}
+
+.markdown-related-pages__backlink-summary::before {
+  content: '›';
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+  font-size: 15px;
+  line-height: 1;
+  transition: transform 120ms ease;
+}
+
+.markdown-related-pages__backlink[open]
+  > .markdown-related-pages__backlink-summary::before {
+  transform: rotate(90deg);
+}
+
+.markdown-related-pages__backlink-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.markdown-related-pages__backlink-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--color-surface-raised);
+  color: var(--color-text-muted);
+  font-size: 10px;
+  text-align: center;
+}
+
+.markdown-related-pages__backlink-contexts {
+  display: grid;
+  min-width: 0;
+  gap: 0;
+  padding: 0 2px 2px 21px;
+}
+
+.markdown-related-pages__backlink-context {
+  min-width: 0;
+  overflow: hidden;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.markdown-related-pages__backlink-context:hover,
+.markdown-related-pages__backlink-context:focus-visible {
+  outline: none;
+  color: var(--color-text);
+}
+
+.markdown-related-pages__backlink-context .cm-line {
+  min-height: 1.25em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.markdown-related-pages__backlink-context .cm-content {
+  line-height: 1.25;
+}
+
+/* CM6 only supplies Markdown parsing/decorations here; this is not an editor. */
+.markdown-context-preview .cm-editor,
+.markdown-context-preview .cm-editor .cm-scroller {
+  min-height: 0;
+  height: auto;
+  background: transparent;
+}
+
+.markdown-context-preview .cm-editor .cm-scroller {
+  overflow: hidden;
+}
+
+.markdown-context-preview .cm-editor .cm-content {
+  width: auto;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  font-family: inherit;
+  font-size: inherit;
+}
+
 .markdown-related-pages__tag-columns {
   display: flex;
   flex-direction: column;
@@ -924,6 +1044,10 @@ button.calendar-view__day-item:hover {
   background: var(--color-surface-raised);
 }
 
+.backlinks-view__source + .backlinks-view__source {
+  margin-top: 4px;
+}
+
 .backlinks-view__name {
   min-width: 0;
   flex: 1;
@@ -940,6 +1064,28 @@ button.calendar-view__day-item:hover {
   color: var(--color-text-muted);
   text-align: center;
   font-size: 11px;
+}
+
+.backlinks-view__contexts {
+  display: grid;
+  gap: 4px;
+  padding: 0 8px 4px 20px;
+}
+
+.backlinks-view__context {
+  min-width: 0;
+  padding: 5px 7px;
+  border-left: 2px solid var(--color-border-subtle);
+  border-radius: 0 5px 5px 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.backlinks-view__context:hover,
+.backlinks-view__context:focus-visible {
+  background: var(--color-surface-raised);
+  outline: none;
 }
 
 .backlinks-view--empty .backlinks-view__message {

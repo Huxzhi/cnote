@@ -5,6 +5,8 @@ import { PluginManager } from '../src/plugins/plugins.ts';
 import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.ts';
 import { TestOpfsVault } from './support/opfs.ts';
 import { Workspace } from '../src/workspace/workspace.ts';
+import { parseMarkdown } from '../src/lib/cm6/parseMarkdown.ts';
+import { parseFrontmatter } from '../src/metadata/parseFrontmatter.ts';
 
 class MemoryStorage {
   store = new Map();
@@ -65,6 +67,37 @@ test('metadata cache parses markdown through the independent parser', async () =
   await vault.write('node_modules/pkg/new.md', '# new dependency');
   await app.metadataCache.whenIdle();
   assert.equal(app.metadataCache.get('node_modules/pkg/new.md'), null);
+});
+
+test('editor saves hand parsed metadata to the modify event without rereading Markdown', async () => {
+  const vault = new CountingOpfsVault({
+    'Note.md': '# Before',
+    'Target.md': '# Target',
+  });
+  const { app } = await loadMetadataCache(vault);
+  const content = [
+    '---',
+    'aliases: [Editor alias]',
+    '---',
+    '',
+    '#tag [[Target]]',
+    '- [ ] task',
+  ].join('\n');
+  const parsed = parseMarkdown(content);
+  vault.markdownReads = 0;
+
+  await app.metadataCache.writeEditorFile('Note.md', content, {
+    frontmatter: parseFrontmatter(content).frontmatter,
+    links: parsed.outLinks,
+    tags: parsed.inlineTags,
+    lists: parsed.lists,
+  });
+
+  assert.equal(vault.markdownReads, 0);
+  assert.deepEqual(app.metadataCache.get('Note.md')?.aliases, ['Editor alias']);
+  assert.deepEqual(app.metadataCache.get('Note.md')?.tags, ['tag']);
+  assert.equal(app.metadataCache.getResolvedLinks('Note.md').get('Target.md'), 1);
+  assert.equal(app.metadataCache.get('Note.md')?.lists[0]?.kind, 'task');
 });
 
 test('unchanged metadata verification does not broadcast resolved again', async () => {
@@ -212,7 +245,7 @@ test('metadata cache reuses content metadata after a file rename', async () => {
 
 test('metadata cache builds and incrementally updates backlinks', async () => {
   const { app, vault } = await makeMetadataApp({
-    'A.md': '[[B]] and [[B|again]] and [[Missing]]',
+    'A.md': 'before\n[[B]] and [[B|again]] and [[Missing]]\nafter',
     'B.md': '# B',
   });
 
@@ -220,6 +253,15 @@ test('metadata cache builds and incrementally updates backlinks', async () => {
   assert.equal(
     app.metadataCache.getBacklinksForFile('B.md').sources.get('A.md')?.length,
     2,
+  );
+  assert.deepEqual(
+    app.metadataCache.getBacklinksForFile('B.md').sources.get('A.md')?.[0]
+      .context,
+    {
+      before: 'before',
+      line: '[[B]] and [[B|again]] and [[Missing]]',
+      after: 'after',
+    },
   );
   assert.deepEqual([...app.metadataCache.getUnresolvedLinks('Missing')], ['A.md']);
 

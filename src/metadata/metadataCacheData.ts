@@ -137,8 +137,16 @@ function isWikiLinkInfo(value: unknown): value is WikiLinkInfo {
     (value.anchor === undefined || typeof value.anchor === 'string') &&
     isStringArray(value.headingPath) &&
     isStringArray(value.lineTags) &&
+    isWikiLinkContext(value.context) &&
     Number.isInteger(value.from) &&
     Number.isInteger(value.to)
+}
+
+function isWikiLinkContext(value: unknown): boolean {
+  return isRecord(value) &&
+    (value.before === null || typeof value.before === 'string') &&
+    typeof value.line === 'string' &&
+    (value.after === null || typeof value.after === 'string')
 }
 
 function isListItem(value: unknown): value is ListItem {

@@ -1,5 +1,6 @@
 import { Annotation, type EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
+import { parseDocument } from 'yaml'
 import { formatTimestamp } from '../../../../metadata/parseFrontmatter.ts'
 import { dateFromFilePrefix } from '../../../../metadata/fileDate.ts'
 import { frontmatterStateField } from '../../../../lib/cm6/frontmatterState.ts'
@@ -32,6 +33,21 @@ export function managedFrontmatterChanges(
     }]
   }
 
+  const bodyFrom = skipBlankLines(state, frontmatter.range.blockTo)
+  const document = parseDocument(frontmatter.yaml)
+  if (document.errors.length === 0) {
+    if (!document.has('created')) document.set('created', timestamp)
+    document.set('updated', timestamp)
+    if (dated) document.set('dated', dated)
+    const yaml = document.toString({ lineWidth: 0 }).trimEnd()
+    const separator = bodyFrom < state.doc.length ? '\n\n' : '\n'
+    return [{
+      from: frontmatter.range.blockFrom,
+      to: bodyFrom,
+      insert: `---\n${yaml}\n---${separator}`,
+    }]
+  }
+
   const changes: ManagedChange[] = []
   const additions: string[] = []
   const update = (key: string, value: string) => {
@@ -50,7 +66,19 @@ export function managedFrontmatterChanges(
       insert: `${additions.join('\n')}\n`,
     })
   }
+  changes.push({
+    from: frontmatter.range.blockTo,
+    to: bodyFrom,
+    insert: bodyFrom < state.doc.length ? '\n' : '',
+  })
   return changes.sort((left, right) => left.from - right.from)
+}
+
+function skipBlankLines(state: EditorState, from: number): number {
+  let offset = from
+  while (offset < state.doc.length && state.doc.sliceString(offset, offset + 1) === '\n')
+    offset++
+  return offset
 }
 
 export function applyManagedFrontmatter(

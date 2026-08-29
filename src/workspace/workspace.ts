@@ -362,6 +362,15 @@ export class Workspace extends Events<WorkspaceEvents> {
   ): Promise<WorkspaceLeaf> {
     const type = this.getFileViewType(path)
     const title = basename(path)
+    const existing = this.listLeaves().find(
+      (candidate) => filePathFromState(candidate.view.state) === path,
+    )
+    if (existing) {
+      const leaf = this.getOrCreateRuntimeLeaf(existing.id)!
+      this.setActiveLeaf(existing.id)
+      this.trigger('file-open', path, leaf)
+      return leaf
+    }
     let leaf: WorkspaceLeaf
     if (target instanceof WorkspaceLeaf) {
       leaf = target

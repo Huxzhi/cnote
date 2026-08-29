@@ -101,6 +101,19 @@ export interface MetadataCacheOptions {
   archivePath?: string
 }
 
+export interface EditorMetadataSnapshot {
+  frontmatter: Record<string, unknown>
+  links: WikiLinkInfo[]
+  tags: string[]
+  lists: ListItem[]
+}
+
+interface PreparedEditorMetadata {
+  token: symbol
+  size: number
+  metadata: StoredContentMetadata
+}
+
 export const DEFAULT_METADATA_CACHE_PATH = '.cnote/metadataCache'
 const CACHE_SAVE_DELAY = 15_000
 const CACHE_SAVE_MIN_INTERVAL = 30_000
@@ -132,6 +145,10 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private cacheSaveTimer: ReturnType<typeof setTimeout> | null = null
   private lastCacheSaveAt = 0
   private updateQueue: Promise<void> = Promise.resolve()
+  private readonly preparedEditorMetadata = new Map<
+    string,
+    PreparedEditorMetadata
+  >()
   private updateGeneration = 0
   private scanVersion = 0
   private disposed = false
@@ -185,6 +202,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (this.cacheSaveTimer !== null) clearTimeout(this.cacheSaveTimer)
     this.cacheSaveTimer = null
     this.unsubscribeVaultEvents()
+    this.preparedEditorMetadata.clear()
     this.clearArchiveState()
     this.lastCacheSaveAt = 0
     this.clear()
@@ -295,6 +313,40 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     await this.vault.whenReady()
     await this.loadCache()
     await this.enqueueUpdate(() => this.refreshPath(path))
+  }
+
+  /**
+   * Writes an editor snapshot while making its already-parsed metadata
+   * available to the Vault modify handler. The normal event path remains the
+   * single place that commits path metadata and rebuilds derived links.
+   */
+  async writeEditorFile(
+    path: string,
+    content: string,
+    snapshot: EditorMetadataSnapshot,
+  ): Promise<void> {
+    const token = Symbol(path)
+    const contentHash = await hashText(content)
+    const prepared: PreparedEditorMetadata = {
+      token,
+      size: new TextEncoder().encode(content).byteLength,
+      metadata: {
+        contentHash,
+        frontmatter: snapshot.frontmatter,
+        aliases: extractAliases(snapshot.frontmatter.aliases),
+        links: snapshot.links,
+        tags: snapshot.tags,
+        lists: snapshot.lists,
+      },
+    }
+    this.preparedEditorMetadata.set(path, prepared)
+    try {
+      await this.vault.write(path, content)
+      await this.updateQueue
+    } finally {
+      if (this.preparedEditorMetadata.get(path)?.token === token)
+        this.preparedEditorMetadata.delete(path)
+    }
   }
 
   async rebuild(): Promise<void> {
@@ -490,9 +542,13 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     const file = this.buildCachedFile(path, stat)
     const previous = this.files.get(path)
     const markdownPath = isMarkdownPath(path)
+    const prepared = markdownPath
+      ? this.preparedEditorMetadata.get(path)
+      : undefined
     const cachedHash = this.contentHashForStat(path, stat)
-    if (cachedHash) file.contentHash = cachedHash
+    if (cachedHash && !prepared) file.contentHash = cachedHash
     if (
+      !prepared &&
       previous?.mtime === file.mtime &&
       previous.size === file.size &&
       previous.sourceRevision === file.sourceRevision &&
@@ -506,6 +562,22 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
     if (!markdownPath) {
       this.commitPathMetadata(file)
+      return true
+    }
+
+    if (prepared?.size === file.size) {
+      this.preparedEditorMetadata.delete(path)
+      file.contentHash = prepared.metadata.contentHash
+      const metadata = this.contents.get(file.contentHash) ?? prepared.metadata
+      this.contents.set(file.contentHash, metadata)
+      if (
+        previous?.contentHash === file.contentHash &&
+        this.pathMetadata.has(path)
+      ) {
+        this.files.set(path, file)
+        return true
+      }
+      this.commitPathMetadata(file, metadata)
       return true
     }
 

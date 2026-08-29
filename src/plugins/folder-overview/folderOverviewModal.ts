@@ -350,6 +350,6 @@ export class FolderOverviewModal extends Modal {
 
   private openFile(path: string): void {
     this.close()
-    this.app.openFile(path)
+    this.app.workspace.openFile(path)
   }
 }

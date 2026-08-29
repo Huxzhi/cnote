@@ -286,19 +286,19 @@ export class CalendarView extends ItemView {
           '当天提醒事项',
           dayContent.reminders,
           '当天没有提醒事项。',
-          (path) => this.app.openFile(path),
+          (path) => this.app.workspace.openFile(path),
         ),
         createDaySection(
           '外部日程',
           dayContent.externalEvents,
           '当天没有外部日程。',
-          (path) => this.app.openFile(path),
+          (path) => this.app.workspace.openFile(path),
         ),
         createDaySection(
           '关联笔记',
           dayContent.files,
           '当天没有关联笔记。',
-          (path) => this.app.openFile(path),
+          (path) => this.app.workspace.openFile(path),
         ),
       )
       this.contentEl.append(header, switcher, dayView)
@@ -332,7 +332,9 @@ export class CalendarView extends ItemView {
         const target = dateFiles[0]
         number.setAttribute('type', 'button')
         number.title = dateFiles.map((file) => file.path).join('\n')
-        number.addEventListener('click', () => this.app.openFile(target.path!))
+        number.addEventListener('click', () =>
+          this.app.workspace.openFile(target.path!),
+        )
       } else if (dailyNotes) {
         number.setAttribute('type', 'button')
         number.title = `打开或创建 ${day.key} 的日记`
@@ -359,7 +361,9 @@ export class CalendarView extends ItemView {
         item.textContent = entry.text
         item.title = entry.details ?? (entry.line === undefined ? entry.path ?? '' : `${entry.path}:${entry.line + 1}`)
         if (entry.path)
-          item.addEventListener('click', () => this.app.openFile(entry.path!))
+          item.addEventListener('click', () =>
+            this.app.workspace.openFile(entry.path!),
+          )
         cell.appendChild(item)
       }
       grid.appendChild(cell)

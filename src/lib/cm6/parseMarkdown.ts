@@ -52,8 +52,25 @@ function splitWikiTarget(raw: string): { base: string; anchor?: string } {
   const anchor = raw.slice(i + 1)
   return anchor ? { base, anchor } : { base }
 }
+
+function linkContext(
+  state: EditorState,
+  offset: number,
+): WikiLinkInfo['context'] {
+  const current = state.doc.lineAt(offset)
+  return {
+    before: current.number > 1
+      ? state.doc.line(current.number - 1).text
+      : null,
+    line: current.text,
+    after: current.number < state.doc.lines
+      ? state.doc.line(current.number + 1).text
+      : null,
+  }
+}
+
 function extractResult(state: EditorState): ParseResult {
-  const tagMatches = state.field(inlineTagsField)
+  const tagMatches = state.field(inlineTagsField, false) ?? []
   const lineOfTag = new Map<number, string[]>()
   for (const t of tagMatches) {
     const ln = state.doc.lineAt(t.from).number
@@ -62,8 +79,8 @@ function extractResult(state: EditorState): ParseResult {
     lineOfTag.set(ln, arr)
   }
 
-  const outLinks: WikiLinkInfo[] = state
-    .field(outLinksField)
+  const outLinks: WikiLinkInfo[] = (state
+    .field(outLinksField, false) ?? [])
     .filter((l) => l.type === 'wiki')
     .map((l) => {
       const { base, anchor } = splitWikiTarget(l.target)
@@ -75,6 +92,7 @@ function extractResult(state: EditorState): ParseResult {
         anchor,
         headingPath: l.headingPath ?? [],
         lineTags: lineOfTag.get(ln) ?? [],
+        context: linkContext(state, l.from ?? 0),
         from: l.from ?? 0,
         to: l.to ?? 0,
       }
@@ -82,8 +100,8 @@ function extractResult(state: EditorState): ParseResult {
 
   return {
     outLinks,
-    inlineTags: state.field(inlineTagsField).map((m) => m.tag),
-    lists: state.field(listsField),
+    inlineTags: tagMatches.map((match) => match.tag),
+    lists: state.field(listsField, false) ?? [],
   }
 }
 

@@ -103,7 +103,7 @@ export class DailyNotesPlugin extends Plugin {
   }
 
   async openDailyNote(date: string | Date): Promise<void> {
-    this.app.openFile(await this.createDailyNote(date))
+    this.app.workspace.openFile(await this.createDailyNote(date))
   }
 
   getSettings(): Readonly<DailyNotesData> {

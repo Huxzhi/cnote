@@ -67,6 +67,30 @@ test('managed frontmatter changes create a block in an unadorned document', () =
   assert.equal(next.selection.main.head, next.doc.length)
 })
 
+test('managed frontmatter save formats YAML and keeps one blank line before body', () => {
+  const state = stateWithFrontmatter(
+    '---\ntitle:   Note\ntags:\n - one\nupdated: old\n---\n\n\nBody',
+  )
+  const next = state.update({
+    changes: managedFrontmatterChanges(state, 'Note.md', now),
+  }).state.doc.toString()
+
+  assert.equal(
+    next,
+    [
+      '---',
+      'title: Note',
+      'tags:',
+      '  - one',
+      'updated: 2026-07-19T16:30',
+      'created: 2026-07-19T16:30',
+      '---',
+      '',
+      'Body',
+    ].join('\n'),
+  )
+})
+
 test('date prefixes accept dashed and compact forms and reject invalid dates', () => {
   assert.equal(dateFromFilePrefix('2026-07-20 daily.md'), '2026-07-20')
   assert.equal(dateFromFilePrefix('folder/20260720.md'), '2026-07-20')

@@ -40,6 +40,14 @@ interface FolderElements {
   rendered: boolean
 }
 
+export function displayFileTreeName(
+  entry: Pick<VaultEntry, 'kind' | 'name'>,
+): string {
+  return entry.kind === 'file' && entry.name.length > 3
+    ? entry.name.replace(/\.md$/i, '')
+    : entry.name
+}
+
 function icon(node: IconNode): SVGElement {
   const el = createLucideElement(node)
   el.setAttribute('width', '14')
@@ -359,7 +367,7 @@ export class FileTreeView extends ItemView {
 
       const name = document.createElement('span')
       name.className = 'file-tree__name'
-      name.textContent = entry.name
+      name.textContent = displayFileTreeName(entry)
       row.appendChild(name)
 
       row.addEventListener('click', () => {
@@ -367,7 +375,7 @@ export class FileTreeView extends ItemView {
         if (entry.kind === 'folder') {
           toggleFolder(entry.path)
         } else {
-          app.openFile(entry.path)
+          app.workspace.openFile(entry.path)
         }
       })
       row.addEventListener('contextmenu', (event) => {

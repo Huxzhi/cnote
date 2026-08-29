@@ -33,6 +33,14 @@ export interface WikiLinkInfo {
   anchor?: string
   headingPath: string[]
   lineTags: string[]
+  context: WikiLinkContext
   from: number
   to: number
+}
+
+/** Source lines captured when an outlink is parsed. */
+export interface WikiLinkContext {
+  before: string | null
+  line: string
+  after: string | null
 }

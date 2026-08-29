@@ -17,7 +17,10 @@ import { frontmatterStateField } from '../../../lib/cm6/frontmatterState.ts'
 import { headingsField } from '../../../lib/cm6/headingsField.ts'
 import { createLivePreviewExtension } from './cm6/livePreviewExtension.ts'
 import { outLinksField } from '../../../lib/cm6/outLinksField.ts'
-import { editorMarkdownSyntaxExtension } from '../../../lib/cm6/parseMarkdown.ts'
+import {
+  editorMarkdownSyntaxExtension,
+  parseFromState,
+} from '../../../lib/cm6/parseMarkdown.ts'
 import { createFileDropExtension } from './cm6/fileDropExtension.ts'
 import { editorKeymap } from './cm6/markdownShortcuts.ts'
 import {
@@ -55,6 +58,8 @@ export class MarkdownView extends TextFileView {
   private readonly fileTitle: MarkdownFileTitle
   private mainExtensionContext: MarkdownEditorExtensionContext | null = null
   private renderedMode: 'view' | 'edit' | null = null
+  private disposeRelatedPages: () => void = () => {}
+  private readonly collapsedBacklinkSources = new Set<string>()
 
   constructor(
     leaf: WorkspaceLeaf,
@@ -140,6 +145,18 @@ export class MarkdownView extends TextFileView {
 
   protected override beforeSave(file: string): void {
     if (this.cm) applyManagedFrontmatter(this.cm, file)
+  }
+
+  protected override writeFile(file: string, content: string): Promise<void> {
+    if (!this.cm || this.cm.state.doc.toString() !== content)
+      return super.writeFile(file, content)
+    const parsed = parseFromState(this.cm.state)
+    return this.app.metadataCache.writeEditorFile(file, content, {
+      frontmatter: this.cm.state.field(frontmatterStateField).fields,
+      links: parsed.outLinks,
+      tags: parsed.inlineTags,
+      lists: parsed.lists,
+    })
   }
 
   protected override onFilePathChanged(file: string | null): void {
@@ -323,6 +340,8 @@ export class MarkdownView extends TextFileView {
     this.unwatchMetadata.forEach((unwatch) => unwatch())
     this.unwatchExtensions()
     this.fileTitle.destroy()
+    this.disposeRelatedPages()
+    this.disposeRelatedPages = () => {}
     super.onClose()
     this.destroyEditor()
     this.relatedPagesEl.replaceChildren()
@@ -338,12 +357,14 @@ export class MarkdownView extends TextFileView {
   }
 
   private renderRelatedPages(): void {
+    this.disposeRelatedPages()
+    this.disposeRelatedPages = () => {}
     if (this.isEmbedded()) {
       this.relatedPagesEl.replaceChildren()
       this.relatedPagesEl.hidden = true
       return
     }
-    renderMarkdownRelatedPages(this.relatedPagesEl, {
+    this.disposeRelatedPages = renderMarkdownRelatedPages(this.relatedPagesEl, {
       getPath: () => this.file,
       getOptions: () => this.relatedOptions,
       getForwardLinks: (path) =>
@@ -351,6 +372,13 @@ export class MarkdownView extends TextFileView {
       getBacklinks: (path) =>
         this.app.metadataCache.getBacklinksForFile(path).sources,
       getMarkdownFiles: () => this.app.metadataCache.values(),
+      isBacklinkCollapsed: (path) =>
+        this.collapsedBacklinkSources.has(path),
+      setBacklinkCollapsed: (path, collapsed) => {
+        if (collapsed) this.collapsedBacklinkSources.add(path)
+        else this.collapsedBacklinkSources.delete(path)
+      },
+      resolveLink: (target) => this.app.metadataCache.resolveLink(target),
       openFile: async (path) => {
         await this.app.workspace.openFile(path)
       },

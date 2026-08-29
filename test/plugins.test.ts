@@ -259,12 +259,17 @@ test('disposeAll unloads active plugins without touching persisted enabled-state
 
 test('independent markdown parser extracts links, tags, and structured lists', () => {
   const parsed = parseMarkdown(
-    '# 标题\n\n#tag [[Note#Part|显示名]]\n- [ ] task',
+    '# 标题\n上一行\n#tag [[Note#Part|显示名]]\n下一行\n- [ ] task',
   )
   assert.deepEqual(parsed.inlineTags, ['tag'])
   assert.equal(parsed.outLinks[0].target, 'Note.md')
   assert.equal(parsed.outLinks[0].anchor, 'Part')
   assert.equal(parsed.outLinks[0].alias, '显示名')
+  assert.deepEqual(parsed.outLinks[0].context, {
+    before: '上一行',
+    line: '#tag [[Note#Part|显示名]]',
+    after: '下一行',
+  })
   assert.equal(parsed.lists[0].kind, 'task')
   assert.equal(parsed.lists[0].heading, '标题')
 

@@ -51,10 +51,8 @@ import {
 } from './vault/config.ts'
 import { Vault } from './vault/vault.ts'
 import { mountWorkspace } from './workspace/layout.ts'
-import type { WorkspaceLeaf } from './workspace/runtime.ts'
 import {
   createWorkspace,
-  type FileOpenTarget,
   Workspace,
 } from './workspace/workspace.ts'
 
@@ -354,14 +352,6 @@ export class App extends Events<AppEvents> {
   close(): Promise<void> {
     this.closePromise ??= this.closeApp()
     return this.closePromise
-  }
-
-  /** 文件路径打开门面；具体 Leaf 选择和页面导航统一交给 Workspace。 */
-  openFile(
-    path: string,
-    target: FileOpenTarget = false,
-  ): Promise<WorkspaceLeaf> {
-    return this.workspace.openFile(path, target)
   }
 
   /** 单例视图 tab 的去重打开（设置页等） */

@@ -17,6 +17,10 @@ export abstract class TextFileView extends EditableFileView {
 
   protected beforeSave(_file: string): void {}
 
+  protected writeFile(file: string, content: string): Promise<void> {
+    return this.app.vault.write(file, content)
+  }
+
   protected requestSave(delay = 1500): void {
     this.dirty = true
     this.changeVersion++
@@ -84,7 +88,7 @@ export abstract class TextFileView extends EditableFileView {
         this.showSaveError(`保存失败：文件不存在 ${file}`)
         return
       }
-      await vault.write(file, content)
+      await this.writeFile(file, content)
       // 保存期间可能继续输入；仅在内容没有继续变化时标记为干净。
       if (version === this.changeVersion) {
         this.dirty = false

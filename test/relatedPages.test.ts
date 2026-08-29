@@ -8,6 +8,7 @@ import {
   readMarkdownRelatedOptions,
   withMarkdownRelatedOption,
 } from '../src/plugins/core/editor/relatedPages.ts'
+import { contextDocument } from '../src/plugins/core/editor/cm6/markdownContextPreview.ts'
 import { Workspace } from '../src/workspace/workspace.ts'
 
 class MemoryStorage {
@@ -24,6 +25,24 @@ const defaults = {
   showBacklinksAtBottom: true,
   showSameTagFilesAtBottom: false,
 }
+
+test('CM6 backlink context keeps adjacent lines and identifies the current line', () => {
+  assert.deepEqual(
+    contextDocument({
+      before: '- previous',
+      line: '- [ ] **current**',
+      after: 'next',
+    }),
+    {
+      doc: '- previous\n- [ ] **current**\nnext',
+      currentFrom: 11,
+    },
+  )
+  assert.deepEqual(
+    contextDocument({ before: null, line: '**first**', after: 'next' }),
+    { doc: '**first**\nnext', currentFrom: 0 },
+  )
+})
 
 test('Markdown related options use defaults and preserve leaf overrides', () => {
   assert.deepEqual(readMarkdownRelatedOptions({ path: 'a.md' }, defaults), defaults)
@@ -52,16 +71,17 @@ test('Markdown related options use defaults and preserve leaf overrides', () => 
 })
 
 test('backlinks are sorted and retain the reference count', () => {
+  const context = (line: string) => ({ before: null, line, after: null })
   assert.deepEqual(
     collectBacklinkPages(
       new Map([
-        ['z.md', [{}, {}]],
-        ['a.md', [{}]],
+        ['z.md', [{ context: context('z1') }, { context: context('z2') }]],
+        ['a.md', [{ context: context('a') }]],
       ]),
     ),
     [
-      { path: 'a.md', count: 1 },
-      { path: 'z.md', count: 2 },
+      { path: 'a.md', count: 1, contexts: [context('a')] },
+      { path: 'z.md', count: 2, contexts: [context('z1'), context('z2')] },
     ],
   )
 })
