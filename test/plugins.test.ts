@@ -7,6 +7,7 @@ import { parseMarkdown } from '../src/lib/cm6/parseMarkdown.ts'
 import { BacklinksPlugin } from '../src/plugins/core/backlinks/backlinks.ts'
 import { BasesPlugin } from '../src/plugins/core/bases/bases.ts'
 import { CanvasPlugin } from '../src/plugins/core/canvas/canvas.ts'
+import { RecallPlugin } from '../src/plugins/core/recall/recall.ts'
 import { addExcalidrawCreateMenuItem } from '../src/plugins/excalidraw/excalidrawPlugin.ts'
 import { GlobalGraphPlugin } from '../src/plugins/global-graph/globalGraphPlugin.ts'
 import { buildTagTree, TagsPlugin } from '../src/plugins/core/tags/tags.ts'
@@ -406,6 +407,59 @@ test('tags plugin builds nested tag counts and registers a right sidebar view', 
     () => editor.registerExtension('tags:inline-tags', () => []),
     /already registered/,
   )
+  manager.disposeAll()
+})
+
+test('Recall registers a CM6 extension and toggles Markdown leaf state', async () => {
+  const { app, ws } = await makeApp()
+  const manager = new PluginManager(
+    app,
+    new MemoryStorage(),
+    [],
+    [MarkdownEditorPlugin, RecallPlugin],
+  )
+  await manager.loadInitial()
+  const leafId = ws.createLeaf({
+    type: 'markdown',
+    title: 'Note.md',
+    state: { path: 'Note.md', mode: 'edit', embedded: false },
+  })
+  ws.setActiveLeaf(leafId)
+
+  assert.equal(
+    app.commands.executeCommandById('recall:toggle-mode'),
+    true,
+  )
+  assert.equal(ws.getLeafById(leafId).view.state.recall, true)
+  assert.equal(ws.getLeafById(leafId).view.state.mode, 'view')
+  assert.equal(
+    app.commands.executeCommandById('recall:toggle-mode'),
+    true,
+  )
+  assert.equal('recall' in ws.getLeafById(leafId).view.state, false)
+  assert.equal(ws.getLeafById(leafId).view.state.mode, 'view')
+
+  const modeMenuTitles: string[] = []
+  ws.buildTabModeMenu({
+    addItem(configure) {
+      const item = {
+        setTitle(title) {
+          modeMenuTitles.push(title)
+          return this
+        },
+        setChecked() {
+          return this
+        },
+        onClick() {
+          return this
+        },
+      }
+      configure(item)
+      return this
+    },
+  }, leafId)
+  assert.deepEqual(modeMenuTitles, ['回忆模式'])
+
   manager.disposeAll()
 })
 

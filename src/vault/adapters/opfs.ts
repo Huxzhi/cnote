@@ -1,7 +1,12 @@
 import {
+  type PendingFileChange,
   readOperationIntents,
+  readPendingFileChanges,
+  readRemoteFileCatalog,
+  recordPendingArchiveChange,
   recordPendingFileChange,
   removeOperationIntent,
+  writeRemoteFileCatalog,
   writeOperationIntent,
 } from './opfsState.ts'
 import {
@@ -16,6 +21,7 @@ import {
   type VaultCapabilities,
   type VaultDirectoryBatch,
   type VaultEntry,
+  type VaultMutationOptions,
   type VaultScanOptions,
 } from './VaultAdapter.ts'
 import {
@@ -44,7 +50,7 @@ type OpfsOperationIntent =
       type: 'write'
       path: string
       stagePath: string
-      trackLocalChange: boolean
+      mutation: StoredMutation
     }
   | {
       operationId: string
@@ -56,6 +62,7 @@ type OpfsOperationIntent =
       type: 'remove'
       path: string
       filePaths: string[]
+      mutation: StoredMutation
     }
   | {
       operationId: string
@@ -63,7 +70,13 @@ type OpfsOperationIntent =
       oldPath: string
       newPath: string
       movedFiles: string[]
+      mutation: StoredMutation
     }
+
+type StoredMutation = {
+  origin: NonNullable<VaultMutationOptions['origin']>
+  archiveChange?: NonNullable<VaultMutationOptions['archiveChange']>
+}
 
 export interface ManagedStorageStatus {
   available: boolean
@@ -86,6 +99,8 @@ export class OpfsVault extends VaultAdapter {
   private readonly rootHandle: FileSystemDirectoryHandle
   private remoteSource: RemoteFileSource | null = null
   private readonly remoteFiles = new Map<string, RemoteFileEntry>()
+  private readonly pendingFiles = new Map<string, PendingFileChange>()
+  private remoteProviderId: string | null = null
 
   constructor(
     rootHandle: FileSystemDirectoryHandle,
@@ -108,7 +123,8 @@ export class OpfsVault extends VaultAdapter {
       return
     }
     this.remoteSource = source
-    this.remoteFiles.clear()
+    if (source && this.remoteProviderId && source.id !== this.remoteProviderId)
+      this.remoteFiles.clear()
   }
 
   getRemoteSource(): RemoteFileSource | null {
@@ -134,7 +150,24 @@ export class OpfsVault extends VaultAdapter {
     }
     this.remoteFiles.clear()
     for (const [path, entry] of next) this.remoteFiles.set(path, entry)
+    this.remoteProviderId = source.id
+    await writeRemoteFileCatalog(this.cacheKey, source.id, entries)
+    this.trigger('rescan')
     return [...this.remoteFiles.values()]
+  }
+
+  /** Restores the sparse working tree before a remote provider is available. */
+  async restoreDeviceState(): Promise<void> {
+    const [catalog, pending] = await Promise.all([
+      readRemoteFileCatalog(this.cacheKey),
+      readPendingFileChanges(this.cacheKey),
+    ])
+    this.remoteFiles.clear()
+    this.remoteProviderId = catalog?.providerId ?? null
+    for (const entry of catalog?.entries ?? [])
+      this.remoteFiles.set(entry.path, { ...entry })
+    this.pendingFiles.clear()
+    for (const entry of pending) this.pendingFiles.set(entry.path, entry)
   }
 
   /** Downloads one known remote file without recording it as a local edit. */
@@ -143,14 +176,15 @@ export class OpfsVault extends VaultAdapter {
     if (!source) throw new Error('OPFS Vault 尚未配置远程文件源')
     const entry = this.remoteFiles.get(path)
     if (!entry) throw new Error(`远程文件列表中不存在：${path}`)
+    if (this.isRemoved(path)) throw new Error(`文件已在本地删除：${path}`)
     const content = await source.readFile(path)
     if (entry.size > 0 && content.byteLength !== entry.size)
       throw new Error(`远程文件大小在下载期间发生变化：${path}`)
     await this.writeContent(path, content, {
       createParents: true,
-      trackLocalChange: false,
+      mutation: { origin: 'remote-download' },
     })
-    const written = await this.stat(path)
+    const written = await this.localStat(path)
     if (written?.kind !== 'file')
       throw new Error(`远程文件没有正确写入：${path}`)
     return written
@@ -171,22 +205,14 @@ export class OpfsVault extends VaultAdapter {
   }
 
   async list(dirPath: string): Promise<VaultEntry[]> {
-    const dir = await this.dirHandle(dirPath)
-    const folders: VaultEntry[] = []
-    const files: VaultEntry[] = []
-    for await (const [name, handle] of dir.entries()) {
-      const entry: VaultEntry = {
-        name,
-        path: joinPath(dirPath, name),
-        kind: handle.kind === 'directory' ? 'folder' : 'file',
-      }
-      ;(entry.kind === 'folder' ? folders : files).push(entry)
-    }
-    const byName = (left: VaultEntry, right: VaultEntry) =>
-      left.name.localeCompare(right.name)
-    folders.sort(byName)
-    files.sort(byName)
-    return [...folders, ...files]
+    const directory = await this.stat(dirPath)
+    if (!directory || directory.kind !== 'folder')
+      throw new Error(`目录不存在: "${dirPath}"`)
+    const entries = (await this.scanAll()).flatMap((batch) => batch.entries)
+    return entries
+      .filter((entry) => dirname(entry.path) === dirPath)
+      .map(({ name, path, kind }) => ({ name, path, kind }))
+      .sort(compareEntries)
   }
 
   async scanAll(
@@ -254,35 +280,161 @@ export class OpfsVault extends VaultAdapter {
         })
         const batch = { dir: result.dir, entries: scanned }
         batches.push(batch)
-        options.onDirectory?.(batch)
       }
       directories = nextDirectories
     }
-    return batches
+    return this.mergeRemoteBatches(batches, options)
+  }
+
+  private mergeRemoteBatches(
+    localBatches: readonly VaultDirectoryBatch[],
+    options: VaultScanOptions,
+  ): VaultDirectoryBatch[] {
+    const entries = new Map<string, ScannedVaultEntry>()
+    for (const entry of localBatches.flatMap((batch) => batch.entries))
+      entries.set(entry.path, entry)
+
+    const addRemoteFolder = (path: string) => {
+      if (!path || entries.has(path) || this.isRemoved(path)) return
+      const entry: VaultEntry = {
+        name: basename(path),
+        path,
+        kind: 'folder',
+      }
+      if (options.include?.(entry) === false) return
+      addRemoteFolder(dirname(path))
+      entries.set(path, {
+        ...entry,
+        stat: {
+          kind: 'folder',
+          mtime: 0,
+          size: 0,
+          availability: 'remote',
+        },
+      })
+    }
+
+    for (const remote of this.remoteFiles.values()) {
+      if (this.isRemoved(remote.path) || entries.has(remote.path)) continue
+      const entry: VaultEntry = {
+        name: basename(remote.path),
+        path: remote.path,
+        kind: 'file',
+      }
+      if (options.include?.(entry) === false) continue
+      addRemoteFolder(dirname(remote.path))
+      entries.set(remote.path, {
+        ...entry,
+        stat: {
+          kind: 'file',
+          mtime: 0,
+          size: remote.size,
+          sourceRevision: remote.revision,
+          availability: 'remote',
+        },
+      })
+    }
+
+    const byDirectory = new Map<string, ScannedVaultEntry[]>()
+    for (const entry of entries.values()) {
+      const dir = dirname(entry.path)
+      const values = byDirectory.get(dir) ?? []
+      values.push(entry)
+      byDirectory.set(dir, values)
+    }
+    const directories = new Set<string>([''])
+    for (const entry of entries.values()) {
+      if (entry.kind === 'folder') directories.add(entry.path)
+    }
+    return [...directories]
+      .sort((left, right) =>
+        splitPath(left).length - splitPath(right).length ||
+        left.localeCompare(right))
+      .map((dir) => {
+        const batch = {
+          dir,
+          entries: (byDirectory.get(dir) ?? []).sort(compareScannedEntries),
+        }
+        options.onDirectory?.(batch)
+        return batch
+      })
+  }
+
+  private isRemoved(path: string): boolean {
+    for (const change of this.pendingFiles.values()) {
+      if (
+        change.operation === 'remove' &&
+        (path === change.path || path.startsWith(`${change.path}/`))
+      ) return true
+    }
+    return false
   }
 
   async read(path: string): Promise<string> {
-    if (!(await this.stat(path)) && this.remoteFiles.has(path))
+    if (
+      !(await this.localStat(path)) &&
+      this.remoteFiles.has(path) &&
+      !this.isRemoved(path)
+    )
       await this.downloadRemoteFile(path)
     return (await (await this.fileHandle(path)).getFile()).text()
   }
 
   async readBinary(path: string): Promise<Uint8Array> {
-    if (!(await this.stat(path)) && this.remoteFiles.has(path))
+    if (
+      !(await this.localStat(path)) &&
+      this.remoteFiles.has(path) &&
+      !this.isRemoved(path)
+    )
       await this.downloadRemoteFile(path)
     const file = await (await this.fileHandle(path)).getFile()
     return new Uint8Array(await file.arrayBuffer())
   }
 
-  async write(path: string, content: string): Promise<void> {
-    await this.writeContent(path, content)
+  async write(
+    path: string,
+    content: string,
+    options?: VaultMutationOptions,
+  ): Promise<void> {
+    await this.writeContent(path, content, { mutation: mutationOf(options) })
   }
 
-  async writeBinary(path: string, content: Uint8Array): Promise<void> {
-    await this.writeContent(path, content)
+  async writeBinary(
+    path: string,
+    content: Uint8Array,
+    options?: VaultMutationOptions,
+  ): Promise<void> {
+    await this.writeContent(path, content, { mutation: mutationOf(options) })
   }
 
   async stat(path: string): Promise<FileStat | null> {
+    const local = await this.localStat(path)
+    if (local) return { ...local, availability: 'local' }
+    if (this.isRemoved(path)) return null
+    const remote = this.remoteFiles.get(path)
+    if (remote) {
+      return {
+        kind: 'file',
+        mtime: 0,
+        size: remote.size,
+        sourceRevision: remote.revision,
+        availability: 'remote',
+      }
+    }
+    if ([...this.remoteFiles.keys()].some((entry) =>
+      !this.isRemoved(entry) && entry.startsWith(`${path}/`))) {
+      return {
+        kind: 'folder',
+        mtime: 0,
+        size: 0,
+        availability: 'remote',
+      }
+    }
+    return null
+  }
+
+  /** Physical OPFS state, excluding remote-only logical entries. */
+  async localStat(path: string): Promise<FileStat | null> {
     if (path === '') return { kind: 'folder', mtime: 0, size: 0 }
     let parent: FileSystemDirectoryHandle
     try {
@@ -305,7 +457,10 @@ export class OpfsVault extends VaultAdapter {
     }
   }
 
-  async mkdir(path: string): Promise<void> {
+  async mkdir(
+    path: string,
+    _options?: VaultMutationOptions,
+  ): Promise<void> {
     this.assertPath(path)
     if (await this.stat(path)) throw new Error(`目标已存在: "${path}"`)
     await this.requireParentDirectory(path)
@@ -321,7 +476,11 @@ export class OpfsVault extends VaultAdapter {
     this.trigger('create', path)
   }
 
-  async rename(oldPath: string, newPath: string): Promise<void> {
+  async rename(
+    oldPath: string,
+    newPath: string,
+    options?: VaultMutationOptions,
+  ): Promise<void> {
     this.assertPath(oldPath)
     this.assertPath(newPath)
     if (await this.stat(newPath)) throw new Error(`目标已存在: "${newPath}"`)
@@ -335,15 +494,19 @@ export class OpfsVault extends VaultAdapter {
       oldPath,
       newPath,
       movedFiles,
+      mutation: mutationOf(options),
     }
     await writeOperationIntent(this.cacheKey, operationId, intent)
     await this.applyRename(oldPath, newPath)
-    await this.trackRename(oldPath, newPath, movedFiles)
+    await this.trackRename(oldPath, newPath, movedFiles, intent.mutation)
     await removeOperationIntent(this.cacheKey, operationId)
     this.trigger('rename', oldPath, newPath)
   }
 
-  async remove(path: string): Promise<void> {
+  async remove(
+    path: string,
+    options?: VaultMutationOptions,
+  ): Promise<void> {
     this.assertPath(path)
     if (!(await this.stat(path))) throw new Error(`路径不存在: "${path}"`)
     const removedFiles = await this.collectFilePaths(path)
@@ -353,11 +516,12 @@ export class OpfsVault extends VaultAdapter {
       type: 'remove',
       path,
       filePaths: removedFiles,
+      mutation: mutationOf(options),
     }
     await writeOperationIntent(this.cacheKey, operationId, intent)
     await this.removeIfPresent(path)
     for (const file of removedFiles)
-      await recordPendingFileChange(this.cacheKey, file, 'remove')
+      await this.trackFileChange(file, 'remove', intent.mutation)
     await removeOperationIntent(this.cacheKey, operationId)
     this.trigger('delete', path)
   }
@@ -367,7 +531,7 @@ export class OpfsVault extends VaultAdapter {
     content: string | Uint8Array,
     options: {
       createParents?: boolean
-      trackLocalChange?: boolean
+      mutation?: StoredMutation
     } = {},
   ): Promise<void> {
     this.assertPath(path)
@@ -381,15 +545,14 @@ export class OpfsVault extends VaultAdapter {
       type: 'write',
       path,
       stagePath,
-      trackLocalChange: options.trackLocalChange !== false,
+      mutation: options.mutation ?? { origin: 'user' },
     }
     await writeOperationIntent(this.cacheKey, operationId, intent)
     await this.dirHandle(STAGING_ROOT, true)
     await this.writeRaw(stagePath, content, true)
     await this.copyFile(stagePath, path, true)
     await this.removeIfPresent(stagePath)
-    if (intent.trackLocalChange)
-      await recordPendingFileChange(this.cacheKey, path, 'set')
+    await this.trackFileChange(path, 'set', intent.mutation)
     await removeOperationIntent(this.cacheKey, operationId)
     this.trigger(existed ? 'modify' : 'create', path)
   }
@@ -410,11 +573,37 @@ export class OpfsVault extends VaultAdapter {
     oldPath: string,
     newPath: string,
     movedFiles: readonly string[],
+    mutation: StoredMutation,
   ): Promise<void> {
     for (const oldFile of movedFiles) {
       const suffix = oldFile === oldPath ? '' : oldFile.slice(oldPath.length)
-      await recordPendingFileChange(this.cacheKey, oldFile, 'remove')
-      await recordPendingFileChange(this.cacheKey, `${newPath}${suffix}`, 'set')
+      await this.trackFileChange(oldFile, 'remove', mutation)
+      await this.trackFileChange(`${newPath}${suffix}`, 'set', mutation)
+    }
+  }
+
+  private async trackFileChange(
+    path: string,
+    operation: PendingFileChange['operation'],
+    mutation: StoredMutation,
+  ): Promise<void> {
+    if (mutation.origin === 'user') {
+      const change = await recordPendingFileChange(
+        this.cacheKey,
+        path,
+        operation,
+      )
+      this.pendingFiles.set(path, change)
+      return
+    }
+    if (mutation.origin === 'metadata-cache' && mutation.archiveChange) {
+      const { root, headHash, generation } = mutation.archiveChange
+      await recordPendingArchiveChange(
+        this.cacheKey,
+        root,
+        headHash,
+        generation,
+      )
     }
   }
 
@@ -425,8 +614,7 @@ export class OpfsVault extends VaultAdapter {
           await this.copyFile(intent.stagePath, intent.path, true)
           await this.removeIfPresent(intent.stagePath)
         }
-        if (intent.trackLocalChange)
-          await recordPendingFileChange(this.cacheKey, intent.path, 'set')
+        await this.trackFileChange(intent.path, 'set', intent.mutation)
         return
       case 'mkdir':
         await this.createDirectory(intent.path)
@@ -434,7 +622,7 @@ export class OpfsVault extends VaultAdapter {
       case 'remove':
         await this.removeIfPresent(intent.path)
         for (const file of intent.filePaths)
-          await recordPendingFileChange(this.cacheKey, file, 'remove')
+          await this.trackFileChange(file, 'remove', intent.mutation)
         return
       case 'rename':
         if (await this.stat(intent.oldPath)) {
@@ -444,6 +632,7 @@ export class OpfsVault extends VaultAdapter {
           intent.oldPath,
           intent.newPath,
           intent.movedFiles,
+          intent.mutation,
         )
         return
     }
@@ -612,6 +801,7 @@ async function prepareManagedVault(
   name: string,
 ): Promise<OpfsVault> {
   const vault = new OpfsVault(handle, managedVaultCacheKey(name))
+  await vault.restoreDeviceState()
   await vault.recoverPendingOperations()
   await setLastVaultKind('opfs')
   await setLastManagedVaultName(name)
@@ -635,6 +825,7 @@ async function reopenLegacyManagedVault(): Promise<OpfsVault | null> {
     const root = await getOpfsRoot()
     const handle = await root.getDirectoryHandle(LEGACY_MANAGED_ROOT)
     const vault = new OpfsVault(handle)
+    await vault.restoreDeviceState()
     await vault.recoverPendingOperations()
     return vault
   } catch {
@@ -703,7 +894,11 @@ function parseOperationIntent(value: unknown): OpfsOperationIntent | null {
       type: 'write',
       path: value.path,
       stagePath: value.stagePath,
-      trackLocalChange: value.trackLocalChange !== false,
+      mutation: parseStoredMutation(value.mutation) ?? {
+        origin: value.trackLocalChange === false
+          ? 'remote-download'
+          : 'user',
+      },
     }
   }
   if (value.type === 'mkdir' && typeof value.path === 'string') {
@@ -719,6 +914,7 @@ function parseOperationIntent(value: unknown): OpfsOperationIntent | null {
       type: 'remove',
       path: value.path,
       filePaths: stringArray(value.filePaths) ?? [value.path],
+      mutation: parseStoredMutation(value.mutation) ?? { origin: 'user' },
     }
   }
   if (
@@ -732,9 +928,56 @@ function parseOperationIntent(value: unknown): OpfsOperationIntent | null {
       oldPath: value.oldPath,
       newPath: value.newPath,
       movedFiles: stringArray(value.movedFiles) ?? [value.oldPath],
+      mutation: parseStoredMutation(value.mutation) ?? { origin: 'user' },
     }
   }
   return null
+}
+
+function mutationOf(options?: VaultMutationOptions): StoredMutation {
+  return {
+    origin: options?.origin ?? 'user',
+    ...(options?.archiveChange
+      ? { archiveChange: { ...options.archiveChange } }
+      : {}),
+  }
+}
+
+function parseStoredMutation(value: unknown): StoredMutation | null {
+  if (!isRecord(value)) return null
+  if (
+    value.origin !== 'user' &&
+    value.origin !== 'remote-download' &&
+    value.origin !== 'metadata-cache'
+  ) return null
+  const archive = value.archiveChange
+  if (archive === undefined) return { origin: value.origin }
+  if (
+    !isRecord(archive) ||
+    typeof archive.root !== 'string' ||
+    typeof archive.headHash !== 'string' ||
+    !Number.isInteger(archive.generation)
+  ) return null
+  return {
+    origin: value.origin,
+    archiveChange: {
+      root: archive.root,
+      headHash: archive.headHash,
+      generation: archive.generation as number,
+    },
+  }
+}
+
+function compareEntries(left: VaultEntry, right: VaultEntry): number {
+  if (left.kind !== right.kind) return left.kind === 'folder' ? -1 : 1
+  return left.name.localeCompare(right.name)
+}
+
+function compareScannedEntries(
+  left: ScannedVaultEntry,
+  right: ScannedVaultEntry,
+): number {
+  return compareEntries(left, right)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

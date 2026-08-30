@@ -367,6 +367,9 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       const stat = entry.stat
       if (stat.kind !== 'file') continue
       nextPaths.add(entry.path)
+      // A sparse OPFS entry is already represented by the synchronized
+      // archive. Rebuilding it must not download the file body in background.
+      if (stat.availability === 'remote') continue
       changed =
         (await this.cacheFile(vault, entry.path, stat, parser)) || changed
     }

@@ -54,7 +54,7 @@ export async function publishMetadataArchive(
 
   if (!output.delta) {
     if (currentHash !== output.head.hash)
-      await vault.write(headPath, output.head.content)
+      await writeArchiveHead(vault, root, headPath, output)
     return true
   }
 
@@ -63,7 +63,9 @@ export async function publishMetadataArchive(
     ? await vault.read(deltaPath)
     : null
   if (previousDelta !== output.delta.content)
-    await vault.write(deltaPath, output.delta.content)
+    await vault.write(deltaPath, output.delta.content, {
+      origin: 'metadata-cache',
+    })
 
   try {
     const latestHead = await readMetadataArchiveHead(vault, root)
@@ -72,7 +74,7 @@ export async function publishMetadataArchive(
       await restoreDelta(vault, deltaPath, previousDelta)
       return false
     }
-    await vault.write(headPath, output.head.content)
+    await writeArchiveHead(vault, root, headPath, output)
     return true
   } catch (error) {
     await restoreDelta(vault, deltaPath, previousDelta)
@@ -84,7 +86,8 @@ export async function clearMetadataArchive(
   vault: Vault,
   root: string,
 ): Promise<void> {
-  if (await vault.stat(root)) await vault.remove(root)
+  if (await vault.stat(root))
+    await vault.remove(root, { origin: 'metadata-cache' })
 }
 
 export function withMetadataArchiveLock<T>(
@@ -109,7 +112,7 @@ async function writeImmutable(
       throw new Error(`Metadata cache hash collision at ${path}`)
     return
   }
-  await vault.write(path, document.content)
+  await vault.write(path, document.content, { origin: 'metadata-cache' })
 }
 
 async function restoreDelta(
@@ -118,10 +121,11 @@ async function restoreDelta(
   content: string | null,
 ): Promise<void> {
   if (content === null) {
-    if (await vault.stat(path)) await vault.remove(path)
+    if (await vault.stat(path))
+      await vault.remove(path, { origin: 'metadata-cache' })
     return
   }
-  await vault.write(path, content)
+  await vault.write(path, content, { origin: 'metadata-cache' })
 }
 
 async function ensureArchiveDirectories(
@@ -131,10 +135,28 @@ async function ensureArchiveDirectories(
   let current = ''
   for (const segment of root.split('/')) {
     current = current ? `${current}/${segment}` : segment
-    if (!(await vault.stat(current))) await vault.mkdir(current)
+    if (!(await vault.stat(current)))
+      await vault.mkdir(current, { origin: 'metadata-cache' })
   }
   for (const path of [`${root}/checkpoints`, `${root}/deltas`])
-    if (!(await vault.stat(path))) await vault.mkdir(path)
+    if (!(await vault.stat(path)))
+      await vault.mkdir(path, { origin: 'metadata-cache' })
+}
+
+async function writeArchiveHead(
+  vault: Vault,
+  root: string,
+  headPath: string,
+  output: ArchiveDocumentOutput,
+): Promise<void> {
+  await vault.write(headPath, output.head.content, {
+    origin: 'metadata-cache',
+    archiveChange: {
+      root,
+      headHash: output.head.hash,
+      generation: output.snapshot.head.generation,
+    },
+  })
 }
 
 async function hashText(content: string): Promise<string> {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   acknowledgePendingFileChanges,
+  readPendingArchiveChanges,
   readPendingFileChanges,
   recordPendingFileChange,
 } from '../src/vault/adapters/opfsState.ts'
@@ -19,6 +20,7 @@ import {
   SyncRevisionStore,
 } from '../src/plugins/core/sync/syncStorage.ts'
 import { Vault } from '../src/vault/vault.ts'
+import { OpfsVault } from '../src/vault/adapters/opfs.ts'
 import { TestOpfsVault } from './support/opfs.ts'
 
 test('OPFS pending changes coalesce paths and acknowledge exact revisions', async () => {
@@ -103,7 +105,9 @@ test('new sync service downloads changed remote files without deleting local-onl
   const service = new SyncDownloadService(vault)
 
   const first = await service.download(remote)
-  assert.equal(first.downloaded, 2)
+  assert.equal(first.downloaded, 1)
+  assert.equal((await vault.stat('Notes/A.md'))?.availability, 'remote')
+  assert.equal(await vault.localStat('Notes/A.md'), null)
   assert.equal(await vault.read('Notes/A.md'), '# A')
   assert.equal(await vault.read('local.md'), '# Local')
   assert.deepEqual(await readPendingFileChanges(vault.cacheKey), [])
@@ -127,6 +131,40 @@ test('new sync service downloads changed remote files without deleting local-onl
   assert.deepEqual(remote.reads, ['Notes/A.md'])
 })
 
+test('OPFS restores a complete logical Vault without materializing remote bodies', async () => {
+  const cacheKey = `logical-vault-${Date.now()}-${Math.random()}`
+  const first = new TestOpfsVault({}, cacheKey)
+  const remote = new MemoryRemote({
+    'Projects/Remote.md': { content: '# Remote', revision: 'remote-1' },
+  })
+  first.setRemoteSource(remote)
+  await first.refreshRemoteFiles()
+
+  const reopened = new OpfsVault(
+    first.testRoot as unknown as FileSystemDirectoryHandle,
+    cacheKey,
+  )
+  await reopened.restoreDeviceState()
+  const vault = new Vault(reopened)
+  await vault.initialize()
+
+  assert.equal(vault.getEntry('Projects')?.kind, 'folder')
+  assert.equal(vault.getEntry('Projects/Remote.md')?.kind, 'file')
+  assert.equal(
+    vault.getEntry('Projects/Remote.md')?.stat.availability,
+    'remote',
+  )
+  assert.equal(await reopened.localStat('Projects/Remote.md'), null)
+
+  const metadata = await MetadataCache.create(vault)
+  remote.reads.length = 0
+  await metadata.rebuild()
+  assert.deepEqual(remote.reads, [])
+  assert.equal(await reopened.localStat('Projects/Remote.md'), null)
+  metadata.dispose()
+  vault.dispose()
+})
+
 test('MetadataCache exports its runtime Maps through Vault files', async () => {
   const adapter = new TestOpfsVault({ 'A.md': '# A', 'asset.bin': 'first' })
   const vault = new Vault(adapter)
@@ -136,6 +174,31 @@ test('MetadataCache exports its runtime Maps through Vault files', async () => {
 
   const first = await metadata.save()
   assert.equal(first.generation, 1)
+  assert.deepEqual(
+    (await readPendingArchiveChanges(adapter.cacheKey)).map((change) => ({
+      root: change.root,
+      headHash: change.headHash,
+      generation: change.generation,
+    })),
+    [{
+      root: '.cnote/metadataCache',
+      headHash: first.headHash,
+      generation: first.generation,
+    }],
+  )
+  assert.equal(
+    (await readPendingFileChanges(adapter.cacheKey)).some((change) =>
+      change.path.startsWith('.cnote/metadataCache/')),
+    false,
+  )
+  const firstArchiveRevision = (
+    await readPendingArchiveChanges(adapter.cacheKey)
+  )[0].localRevision
+  await metadata.save()
+  assert.equal(
+    (await readPendingArchiveChanges(adapter.cacheKey))[0].localRevision,
+    firstArchiveRevision,
+  )
   assert.ok(metadata.get('A.md'))
   assert.equal('contentHash' in metadata.get('A.md')!, false)
   const head = JSON.parse(await vault.read(

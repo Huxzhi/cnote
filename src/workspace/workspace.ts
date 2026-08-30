@@ -66,6 +66,7 @@ export interface RibbonAction {
 export type WorkspaceEvents = {
   'active-leaf-change': (leaf: WorkspaceLeaf | null) => void
   'file-open': (path: string, leaf: WorkspaceLeaf) => void
+  'tab-menu-mode': (menu: Menu, leaf: WorkspaceLeaf) => void
   'tab-menu': (menu: Menu, leaf: WorkspaceLeaf) => void
   'file-menu': (menu: Menu, entry: VaultEntry) => void
   'file-view-registry-change': () => void
@@ -456,6 +457,12 @@ export class Workspace extends Events<WorkspaceEvents> {
     getActiveWorkspace(this.root).mtime = Date.now()
     saveState(this.storage, this.root)
     await this.storage.flush?.()
+  }
+
+  /** 预览等内置模式之后、普通标签操作之前的插件模式菜单区域。 */
+  buildTabModeMenu(menu: Menu, leafId: string): void {
+    if (!this.getLeafById(leafId)) return
+    this.trigger('tab-menu-mode', menu, this.getOrCreateRuntimeLeaf(leafId)!)
   }
 
   buildTabMenu(menu: Menu, leafId: string): void {

@@ -159,7 +159,6 @@ export class SyncPlugin extends Plugin {
       )
       await this.app.vault.rebuild()
       await this.app.metadataCache.reload()
-      await this.app.metadataCache.rebuild()
       this.setState('completed')
       return result
     } catch (error) {

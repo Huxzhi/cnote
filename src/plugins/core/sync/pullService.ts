@@ -2,6 +2,10 @@ import { OpfsVault } from '../../../vault/adapters/opfs.ts'
 import type { FileStat } from '../../../vault/adapters/VaultAdapter.ts'
 import type { RemoteFileEntry, RemoteFileSource } from './remoteProvider.ts'
 import {
+  readPendingArchiveChanges,
+  readPendingFileChanges,
+} from '../../../vault/adapters/opfsState.ts'
+import {
   SyncRevisionStore,
   type SyncFileRevisionState,
 } from './syncStorage.ts'
@@ -27,7 +31,13 @@ export class SyncDownloadService {
   async download(source: RemoteFileSource): Promise<SyncDownloadResult> {
     this.vault.setRemoteSource(source)
     const remote = await this.vault.refreshRemoteFiles()
-    const previous = await this.revisions.read()
+    const [previous, pendingFiles, pendingArchives] = await Promise.all([
+      this.revisions.read(),
+      readPendingFileChanges(this.vault.cacheKey),
+      readPendingArchiveChanges(this.vault.cacheKey),
+    ])
+    const dirtyPaths = new Set(pendingFiles.map((change) => change.path))
+    const dirtyArchiveRoots = pendingArchives.map((change) => change.root)
     let downloaded = 0
     let skipped = 0
     let bytes = 0
@@ -37,13 +47,16 @@ export class SyncDownloadService {
     const remotePaths = new Set(remote.map((entry) => entry.path))
 
     for (const entry of [...remote].sort(compareDownloadOrder)) {
-      const local = await this.vault.stat(entry.path)
+      const local = await this.vault.localStat(entry.path)
       const localRevision = fileRevision(local)
       const cached = previous.get(entry.path)
       const sameProvider = cached?.providerId === source.id
+      const internal = entry.path.startsWith('.cnote/')
+      const archiveDirty = dirtyArchiveRoots.some((root) =>
+        entry.path === root || entry.path.startsWith(`${root}/`))
+      const localChanged = dirtyPaths.has(entry.path) || archiveDirty
 
       if (sameProvider && cached) {
-        const localChanged = localRevision !== cached.base?.local
         const remoteChanged = entry.revision !== cached.base?.remote
         if (!localChanged && !remoteChanged) {
           skipped++
@@ -55,7 +68,7 @@ export class SyncDownloadService {
           continue
         }
         if (localChanged) {
-          conflicts.push(entry.path)
+          if (remoteChanged) conflicts.push(entry.path)
           next.set(entry.path, observedState(
             cached,
             localRevision,
@@ -63,13 +76,28 @@ export class SyncDownloadService {
           ))
           continue
         }
-      } else if (local && !entry.path.startsWith('.cnote/')) {
+      } else if (local) {
         conflicts.push(entry.path)
         next.set(entry.path, {
           path: entry.path,
           providerId: source.id,
           base: null,
           local: localRevision,
+          remote: entry.revision,
+          updatedAt: Date.now(),
+        })
+        continue
+      }
+
+      // OPFS is a sparse working copy. Ordinary remote files enter the logical
+      // Vault through the persisted catalog and materialize only on read.
+      if (!internal && !local) {
+        skipped++
+        next.set(entry.path, {
+          path: entry.path,
+          providerId: source.id,
+          base: { local: null, remote: entry.revision },
+          local: null,
           remote: entry.revision,
           updatedAt: Date.now(),
         })
@@ -99,7 +127,7 @@ export class SyncDownloadService {
       if (cached.providerId !== source.id || remotePaths.has(path)) continue
       next.set(path, observedState(
         cached,
-        fileRevision(await this.vault.stat(path)),
+        fileRevision(await this.vault.localStat(path)),
         null,
       ))
     }

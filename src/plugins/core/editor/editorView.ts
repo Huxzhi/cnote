@@ -96,15 +96,21 @@ export class MarkdownView extends TextFileView {
     this.relatedPagesEl.hidden = true
     scrollEl.appendChild(this.relatedPagesEl)
 
-    const refreshMetadata = () => {
-      this.embedRevision++
+    const refreshMetadataPath = () => {
       this.refreshRegisteredExtensionData(true)
       this.renderRelatedPages()
     }
+    const refreshAllMetadata = () => {
+      this.embedRevision++
+      refreshMetadataPath()
+    }
     this.unwatchMetadata = [
-      this.app.metadataCache.on('changed', refreshMetadata),
-      this.app.metadataCache.on('deleted', refreshMetadata),
-      this.app.metadataCache.on('resolved', refreshMetadata),
+      // Path revisions already invalidate embeds that actually reference the
+      // changed file. Do not rotate the global revision for an ordinary save,
+      // otherwise every ![[]] widget is destroyed and recreated.
+      this.app.metadataCache.on('changed', refreshMetadataPath),
+      this.app.metadataCache.on('deleted', refreshMetadataPath),
+      this.app.metadataCache.on('resolved', refreshAllMetadata),
       this.app.workspace.on('file-view-registry-change', () => {
         this.embedRevision++
         this.refreshRegisteredExtensionData(true)

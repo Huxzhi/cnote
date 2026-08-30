@@ -70,7 +70,9 @@ test('sync download updates changed remote files without deleting local-only fil
   const service = new SyncDownloadService(vault)
 
   const first = await service.download(remote)
-  assert.equal(first.downloaded, 2)
+  assert.equal(first.downloaded, 1)
+  assert.equal((await vault.stat('Notes/A.md'))?.availability, 'remote')
+  assert.equal(await vault.localStat('Notes/A.md'), null)
   assert.equal(await vault.read('Notes/A.md'), '# A')
   assert.equal(await vault.read('local.md'), '# Local')
 
@@ -137,7 +139,8 @@ test('OPFS lazy downloads do not create pending local changes', async () => {
   vault.setRemoteSource(remote)
   await vault.refreshRemoteFiles()
 
-  assert.equal(await vault.stat('lazy.md'), null)
+  assert.equal((await vault.stat('lazy.md'))?.availability, 'remote')
+  assert.equal(await vault.localStat('lazy.md'), null)
   assert.equal(await vault.read('lazy.md'), '# Lazy')
   assert.deepEqual(remote.reads, ['lazy.md'])
   assert.deepEqual(await readPendingFileChanges(vault.cacheKey), [])

@@ -8,6 +8,7 @@ import {
   type VaultDirectoryBatch,
   type VaultEntry,
   type VaultEvents,
+  type VaultMutationOptions,
   type VaultScanOptions,
   type VaultTreeEntry,
 } from './adapters/VaultAdapter.ts'
@@ -210,13 +211,21 @@ export class Vault extends Events<VaultEvents> {
     return this.adapter.readBinary(path)
   }
 
-  async write(path: string, content: string): Promise<void> {
-    await this.adapter.write(path, content)
+  async write(
+    path: string,
+    content: string,
+    options?: VaultMutationOptions,
+  ): Promise<void> {
+    await this.adapter.write(path, content, options)
     if (this.initialized) await this.rebuild()
   }
 
-  async writeBinary(path: string, content: Uint8Array): Promise<void> {
-    await this.adapter.writeBinary(path, content)
+  async writeBinary(
+    path: string,
+    content: Uint8Array,
+    options?: VaultMutationOptions,
+  ): Promise<void> {
+    await this.adapter.writeBinary(path, content, options)
     if (this.initialized) await this.rebuild()
   }
 
@@ -234,12 +243,16 @@ export class Vault extends Events<VaultEvents> {
     return this.adapter.startWatching()
   }
 
-  async mkdir(path: string): Promise<void> {
-    await this.adapter.mkdir(path)
+  async mkdir(path: string, options?: VaultMutationOptions): Promise<void> {
+    await this.adapter.mkdir(path, options)
     if (this.initialized) await this.rebuild()
   }
 
-  async rename(oldPath: string, newPath: string): Promise<void> {
+  async rename(
+    oldPath: string,
+    newPath: string,
+    options?: VaultMutationOptions,
+  ): Promise<void> {
     const guard: RenameGuard = {
       oldPath,
       newPath,
@@ -248,7 +261,7 @@ export class Vault extends Events<VaultEvents> {
     }
     this.renameGuards.push(guard)
     try {
-      await this.adapter.rename(oldPath, newPath)
+      await this.adapter.rename(oldPath, newPath, options)
       if (this.initialized) await this.rebuild()
     } catch (error) {
       this.renameGuards = this.renameGuards.filter((value) => value !== guard)
@@ -263,8 +276,8 @@ export class Vault extends Events<VaultEvents> {
       this.trigger('rename', oldPath, newPath)
   }
 
-  async remove(path: string): Promise<void> {
-    await this.adapter.remove(path)
+  async remove(path: string, options?: VaultMutationOptions): Promise<void> {
+    await this.adapter.remove(path, options)
     if (this.initialized) await this.rebuild()
   }
 

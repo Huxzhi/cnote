@@ -15,6 +15,7 @@ import { MarkdownEditorPlugin } from './plugins/core/editor/markdownEditor.ts'
 import { FileExplorerPlugin } from './plugins/core/file-explorer/fileExplorer.ts'
 import { ImageViewerPlugin } from './plugins/core/image-viewer/imageViewerPlugin.ts'
 import { PdfViewerPlugin } from './plugins/core/pdf-viewer/pdfViewerPlugin.ts'
+import { RecallPlugin } from './plugins/core/recall/recall.ts'
 import { SearchPlugin } from './plugins/core/search/search.ts'
 import { SyncPlugin } from './plugins/core/sync/syncPlugin.ts'
 import { TagsPlugin } from './plugins/core/tags/tags.ts'
@@ -440,6 +441,7 @@ export class App extends Events<AppEvents> {
       ],
       [
         MarkdownEditorPlugin,
+        RecallPlugin,
         BasesPlugin,
         CanvasPlugin,
         BacklinksPlugin,

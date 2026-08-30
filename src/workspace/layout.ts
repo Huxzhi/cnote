@@ -408,6 +408,7 @@ function showTabMenu(
         .onClick(() => leaf.setPreview(!leaf.isPreview())),
     )
   }
+  ws.buildTabModeMenu(menu, leaf.id)
   menu.addItem((item) =>
     item
       .setTitle('向右分屏')

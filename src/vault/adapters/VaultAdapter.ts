@@ -12,6 +12,20 @@ export interface FileIdentity {
   size: number
   /** Optional adapter-native identity used to detect unchanged file content. */
   sourceRevision?: string
+  /** Remote means the logical file is known but its body is not local yet. */
+  availability?: 'local' | 'remote'
+}
+
+export interface VaultArchiveChange {
+  root: string
+  headHash: string
+  generation: number
+}
+
+export interface VaultMutationOptions {
+  /** User changes are synchronized per path; cache archives publish as a unit. */
+  origin?: 'user' | 'remote-download' | 'metadata-cache'
+  archiveChange?: VaultArchiveChange
 }
 
 export interface FileStat extends FileIdentity {
@@ -65,16 +79,28 @@ export abstract class VaultAdapter extends Events<VaultEvents> {
   abstract list(dirPath: string): Promise<VaultEntry[]>
   abstract read(path: string): Promise<string>
   abstract readBinary(path: string): Promise<Uint8Array>
-  abstract write(path: string, content: string): Promise<void>
-  abstract writeBinary(path: string, content: Uint8Array): Promise<void>
+  abstract write(
+    path: string,
+    content: string,
+    options?: VaultMutationOptions,
+  ): Promise<void>
+  abstract writeBinary(
+    path: string,
+    content: Uint8Array,
+    options?: VaultMutationOptions,
+  ): Promise<void>
   abstract stat(path: string): Promise<FileStat | null>
   scanAll?(options?: VaultScanOptions): Promise<VaultDirectoryBatch[]>
   startWatching(): (() => void) | null {
     return null
   }
-  abstract mkdir(path: string): Promise<void>
-  abstract rename(oldPath: string, newPath: string): Promise<void>
-  abstract remove(path: string): Promise<void>
+  abstract mkdir(path: string, options?: VaultMutationOptions): Promise<void>
+  abstract rename(
+    oldPath: string,
+    newPath: string,
+    options?: VaultMutationOptions,
+  ): Promise<void>
+  abstract remove(path: string, options?: VaultMutationOptions): Promise<void>
 
   watchFile(path: string): () => void {
     this.watchers.set(path, (this.watchers.get(path) ?? 0) + 1)
