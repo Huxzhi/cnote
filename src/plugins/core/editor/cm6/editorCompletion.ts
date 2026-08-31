@@ -6,7 +6,10 @@ import {
 } from '@codemirror/autocomplete'
 import type { EditorView } from '@codemirror/view'
 import type { FileMeta } from '../../../../metadata/types.ts'
-import { fieldCompletionSource, valueCompletionSource } from './listCompletions.ts'
+import {
+  createFieldCompletionSource,
+  createValueCompletionSource,
+} from './listCompletions.ts'
 
 const MS_PER_DAY = 86_400_000
 // 触发:光标在 [[ 之后,且其后未出现 ] / | / 换行(竖线后留给显示名,不补全)。
@@ -81,9 +84,13 @@ export function wikiLinkCompletionSource(
 // 两个独立的 autocompletion({override}) 会触发 "Config merge conflict for field override"。
 export function createEditorCompletion(
   getFiles: () => Record<string, FileMeta>,
+  getPropertyValues: (property: string) => readonly string[] = () => [],
+  getPropertyKeys: () => readonly string[] = () => [],
 ) {
   const wikiLinkSource = (ctx: CompletionContext) =>
     wikiLinkCompletionSource(ctx, getFiles(), Date.now())
+  const fieldCompletionSource = createFieldCompletionSource(getPropertyKeys)
+  const valueCompletionSource = createValueCompletionSource(getPropertyValues)
 
   return autocompletion({
     override: [fieldCompletionSource, valueCompletionSource, wikiLinkSource],

@@ -105,12 +105,6 @@ export class CanvasView extends TextFileView {
 
     this.bindViewportInteractions()
     this.updateTransform()
-    const vault = this.app.vault
-    if (vault) {
-      this.register(vault.on('modify', (path) => {
-        if (path === this.file && !this.isDirty()) this.reloadFile()
-      }))
-    }
   }
 
   getViewType(): string {

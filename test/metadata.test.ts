@@ -69,6 +69,84 @@ test('metadata cache parses markdown through the independent parser', async () =
   assert.equal(app.metadataCache.get('node_modules/pkg/new.md'), null);
 });
 
+test('only inline tags create contextual tag references', async () => {
+  const { app } = await makeMetadataApp({
+    'frontmatter.md': '---\ntags: [topic]\n---\n\n# Note',
+    'inline.md': 'before\n#topic\nafter',
+  });
+
+  assert.deepEqual(
+    app.metadataCache.get('frontmatter.md')?.tagReferences,
+    [],
+  );
+  assert.equal(
+    app.metadataCache.get('inline.md')?.tagReferences[0]?.context.line,
+    '#topic',
+  );
+});
+
+test('metadata cache derives a content-addressed list property index', async () => {
+  const shared =
+    '- [ ] 跟进 [area:: 中日班级管理] [project:: [[回国日期统计]]]';
+  const { app, vault } = await makeMetadataApp({
+    'A.md': shared,
+    'B.md': '- [ ] 复核 [Area:: 教学管理] [project:: 课程准备]',
+    'C.md': shared,
+  });
+
+  assert.deepEqual(app.metadataCache.getPropertyKeys(), ['area', 'project']);
+  assert.deepEqual(app.metadataCache.getPropertyValues('area'), [
+    '教学管理',
+    '中日班级管理',
+  ]);
+  assert.deepEqual(app.metadataCache.getPropertyValues('PROJECT'), [
+    '[[回国日期统计]]',
+    '课程准备',
+  ]);
+  assert.equal(
+    app.metadataCache.getPropertyContentHashes('area', '中日班级管理')
+      .length,
+    1,
+  );
+  assert.deepEqual(
+    app.metadataCache.getPropertyPaths('area', '中日班级管理'),
+    ['A.md', 'C.md'],
+  );
+
+  await vault.write('A.md', '- [ ] 跟进 [area:: 学生管理]');
+  await app.metadataCache.whenIdle();
+  assert.deepEqual(
+    app.metadataCache.getPropertyPaths('area', '中日班级管理'),
+    ['C.md'],
+  );
+  assert.deepEqual(app.metadataCache.getPropertyPaths('area', '学生管理'), [
+    'A.md',
+  ]);
+});
+
+test('an opened text snapshot corrects stale metadata without rereading', async () => {
+  const vault = new CountingOpfsVault({ 'Note.md': '#old' });
+  const { app } = await loadMetadataCache(vault);
+  const handle = vault.testRoot.children.get('Note.md');
+  assert.ok(handle && handle.kind === 'file');
+  handle.bytes = new TextEncoder().encode(
+    '#new\n\n- [ ] 跟进 [area:: 学生管理]',
+  );
+  handle.modified++;
+  vault.markdownReads = 0;
+
+  const snapshot = await app.vault.readTextSnapshot('Note.md');
+  await app.metadataCache.acceptFileContent(
+    'Note.md',
+    snapshot.content,
+    snapshot.contentHash,
+  );
+
+  assert.equal(vault.markdownReads, 1);
+  assert.deepEqual(app.metadataCache.get('Note.md')?.tags, ['new']);
+  assert.deepEqual(app.metadataCache.getPropertyValues('area'), ['学生管理']);
+});
+
 test('editor saves hand parsed metadata to the modify event without rereading Markdown', async () => {
   const vault = new CountingOpfsVault({
     'Note.md': '# Before',
@@ -90,12 +168,17 @@ test('editor saves hand parsed metadata to the modify event without rereading Ma
     frontmatter: parseFrontmatter(content).frontmatter,
     links: parsed.outLinks,
     tags: parsed.inlineTags,
+    tagReferences: parsed.tagReferences,
     lists: parsed.lists,
   });
 
   assert.equal(vault.markdownReads, 0);
   assert.deepEqual(app.metadataCache.get('Note.md')?.aliases, ['Editor alias']);
   assert.deepEqual(app.metadataCache.get('Note.md')?.tags, ['tag']);
+  assert.equal(
+    app.metadataCache.get('Note.md')?.tagReferences[0]?.context.line,
+    '#tag [[Target]]',
+  );
   assert.equal(app.metadataCache.getResolvedLinks('Note.md').get('Target.md'), 1);
   assert.equal(app.metadataCache.get('Note.md')?.lists[0]?.kind, 'task');
 });

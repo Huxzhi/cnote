@@ -38,6 +38,15 @@ export interface WikiLinkInfo {
   to: number
 }
 
+/** One explicit tag occurrence retained for contextual tag references. */
+export interface TagReference {
+  tag: string
+  source: 'inline'
+  context: WikiLinkContext
+  from: number
+  to: number
+}
+
 /** Source lines captured when an outlink is parsed. */
 export interface WikiLinkContext {
   before: string | null

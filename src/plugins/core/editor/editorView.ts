@@ -38,6 +38,7 @@ import type {
 } from './cm6/extensionRegistry.ts'
 import { refreshMarkdownEditorExtensions } from './cm6/extensionRegistry.ts'
 import { MarkdownFileTitle } from './MarkdownFileTitle.ts'
+import type { VaultTextSnapshot } from '../../../vault/vault.ts'
 import {
   createMarkdownEditorContextMenu,
   type MarkdownEditorContextMenuRegistry,
@@ -153,16 +154,32 @@ export class MarkdownView extends TextFileView {
     if (this.cm) applyManagedFrontmatter(this.cm, file)
   }
 
-  protected override writeFile(file: string, content: string): Promise<void> {
+  protected override acceptLoadedContent(
+    file: string,
+    snapshot: VaultTextSnapshot,
+  ): Promise<void> {
+    return this.app.metadataCache.acceptFileContent(
+      file,
+      snapshot.content,
+      snapshot.contentHash,
+    )
+  }
+
+  protected override writeFile(
+    file: string,
+    content: string,
+    expectedContentHash: string,
+  ): Promise<string> {
     if (!this.cm || this.cm.state.doc.toString() !== content)
-      return super.writeFile(file, content)
+      return super.writeFile(file, content, expectedContentHash)
     const parsed = parseFromState(this.cm.state)
     return this.app.metadataCache.writeEditorFile(file, content, {
       frontmatter: this.cm.state.field(frontmatterStateField).fields,
       links: parsed.outLinks,
       tags: parsed.inlineTags,
+      tagReferences: parsed.tagReferences,
       lists: parsed.lists,
-    })
+    }, expectedContentHash)
   }
 
   protected override onFilePathChanged(file: string | null): void {
@@ -291,8 +308,11 @@ export class MarkdownView extends TextFileView {
               ),
             ),
             embedTheme,
-            createEditorCompletion(() =>
-              this.app.metadataCache.getFileMetas(),
+            createEditorCompletion(
+              () => this.app.metadataCache.getFileMetas(),
+              (property) =>
+                this.app.metadataCache.getPropertyValues(property),
+              () => this.app.metadataCache.getPropertyKeys(),
             ),
             createFileDropExtension(this.app.dragManager, (target) =>
               this.app.metadataCache.resolveLink(target)),

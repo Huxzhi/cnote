@@ -5,7 +5,9 @@ import type { SyntaxNodeRef } from '@lezer/common'
 import type { ListItem } from '../../metadata/types.ts'
 import { extractHeadings } from './headingsField.ts'
 
-const INLINE_FIELD_RE = /\[([^\]]+?)::([^\]]*)\]/g
+// 字段值允许包含一个或多个完整 wiki link，例如
+// `[project:: [[回国日期统计]]]`；内层 `]]` 不能提前结束外层字段。
+const INLINE_FIELD_RE = /\[([^\]\n]+?)::\s*((?:\[\[[^\]\n]*\]\]|[^\]\n])*)\]/g
 // 复选框：[ ] / [x] / [/] / [>] 等任意单字符状态；允许其后无空格（空任务 [ ]）
 const CHECKBOX_RE = /^\[(.)\]\s*(.*)$/
 // 信号字符：单个 ASCII 标点/符号 + 至少一个空格 + 正文

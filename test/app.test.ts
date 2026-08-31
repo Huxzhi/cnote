@@ -21,13 +21,19 @@ async function makeApp(vault = new TestOpfsVault()) {
 
 test('Ctrl+S is global and safely handles a non-editable active View', async () => {
   const { app } = await makeApp();
+  let workspaceSaves = 0;
+  app.workspace.save = async () => {
+    workspaceSaves += 1;
+    return true;
+  };
   const command = app.commands
     .listCommands()
     .find((candidate) => candidate.id === 'app:save-active-view');
 
-  assert.equal(command?.name, '保存当前文件');
+  assert.equal(command?.name, '保存当前文件与工作区');
   assert.equal(typeof command?.callback, 'function');
-  assert.equal(app.commands.executeCommandById('app:save-active-view'), true);
+  await command?.callback?.();
+  assert.equal(workspaceSaves, 1);
 
   await app.close();
 });

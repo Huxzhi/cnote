@@ -217,6 +217,7 @@ function note(
     aliases: [],
     links: [],
     tags: [],
+    tagReferences: [],
     lists: [],
   }
 }

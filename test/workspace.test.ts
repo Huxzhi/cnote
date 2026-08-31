@@ -390,7 +390,7 @@ test('an editable file tab switches mode on the same View instance', async () =>
   assert.equal(editable.getMode(), 'edit')
 })
 
-test('opening, closing, and activating leaves persist; save flushes immediately', async () => {
+test('opening, closing, and activating leaves persist; save flushes only pending changes', async () => {
   const storage = new FlushableMemoryStorage()
   const ws = new Workspace(storage)
   const first = ws.createLeaf({ type: 'markdown', title: 'first' })
@@ -408,7 +408,12 @@ test('opening, closing, and activating leaves persist; save flushes immediately'
   })
   assert.equal(storage.flushes, 0)
 
-  await ws.save()
+  assert.equal(ws.getStatusText().save, '正在保存工作区…')
+  assert.equal(await ws.save(), true)
+  assert.equal(storage.flushes, 1)
+  assert.match(ws.getStatusText().save, /^工作区已保存 /)
+
+  assert.equal(await ws.save(), false)
   assert.equal(storage.flushes, 1)
 })
 

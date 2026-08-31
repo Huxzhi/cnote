@@ -26,6 +26,10 @@ export interface VaultMutationOptions {
   /** User changes are synchronized per path; cache archives publish as a unit. */
   origin?: 'user' | 'remote-download' | 'metadata-cache'
   archiveChange?: VaultArchiveChange
+  /** Reject a text write when the current file no longer has this identity. */
+  expectedContentHash?: string
+  /** Optional already-computed identity for the content being written. */
+  contentHash?: string
 }
 
 export interface FileStat extends FileIdentity {

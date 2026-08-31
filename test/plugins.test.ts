@@ -264,6 +264,17 @@ test('independent markdown parser extracts links, tags, and structured lists', (
     '# 标题\n上一行\n#tag [[Note#Part|显示名]]\n下一行\n- [ ] task',
   )
   assert.deepEqual(parsed.inlineTags, ['tag'])
+  assert.deepEqual(parsed.tagReferences[0], {
+    tag: 'tag',
+    source: 'inline',
+    context: {
+      before: '上一行',
+      line: '#tag [[Note#Part|显示名]]',
+      after: '下一行',
+    },
+    from: 9,
+    to: 13,
+  })
   assert.equal(parsed.outLinks[0].target, 'Note.md')
   assert.equal(parsed.outLinks[0].anchor, 'Part')
   assert.equal(parsed.outLinks[0].alias, '显示名')

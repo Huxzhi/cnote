@@ -10,7 +10,7 @@ import {
   type IconNode,
 } from 'lucide'
 
-type FileSaveStatus = 'clean' | 'dirty' | 'saving'
+type FileSaveStatus = 'clean' | 'dirty' | 'saving' | 'conflict'
 export type FileViewPresentation = 'document' | 'image'
 export type FileViewMode = 'view' | 'edit'
 
@@ -69,6 +69,11 @@ export abstract class FileView extends ItemView {
     this.updateNavigationButtons()
     this.register(this.app.vault.on('modify', (path) => {
       if (path === this.file) this.onExternalFileModify(path)
+    }))
+    this.register(this.app.vault.on('entry-change', (paths) => {
+      const file = this.file
+      if (file !== null && paths.includes(file))
+        this.onExternalFileModify(file)
     }))
   }
 
@@ -177,6 +182,10 @@ export abstract class FileView extends ItemView {
       'file-view-navigation__save-status--saving',
       status === 'saving',
     )
+    this.saveStatusEl.classList.toggle(
+      'file-view-navigation__save-status--conflict',
+      status === 'conflict',
+    )
     this.saveStatusEl.replaceChildren()
     if (status === 'clean') {
       this.saveStatusEl.hidden = true
@@ -189,6 +198,15 @@ export abstract class FileView extends ItemView {
       this.saveStatusEl.textContent = '已修改'
       this.saveStatusEl.title = '修改尚未保存到本地'
       this.saveStatusEl.setAttribute('aria-label', '已修改，尚未保存到本地')
+      return
+    }
+    if (status === 'conflict') {
+      this.saveStatusEl.textContent = '保存冲突'
+      this.saveStatusEl.title = '文件已被其他程序修改，当前编辑尚未覆盖磁盘内容'
+      this.saveStatusEl.setAttribute(
+        'aria-label',
+        '保存冲突，文件已被其他程序修改',
+      )
       return
     }
     this.saveStatusEl.title = '正在保存到本地'
@@ -309,13 +327,15 @@ export abstract class EditableFileView extends FileView {
 
   protected override onExternalFileModify(_file: string): void {}
 
+  protected getIdleSaveStatus(): FileSaveStatus {
+    return this.isDirty() ? 'dirty' : 'clean'
+  }
+
   protected notifySaveStateChanged(): void {
     this.setFileSaveStatus(
       this.savingOperations > 0
         ? 'saving'
-        : this.isDirty()
-          ? 'dirty'
-          : 'clean',
+        : this.getIdleSaveStatus(),
     )
   }
 

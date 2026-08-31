@@ -43,7 +43,12 @@ import {
   validatePathMetadataReferences,
 } from './metadataCacheData.ts'
 import { parseFrontmatter } from './parseFrontmatter.ts'
-import type { FileMeta, ListItem, WikiLinkInfo } from './types.ts'
+import type {
+  FileMeta,
+  ListItem,
+  TagReference,
+  WikiLinkInfo,
+} from './types.ts'
 
 export interface CachedFile {
   path: string
@@ -68,6 +73,7 @@ export interface CachedMetadata {
   aliases: string[]
   links: WikiLinkInfo[]
   tags: string[]
+  tagReferences: TagReference[]
   lists: ListItem[]
 }
 
@@ -105,6 +111,7 @@ export interface EditorMetadataSnapshot {
   frontmatter: Record<string, unknown>
   links: WikiLinkInfo[]
   tags: string[]
+  tagReferences: TagReference[]
   lists: ListItem[]
 }
 
@@ -132,6 +139,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private resolvedLinks = new Map<string, Map<string, number>>()
   private unresolvedLinks = new Map<string, Set<string>>()
   private backlinks = new Map<string, Map<string, WikiLinkInfo[]>>()
+  private propertyIndex = new Map<string, Map<string, Set<string>>>()
   private pathRecords = new Map<string, StoredPathMetadata>()
   private metadataRecords = new Map<string, StoredContentMetadata>()
   private readonly changeLog = new Map<string, ArchivePendingChange>()
@@ -324,7 +332,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     path: string,
     content: string,
     snapshot: EditorMetadataSnapshot,
-  ): Promise<void> {
+    expectedContentHash?: string,
+  ): Promise<string> {
     const token = Symbol(path)
     const contentHash = await hashText(content)
     const prepared: PreparedEditorMetadata = {
@@ -336,17 +345,73 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
         aliases: extractAliases(snapshot.frontmatter.aliases),
         links: snapshot.links,
         tags: snapshot.tags,
+        tagReferences: snapshot.tagReferences,
         lists: snapshot.lists,
       },
     }
     this.preparedEditorMetadata.set(path, prepared)
     try {
-      await this.vault.write(path, content)
+      await this.vault.writeText(path, content, {
+        expectedContentHash,
+        contentHash,
+      })
       await this.updateQueue
+      return contentHash
     } finally {
       if (this.preparedEditorMetadata.get(path)?.token === token)
         this.preparedEditorMetadata.delete(path)
     }
+  }
+
+  /**
+   * Accepts the exact text already read by an editor. The supplied hash is
+   * reused as both the editor baseline and metadata content identity, so a
+   * cache correction never rereads or rehashes the file.
+   */
+  async acceptFileContent(
+    path: string,
+    content: string,
+    contentHash: string,
+  ): Promise<void> {
+    if (this.disposed || !isMarkdownPath(path)) return
+    await this.vault.whenReady()
+    await this.loadCache()
+    const parser = this.createParser()
+    await this.enqueueUpdate(() => {
+      if (this.disposed) return
+      const current = this.files.get(path)
+      if (!current) return
+      if (
+        current.contentHash === contentHash &&
+        this.contents.has(contentHash)
+      ) return
+
+      let metadata = this.contents.get(contentHash)
+      if (!metadata) {
+        const { frontmatter } = parseFrontmatter(content)
+        const parsed = parser.parse(content)
+        metadata = {
+          contentHash,
+          frontmatter,
+          aliases: extractAliases(frontmatter.aliases),
+          links: parsed.outLinks,
+          tags: parsed.inlineTags,
+          tagReferences: parsed.tagReferences,
+          lists: parsed.lists,
+        }
+        this.contents.set(contentHash, metadata)
+      }
+
+      this.commitPathMetadata({
+        ...current,
+        size: new TextEncoder().encode(content).byteLength,
+        contentHash,
+      }, metadata)
+      this.rebuildDerivedIndexes()
+      this.garbageCollect()
+      this.scheduleCacheSave()
+      this.trigger('changed', path)
+    })
   }
 
   async rebuild(): Promise<void> {
@@ -385,7 +450,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       if (this.garbageCollect()) await this.persistCache()
       return
     }
-    this.rebuildLinks()
+    this.rebuildDerivedIndexes()
     this.garbageCollect()
     await this.persistCache()
     this.trigger('resolved')
@@ -406,6 +471,39 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
   values(): CachedMetadata[] {
     return [...this.pathMetadata.values()]
+  }
+
+  /** List 内联字段中已经使用过的规范化 key。 */
+  getPropertyKeys(): string[] {
+    return [...this.propertyIndex.keys()].sort((left, right) =>
+      left.localeCompare(right))
+  }
+
+  /** 已解析 List 内联字段中某个 key 使用过的值。 */
+  getPropertyValues(property: string): string[] {
+    const values = this.propertyIndex.get(normalizePropertyKey(property))
+    if (!values) return []
+    return [...values.keys()].sort((left, right) =>
+      left.localeCompare(right, 'zh-CN'))
+  }
+
+  /** 倒排索引的内容身份副本；调用方不能修改内部 Set。 */
+  getPropertyContentHashes(property: string, value: string): string[] {
+    const hashes = this.propertyIndex
+      .get(normalizePropertyKey(property))
+      ?.get(normalizePropertyValue(value))
+    return hashes ? [...hashes].sort() : []
+  }
+
+  /** 把内容身份解析回当前 Vault 路径，供 Base 等批量展示。 */
+  getPropertyPaths(property: string, value: string): string[] {
+    const hashes = new Set(this.getPropertyContentHashes(property, value))
+    if (hashes.size === 0) return []
+    return [...this.files.values()]
+      .filter((file) =>
+        typeof file.contentHash === 'string' && hashes.has(file.contentHash))
+      .map((file) => file.path)
+      .sort((left, right) => left.localeCompare(right))
   }
 
   getFile(path: string): CachedFile | null {
@@ -525,7 +623,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     const changed = await this.cacheFile(vault, path, stat, parser)
     if (this.disposed) return
     if (!changed) return
-    this.rebuildLinks()
+    this.rebuildDerivedIndexes()
     this.garbageCollect()
     this.scheduleCacheSave()
     this.trigger('changed', path)
@@ -613,6 +711,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
         aliases,
         links: parsed.outLinks,
         tags: parsed.inlineTags,
+        tagReferences: parsed.tagReferences,
         lists: parsed.lists,
       }
       this.contents.set(file.contentHash, metadata)
@@ -638,6 +737,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       aliases: metadata.aliases,
       links: metadata.links,
       tags: metadata.tags,
+      tagReferences: metadata.tagReferences,
       lists: metadata.lists,
     }
     this.pathMetadata.set(file.path, cached)
@@ -655,7 +755,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       }
     }
     if (!changed) return false
-    this.rebuildLinks()
+    this.rebuildDerivedIndexes()
     if (!preserveContent) this.garbageCollect()
     this.scheduleCacheSave()
     this.trigger('deleted', path)
@@ -690,6 +790,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.resolvedLinks.clear()
     this.unresolvedLinks.clear()
     this.backlinks.clear()
+    this.propertyIndex.clear()
   }
 
   private enqueueUpdate(task: () => void | Promise<void>): Promise<void> {
@@ -765,10 +866,11 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (set.size === 0) map.delete(key)
   }
 
-  private rebuildLinks(): void {
+  private rebuildDerivedIndexes(): void {
     this.resolvedLinks.clear()
     this.unresolvedLinks.clear()
     this.backlinks.clear()
+    this.propertyIndex.clear()
 
     for (const [source, metadata] of this.pathMetadata) {
       for (const link of metadata.links) {
@@ -795,6 +897,28 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
         this.backlinks.set(resolution.path, sources)
       }
     }
+
+    const referencedHashes = new Set(
+      [...this.files.values()].flatMap((file) =>
+        file.contentHash ? [file.contentHash] : []),
+    )
+    for (const contentHash of referencedHashes) {
+      const metadata = this.contents.get(contentHash)
+      if (!metadata) continue
+      for (const item of metadata.lists) {
+        for (const [rawKey, rawValue] of Object.entries(item.fields)) {
+          const key = normalizePropertyKey(rawKey)
+          const value = normalizePropertyValue(rawValue)
+          if (!key || !value) continue
+          const values = this.propertyIndex.get(key) ??
+            new Map<string, Set<string>>()
+          const hashes = values.get(value) ?? new Set<string>()
+          hashes.add(contentHash)
+          values.set(value, hashes)
+          this.propertyIndex.set(key, values)
+        }
+      }
+    }
   }
 
   private async loadCache(): Promise<void> {
@@ -819,7 +943,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       const metadata = entry.hash ? this.contents.get(entry.hash) : undefined
       this.commitPathMetadata(file, metadata)
     }
-    this.rebuildLinks()
+    this.rebuildDerivedIndexes()
     this.trigger('resolved')
   }
 
@@ -1055,4 +1179,12 @@ function publicFile(file: InternalCachedFile): CachedFile {
     mtime: file.mtime,
     size: file.size,
   }
+}
+
+function normalizePropertyKey(value: string): string {
+  return value.trim().toLocaleLowerCase()
+}
+
+function normalizePropertyValue(value: string): string {
+  return value.trim()
 }

@@ -1,4 +1,5 @@
 import { Events } from '../events.ts'
+import { hashText } from '../lib/hash.ts'
 import {
   dirname,
   type FileStat,
@@ -21,6 +22,30 @@ import { scanFileTree } from './scanFileTree.ts'
 
 const SCAN_CONCURRENCY = 8
 const RENAME_ECHO_WINDOW_MS = 2_000
+const fallbackTextWriteLocks = new Map<string, Promise<void>>()
+
+export interface VaultTextSnapshot {
+  content: string
+  contentHash: string
+}
+
+export class VaultWriteConflictError extends Error {
+  readonly path: string
+  readonly expectedContentHash: string
+  readonly actualContentHash: string | null
+
+  constructor(
+    path: string,
+    expectedContentHash: string,
+    actualContentHash: string | null,
+  ) {
+    super(`文件已被其他程序修改：${path}`)
+    this.name = 'VaultWriteConflictError'
+    this.path = path
+    this.expectedContentHash = expectedContentHash
+    this.actualContentHash = actualContentHash
+  }
+}
 
 interface RenameGuard {
   oldPath: string
@@ -207,6 +232,11 @@ export class Vault extends Events<VaultEvents> {
     return this.adapter.read(path)
   }
 
+  async readTextSnapshot(path: string): Promise<VaultTextSnapshot> {
+    const content = await this.adapter.read(path)
+    return { content, contentHash: await hashText(content) }
+  }
+
   readBinary(path: string): Promise<Uint8Array> {
     return this.adapter.readBinary(path)
   }
@@ -216,8 +246,36 @@ export class Vault extends Events<VaultEvents> {
     content: string,
     options?: VaultMutationOptions,
   ): Promise<void> {
-    await this.adapter.write(path, content, options)
+    await this.withTextWriteLock(path, async () => {
+      if (options?.expectedContentHash !== undefined) {
+        let actualContentHash: string | null = null
+        try {
+          actualContentHash = (await this.readTextSnapshot(path)).contentHash
+        } catch {
+          // A deleted file is also a version conflict; the editor chooses the
+          // user-facing message after its explicit existence check.
+        }
+        if (actualContentHash !== options.expectedContentHash) {
+          throw new VaultWriteConflictError(
+            path,
+            options.expectedContentHash,
+            actualContentHash,
+          )
+        }
+      }
+      await this.adapter.write(path, content, options)
+    })
     if (this.initialized) await this.rebuild()
+  }
+
+  async writeText(
+    path: string,
+    content: string,
+    options?: VaultMutationOptions,
+  ): Promise<string> {
+    const contentHash = options?.contentHash ?? await hashText(content)
+    await this.write(path, content, { ...options, contentHash })
+    return contentHash
   }
 
   async writeBinary(
@@ -308,6 +366,24 @@ export class Vault extends Events<VaultEvents> {
     const rebuild = this.rebuild()
     if (!this.disposed) this.trigger('rescan')
     void rebuild.catch(() => {})
+  }
+
+  private withTextWriteLock<T>(
+    path: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const key = JSON.stringify([this.cacheKey, path])
+    const locks = globalThis.navigator?.locks
+    if (locks) return locks.request(`cnote:text-write:${key}`, operation)
+
+    const previous = fallbackTextWriteLocks.get(key) ?? Promise.resolve()
+    const pending = previous.catch(() => {}).then(operation)
+    const tracked = pending.then(() => undefined, () => undefined)
+    fallbackTextWriteLocks.set(key, tracked)
+    return pending.finally(() => {
+      if (fallbackTextWriteLocks.get(key) === tracked)
+        fallbackTextWriteLocks.delete(key)
+    })
   }
 
   private isRenameChangeEcho(

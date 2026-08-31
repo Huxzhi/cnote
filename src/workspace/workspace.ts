@@ -30,10 +30,10 @@ import {
   removeWorkspaceState,
   reorderTab,
   resizeSplit,
-  saveState,
   SIDEBAR_COLLAPSE_THRESHOLD,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
+  STORAGE_KEY,
   splitTabs,
   updateLeaf,
   updateLeafMeta,
@@ -78,6 +78,8 @@ export type FileOpenTarget = LeafTarget | WorkspaceLeaf | CreateLeafTarget
 export type ViewRuntimeState = 'deferred' | 'active' | 'cached'
 
 const REGION_KINDS: RegionKind[] = ['left', 'main', 'right']
+const WORKSPACE_SAVE_DELAY = 300
+const WORKSPACE_SAVE_STATUS_DURATION = 1800
 let nextEmbeddedFileViewId = 0
 
 export class Workspace extends Events<WorkspaceEvents> {
@@ -97,17 +99,24 @@ export class Workspace extends Events<WorkspaceEvents> {
     main: null,
     right: null,
   }
-  private statusText = { left: '', right: '' }
+  private statusText = { left: '', save: '', right: '' }
   private ribbonActions: RibbonAction[] = []
   private activeLeafId: string | null = null
   private layoutReadyCallbacks = new Set<() => void>()
   private ephemeralStates = new Map<string, unknown>()
+  private persistedLayout: string
+  private saveRevision = 0
+  private savedRevision = 0
+  private saveTimer: ReturnType<typeof setTimeout> | null = null
+  private saveStatusTimer: ReturnType<typeof setTimeout> | null = null
+  private savePromise: Promise<boolean> | null = null
   layoutReady = false
 
   constructor(storage: StorageLike) {
     super()
     this.storage = storage
     this.root = loadState(storage)
+    this.persistedLayout = serializeLayout(this.root) ?? ''
     this.activeLeafId = this.findInitialActiveLeafId()
   }
 
@@ -452,11 +461,10 @@ export class Workspace extends Events<WorkspaceEvents> {
    * Captures current View state and immediately flushes the workspace layout.
    * Normal layout mutations still use the storage layer's debounce.
    */
-  async save(): Promise<void> {
+  async save(): Promise<boolean> {
     for (const leafId of this.leaves.keys()) this.snapshotViewState(leafId)
-    getActiveWorkspace(this.root).mtime = Date.now()
-    saveState(this.storage, this.root)
-    await this.storage.flush?.()
+    this.persistLayoutIfChanged()
+    return this.flushWorkspaceSave()
   }
 
   /** 预览等内置模式之后、普通标签操作之前的插件模式菜单区域。 */
@@ -763,8 +771,7 @@ export class Workspace extends Events<WorkspaceEvents> {
     ws[kind].root = updateLeaf(ws[kind].root, leafId, { state })
     // View 内部状态不属于布局变化。插件已经自行更新 DOM，这里只持久化，
     // 不发送 layout-change，也不让 Workspace 介入 Leaf 内部的渲染。
-    ws.mtime = Date.now()
-    saveState(this.storage, this.root)
+    this.persistLayoutIfChanged()
   }
 
   // ----- 状态访问（视图层使用）-----
@@ -777,7 +784,7 @@ export class Workspace extends Events<WorkspaceEvents> {
     return getActiveWorkspace(this.root).ribbon.hiddenItems
   }
 
-  getStatusText(): { left: string; right: string } {
+  getStatusText(): { left: string; save: string; right: string } {
     return { ...this.statusText }
   }
 
@@ -795,10 +802,7 @@ export class Workspace extends Events<WorkspaceEvents> {
   // parts 声明本次变更影响的范围，视图层据此做局部重渲染。
   private commit(persist = true, parts: LayoutPart[] | 'all' = 'all'): void {
     this.syncActiveViews()
-    if (persist) {
-      getActiveWorkspace(this.root).mtime = Date.now()
-      saveState(this.storage, this.root)
-    }
+    if (persist) this.persistLayoutIfChanged()
     const change: LayoutChange = { parts }
     this.trigger('layout-change', change)
   }
@@ -1027,6 +1031,86 @@ export class Workspace extends Events<WorkspaceEvents> {
     this.commit(false, ['statusbar'])
   }
 
+  private persistLayoutIfChanged(): boolean {
+    const layout = serializeLayout(this.root)
+    if (layout === null || layout === this.persistedLayout) return false
+    getActiveWorkspace(this.root).mtime = Date.now()
+    const serialized = serializeState(this.root)
+    if (serialized === null) return false
+    this.storage.setItem(STORAGE_KEY, serialized)
+    this.persistedLayout = layout
+    this.saveRevision += 1
+    this.setWorkspaceSaveStatus('正在保存工作区…')
+    this.scheduleWorkspaceSave()
+    return true
+  }
+
+  private scheduleWorkspaceSave(): void {
+    if (this.saveTimer !== null) clearTimeout(this.saveTimer)
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null
+      void this.flushWorkspaceSave()
+    }, WORKSPACE_SAVE_DELAY)
+    unrefTimer(this.saveTimer)
+  }
+
+  private flushWorkspaceSave(): Promise<boolean> {
+    if (this.saveTimer !== null) {
+      clearTimeout(this.saveTimer)
+      this.saveTimer = null
+    }
+    if (this.savePromise) return this.savePromise
+    if (this.savedRevision === this.saveRevision) return Promise.resolve(false)
+
+    const revision = this.saveRevision
+    this.setWorkspaceSaveStatus('正在保存工作区…')
+    const pending = (async () => {
+      try {
+        await this.storage.flush?.()
+        this.savedRevision = Math.max(this.savedRevision, revision)
+        if (this.savedRevision === this.saveRevision) {
+          const time = new Date().toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })
+          this.setWorkspaceSaveStatus(`工作区已保存 ${time}`)
+          this.scheduleSaveStatusClear()
+        }
+        return true
+      } catch (error) {
+        this.setWorkspaceSaveStatus('工作区保存失败')
+        throw error
+      } finally {
+        this.savePromise = null
+        if (this.savedRevision !== this.saveRevision)
+          this.scheduleWorkspaceSave()
+      }
+    })()
+    this.savePromise = pending
+    return pending
+  }
+
+  private setWorkspaceSaveStatus(text: string): void {
+    if (this.saveStatusTimer !== null) {
+      clearTimeout(this.saveStatusTimer)
+      this.saveStatusTimer = null
+    }
+    if (this.statusText.save === text) return
+    this.statusText.save = text
+    this.trigger('layout-change', { parts: ['statusbar'] })
+  }
+
+  private scheduleSaveStatusClear(): void {
+    this.saveStatusTimer = setTimeout(() => {
+      this.saveStatusTimer = null
+      if (!this.statusText.save.startsWith('工作区已保存')) return
+      this.statusText.save = ''
+      this.trigger('layout-change', { parts: ['statusbar'] })
+    }, WORKSPACE_SAVE_STATUS_DURATION)
+    unrefTimer(this.saveStatusTimer)
+  }
+
   // ----- 多工作区 -----
 
   switchWorkspace(name: string): void {
@@ -1108,6 +1192,28 @@ function isCreateLeafTarget(
 
 function normalizeExtension(extension: string): string {
   return extension.replace(/^\./, '').toLowerCase()
+}
+
+function serializeLayout(root: RootState): string | null {
+  const workspaces = Object.fromEntries(
+    Object.entries(root.workspaces).map(([name, workspace]) => [
+      name,
+      { ...workspace, mtime: 0 },
+    ]),
+  )
+  return serializeState({ ...root, workspaces })
+}
+
+function serializeState(value: unknown): string | null {
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return null
+  }
+}
+
+function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
+  ;(timer as unknown as { unref?: () => void }).unref?.()
 }
 
 export function createWorkspace(storage: StorageLike): Workspace {

@@ -29,14 +29,9 @@ export interface RelatedLinkGroup {
   links: RelatedLink[]
 }
 
-export interface TagThumbnailFile {
-  path: string
-  thumbnail: string | null
-}
-
-export interface SameTagColumn {
+export interface SameTagGroup {
   tag: string
-  files: TagThumbnailFile[]
+  links: RelatedLink[]
 }
 
 export interface RelatedPagesContext {
@@ -106,10 +101,10 @@ export function collectRelatedLinkGroups(
   ].filter((group) => group.links.length > 0)
 }
 
-export function collectSameTagColumns(
+export function collectSameTagGroups(
   files: readonly TaggableFile[],
   currentPath: string,
-): SameTagColumn[] {
+): SameTagGroup[] {
   const current = files.find((file) => file.path === currentPath)
   if (!current) return []
   // The footer follows Dataview's file.etags semantics: nested tags are kept
@@ -118,7 +113,7 @@ export function collectSameTagColumns(
   return currentTags
     .map((tag) => ({
       tag,
-      files: files
+      links: files
         .filter(
           (file) =>
             file.path !== currentPath &&
@@ -126,13 +121,20 @@ export function collectSameTagColumns(
               (candidate) => normalizeTagKey(candidate) === normalizeTagKey(tag),
             ),
         )
-        .map((file) => ({
-          path: file.path,
-          thumbnail: thumbnailFromFrontmatter(file.frontmatter),
-        }))
+        .map((file) => {
+          const contexts = (file.tagReferences ?? [])
+            .filter((reference) =>
+              normalizeTagKey(reference.tag) === normalizeTagKey(tag))
+            .map((reference) => reference.context)
+          return {
+            path: file.path,
+            count: Math.max(1, contexts.length),
+            ...(contexts.length > 0 ? { contexts } : {}),
+          }
+        })
         .sort((left, right) => left.path.localeCompare(right.path)),
     }))
-    .filter((column) => column.files.length > 0)
+    .filter((group) => group.links.length > 0)
     .sort((left, right) => left.tag.localeCompare(right.tag))
 }
 
@@ -166,8 +168,8 @@ export function renderRelatedPages(
     if (links) sections.push(links)
   }
   if (options.showSameTagFilesAtBottom) {
-    const sameTags = renderer.renderTagColumns(
-      collectSameTagColumns(context.getMarkdownFiles(), path),
+    const sameTags = renderer.renderTagGroups(
+      collectSameTagGroups(context.getMarkdownFiles(), path),
     )
     if (sameTags) sections.push(sameTags)
   }
@@ -211,21 +213,26 @@ class RelatedPagesRenderer {
     return section
   }
 
-  renderTagColumns(columns: readonly SameTagColumn[]): HTMLElement | null {
-    if (columns.length === 0) return null
+  renderTagGroups(groups: readonly SameTagGroup[]): HTMLElement | null {
+    if (groups.length === 0) return null
     const section = this.document.createElement('section')
     section.className = 'markdown-related-pages__tags-section'
-    const columnsEl = this.document.createElement('div')
-    columnsEl.className = 'markdown-related-pages__tag-columns'
-    for (const column of columns)
-      columnsEl.appendChild(this.renderTagColumn(column))
-    section.appendChild(columnsEl)
+    for (const group of groups) {
+      const element = this.renderLinkGroup(
+        `#${group.tag}`,
+        group.links,
+        `tag:${normalizeTagKey(group.tag)}:`,
+      )
+      element.classList.add('markdown-related-pages__tag-group')
+      section.appendChild(element)
+    }
     return section
   }
 
   private renderLinkGroup(
     title: string,
     links: readonly RelatedLink[],
+    collapsePrefix = '',
   ): HTMLElement {
     const group = this.document.createElement('div')
     group.className = 'markdown-related-pages__link-group'
@@ -235,18 +242,24 @@ class RelatedPagesRenderer {
     const list = this.document.createElement('div')
     list.className = 'markdown-related-pages__link-list'
     for (const link of links) {
-      list.appendChild(this.renderRelatedLink(link))
+      list.appendChild(this.renderRelatedLink(
+        link,
+        `${collapsePrefix}${link.path}`,
+      ))
     }
     group.appendChild(list)
     return group
   }
 
-  private renderRelatedLink(link: RelatedLink): HTMLElement {
+  private renderRelatedLink(
+    link: RelatedLink,
+    collapseKey: string,
+  ): HTMLElement {
     if (!link.contexts) return this.renderLinkButton(link)
 
     const entry = this.document.createElement('details')
     entry.className = 'markdown-related-pages__backlink'
-    entry.open = !this.isBacklinkCollapsed(link.path)
+    entry.open = !this.isBacklinkCollapsed(collapseKey)
     const summary = this.document.createElement('summary')
     summary.className = 'markdown-related-pages__backlink-summary'
     summary.title = link.path
@@ -267,7 +280,7 @@ class RelatedPagesRenderer {
       contexts.appendChild(this.renderBacklinkContext(link.path, context))
     entry.appendChild(contexts)
     entry.addEventListener('toggle', () =>
-      this.setBacklinkCollapsed(link.path, !entry.open))
+      this.setBacklinkCollapsed(collapseKey, !entry.open))
     return entry
   }
 
@@ -307,43 +320,6 @@ class RelatedPagesRenderer {
     for (const view of this.contextViews.splice(0)) view.destroy()
   }
 
-  private renderTagColumn(column: SameTagColumn): HTMLElement {
-    const group = this.document.createElement('div')
-    group.className = 'markdown-related-pages__tag-column'
-    group.appendChild(this.renderHeading(`#${column.tag}`, column.files.length))
-    const cards = this.document.createElement('div')
-    cards.className = 'markdown-related-pages__thumbnails'
-    for (const file of column.files) cards.appendChild(this.renderThumbnail(file))
-    group.appendChild(cards)
-    return group
-  }
-
-  private renderThumbnail(file: TagThumbnailFile): HTMLElement {
-    const button = this.document.createElement('button')
-    button.type = 'button'
-    button.className = 'markdown-related-pages__thumbnail'
-    button.title = file.path
-    const preview = this.document.createElement('span')
-    preview.className = 'markdown-related-pages__thumbnail-preview'
-    const name = basename(file.path).replace(/\.md$/i, '')
-    if (file.thumbnail) {
-      const image = this.document.createElement('img')
-      image.src = file.thumbnail
-      image.alt = ''
-      image.loading = 'lazy'
-      preview.appendChild(image)
-    } else {
-      preview.classList.add('markdown-related-pages__thumbnail-preview--text')
-      preview.textContent = name.slice(0, 1).toLocaleUpperCase()
-    }
-    const title = this.document.createElement('span')
-    title.className = 'markdown-related-pages__thumbnail-title'
-    title.textContent = name
-    button.append(preview, title)
-    button.addEventListener('click', () => void this.openFile(file.path))
-    return button
-  }
-
   private renderHeading(title: string, count: number): HTMLElement {
     const heading = this.document.createElement('h3')
     heading.className = 'markdown-related-pages__heading'
@@ -355,19 +331,6 @@ class RelatedPagesRenderer {
     return heading
   }
 
-}
-
-function thumbnailFromFrontmatter(
-  frontmatter: Record<string, unknown> | undefined,
-): string | null {
-  if (!frontmatter) return null
-  for (const key of ['cover', 'image', 'thumbnail', 'banner']) {
-    const value = frontmatter[key]
-    if (typeof value !== 'string') continue
-    const source = value.trim().replace(/^!\[\[|\]\]$/g, '')
-    if (/^(?:https?:|data:|blob:)/i.test(source)) return source
-  }
-  return null
 }
 
 function normalizeTagKey(value: string): string {

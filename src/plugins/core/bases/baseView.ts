@@ -47,14 +47,6 @@ export class BaseView extends TextFileView {
     this.register(this.app.metadataCache.on('deleted', refresh))
     this.register(this.app.metadataCache.on('resolved', refresh))
 
-    const vault = this.app.vault
-    if (vault) {
-      this.register(
-        vault.on('modify', (path) => {
-          if (path === this.file && !this.isDirty()) this.reloadFile()
-        }),
-      )
-    }
   }
 
   getViewType(): string {

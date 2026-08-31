@@ -1,7 +1,11 @@
 import { markdown } from '@codemirror/lang-markdown'
 import { EditorState } from '@codemirror/state'
 import { GFM } from '@lezer/markdown'
-import type { ListItem, WikiLinkInfo } from '../../metadata/types.ts'
+import type {
+  ListItem,
+  TagReference,
+  WikiLinkInfo,
+} from '../../metadata/types.ts'
 import { inlineTagsField } from '../../plugins/core/tags/cm6/inlineTagsField.ts'
 import { listsField } from './listsField.ts'
 import { outLinksField } from './outLinksField.ts'
@@ -14,6 +18,7 @@ import { matchCodeLanguage } from './codeLanguages.ts'
 export interface ParseResult {
   outLinks: WikiLinkInfo[]
   inlineTags: string[]
+  tagReferences: TagReference[]
   lists: ListItem[]
 }
 
@@ -53,7 +58,7 @@ function splitWikiTarget(raw: string): { base: string; anchor?: string } {
   return anchor ? { base, anchor } : { base }
 }
 
-function linkContext(
+function lineContext(
   state: EditorState,
   offset: number,
 ): WikiLinkInfo['context'] {
@@ -92,7 +97,7 @@ function extractResult(state: EditorState): ParseResult {
         anchor,
         headingPath: l.headingPath ?? [],
         lineTags: lineOfTag.get(ln) ?? [],
-        context: linkContext(state, l.from ?? 0),
+        context: lineContext(state, l.from ?? 0),
         from: l.from ?? 0,
         to: l.to ?? 0,
       }
@@ -101,6 +106,13 @@ function extractResult(state: EditorState): ParseResult {
   return {
     outLinks,
     inlineTags: tagMatches.map((match) => match.tag),
+    tagReferences: tagMatches.map((match) => ({
+      tag: match.tag,
+      source: 'inline',
+      context: lineContext(state, match.from),
+      from: match.from,
+      to: match.to,
+    })),
     lists: state.field(listsField, false) ?? [],
   }
 }

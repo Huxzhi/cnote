@@ -4,7 +4,7 @@ import {
   collectBacklinkPages,
   collectForwardLinkPages,
   collectRelatedLinkGroups,
-  collectSameTagColumns,
+  collectSameTagGroups,
   readMarkdownRelatedOptions,
   withMarkdownRelatedOption,
 } from '../src/plugins/core/editor/relatedPages.ts'
@@ -114,7 +114,14 @@ test('zero-count link groups are omitted from the Markdown footer', () => {
   assert.deepEqual(collectRelatedLinkGroups([], []), [])
 })
 
-test('same-tag rows use explicit etags without flattened parent tags', () => {
+test('same-tag groups retain per-file tag contexts without flattened parent tags', () => {
+  const reference = (tag: string, line: string) => ({
+    tag,
+    source: 'inline' as const,
+    context: { before: null, line, after: null },
+    from: 0,
+    to: tag.length,
+  })
   const files = [
     {
       path: 'current.md',
@@ -124,6 +131,10 @@ test('same-tag rows use explicit etags without flattened parent tags', () => {
     {
       path: 'inline.md',
       tags: ['topic', 'project/home'],
+      tagReferences: [
+        reference('topic', 'Related to #topic'),
+        reference('project/home', '#project/home'),
+      ],
       frontmatter: { cover: 'https://example.com/inline.png' },
     },
     {
@@ -138,19 +149,25 @@ test('same-tag rows use explicit etags without flattened parent tags', () => {
     },
   ]
 
-  assert.deepEqual(collectSameTagColumns(files, 'current.md'), [
+  assert.deepEqual(collectSameTagGroups(files, 'current.md'), [
     {
       tag: 'status/active',
-      files: [{ path: 'frontmatter.md', thumbnail: null }],
+      links: [{
+        path: 'frontmatter.md',
+        count: 1,
+      }],
     },
     {
       tag: 'topic',
-      files: [
-        {
-          path: 'inline.md',
-          thumbnail: 'https://example.com/inline.png',
-        },
-      ],
+      links: [{
+        path: 'inline.md',
+        count: 1,
+        contexts: [{
+          before: null,
+          line: 'Related to #topic',
+          after: null,
+        }],
+      }],
     },
   ])
 })

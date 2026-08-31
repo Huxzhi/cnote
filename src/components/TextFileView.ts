@@ -1,5 +1,9 @@
 import { Notice } from './Notice.ts'
 import { EditableFileView } from './FileView.ts'
+import {
+  VaultWriteConflictError,
+  type VaultTextSnapshot,
+} from '../vault/vault.ts'
 
 /**
  * 文本文件视图基类：统一读取、写入、延迟保存和文件错误反馈。
@@ -11,14 +15,27 @@ export abstract class TextFileView extends EditableFileView {
   private dirty = false
   private changeVersion = 0
   private savePromise: Promise<void> | null = null
+  private baseContentHash: string | null = null
+  private externalConflict = false
+  private externalCheckVersion = 0
+  private writingFile = false
 
   protected abstract getViewData(): string
   protected abstract setViewData(data: string, clear: boolean): void
 
   protected beforeSave(_file: string): void {}
 
-  protected writeFile(file: string, content: string): Promise<void> {
-    return this.app.vault.write(file, content)
+  protected acceptLoadedContent(
+    _file: string,
+    _snapshot: VaultTextSnapshot,
+  ): void | Promise<void> {}
+
+  protected writeFile(
+    file: string,
+    content: string,
+    expectedContentHash: string,
+  ): Promise<string> {
+    return this.app.vault.writeText(file, content, { expectedContentHash })
   }
 
   protected requestSave(delay = 1500): void {
@@ -39,12 +56,9 @@ export abstract class TextFileView extends EditableFileView {
       return
     }
     try {
-      const content = await vault.read(file)
+      const snapshot = await vault.readTextSnapshot(file)
       if (this.file !== file) return
-      this.cancelPendingSave()
-      this.setViewData(content, true)
-      this.dirty = false
-      this.notifySaveStateChanged()
+      await this.applyLoadedSnapshot(file, snapshot)
     } catch {
       if (this.file === file) this.onFileError(`文件不存在: ${file}`)
     }
@@ -72,6 +86,20 @@ export abstract class TextFileView extends EditableFileView {
     return this.dirty
   }
 
+  protected override getIdleSaveStatus(): 'clean' | 'dirty' | 'conflict' {
+    return this.externalConflict
+      ? 'conflict'
+      : this.dirty
+        ? 'dirty'
+        : 'clean'
+  }
+
+  protected override onExternalFileModify(file: string): void {
+    if (this.writingFile) return
+    const version = ++this.externalCheckVersion
+    void this.inspectExternalModification(file, version)
+  }
+
   private async performSave(): Promise<void> {
     const file = this.file
     if (file === null) return
@@ -83,12 +111,24 @@ export abstract class TextFileView extends EditableFileView {
       this.showSaveError('保存失败：尚未打开文件夹')
       return
     }
+    const expectedContentHash = this.baseContentHash
+    if (expectedContentHash === null) {
+      this.showSaveError('保存失败：缺少文件读取基线，请重新打开文件')
+      return
+    }
     try {
       if (!(await vault.stat(file))) {
         this.showSaveError(`保存失败：文件不存在 ${file}`)
         return
       }
-      await this.writeFile(file, content)
+      this.writingFile = true
+      const contentHash = await this.writeFile(
+        file,
+        content,
+        expectedContentHash,
+      )
+      this.baseContentHash = contentHash
+      this.externalConflict = false
       // 保存期间可能继续输入；仅在内容没有继续变化时标记为干净。
       if (version === this.changeVersion) {
         this.dirty = false
@@ -102,8 +142,61 @@ export abstract class TextFileView extends EditableFileView {
       const time = new Date().toLocaleTimeString('zh-CN', { hour12: false })
       this.app.workspace.setStatusBar('right', `已保存 ${time}`)
     } catch (error) {
+      if (error instanceof VaultWriteConflictError) {
+        this.externalConflict = true
+        this.notifySaveStateChanged()
+        this.app.workspace.setStatusBar('right', '文件保存冲突')
+        this.showSaveError(
+          `保存冲突：${file} 已被其他程序修改，当前编辑内容尚未覆盖磁盘文件`,
+        )
+        return
+      }
       const detail = error instanceof Error ? error.message : String(error)
       this.showSaveError(`保存失败：${detail}`)
+    } finally {
+      this.writingFile = false
+    }
+  }
+
+  private async applyLoadedSnapshot(
+    file: string,
+    snapshot: VaultTextSnapshot,
+  ): Promise<void> {
+    await this.acceptLoadedContent(file, snapshot)
+    if (this.file !== file) return
+    this.externalCheckVersion++
+    this.cancelPendingSave()
+    this.setViewData(snapshot.content, true)
+    this.baseContentHash = snapshot.contentHash
+    this.externalConflict = false
+    this.dirty = false
+    this.notifySaveStateChanged()
+  }
+
+  private async inspectExternalModification(
+    file: string,
+    version: number,
+  ): Promise<void> {
+    try {
+      const snapshot = await this.app.vault.readTextSnapshot(file)
+      if (
+        version !== this.externalCheckVersion ||
+        this.file !== file ||
+        snapshot.contentHash === this.baseContentHash
+      ) return
+      if (!this.dirty) {
+        await this.applyLoadedSnapshot(file, snapshot)
+        return
+      }
+      this.externalConflict = true
+      this.notifySaveStateChanged()
+      this.app.workspace.setStatusBar('right', '检测到文件外部修改')
+      this.showSaveError(
+        `文件冲突：${file} 已被其他程序修改，当前编辑内容已保留且不会自动覆盖`,
+      )
+    } catch {
+      // Delete/rename events have their own lifecycle. The save path still
+      // performs an existence and version check before writing.
     }
   }
 

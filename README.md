@@ -52,7 +52,7 @@ flowchart TD
 - 所有文件操作统一走 `Vault` 抽象，功能代码不应直接操作本地目录句柄或 OPFS 句柄。
 - `Vault` 是 App 持有的文件整体，组合底层 adapter，并负责规范化 `fileMap`、`root` 与查询接口。
 - `MetadataCache` 对外只暴露 path→metadata；内容 hash、去重、文件身份校验和增量 change journal 都是内部实现。
-- 反链、已解析链接、标签汇总等派生数据只在当前 App 内存中计算；`App.config.metadataCachePath` 指向基础缓存的持久化与同步位置，默认是 `.cnote/metadataCache`。
+- 反链、已解析链接、标签汇总和 List 内联属性倒排表等派生数据只在当前 App 内存中计算；`App.config.metadataCachePath` 指向基础缓存的持久化与同步位置，默认是 `.cnote/metadataCache`。
 - IndexedDB 只保存同步凭据、`base/local/remote` 下载确认 revision、OPFS 操作意图、待发布本地变更和 Vault 历史等设备侧数据，不保存 MetadataCache 的 path 或 metadata。
 - Workspace 只管理布局、Leaf 和 View 生命周期；Leaf 内部如何重绘由注册该 View 的插件决定。
 - 插件通过公开注册接口扩展 View、文件类型、命令、Ribbon、设置页、CM6 扩展和菜单，并将清理函数交给插件生命周期管理。
@@ -92,7 +92,7 @@ navigator.storage.getDirectory()
 2. 创建 `VaultConfigStore`，确保 `.cnote` 和 `.cnote/plugins` 存在，并完整读取配置快照；在 UI 出现前加载 Vault 设置、主题和背景图片。
 3. 把排除规则和后台扫描偏好交给 Vault，随后由 `Vault.initialize()` 扫描用户文件，建立唯一的 `fileMap`、`root` 和父子引用，同时把扫描条目暴露到 `adapter.files`。
 4. 调用 `MetadataCache.create(vault, { archivePath: app.config.metadataCachePath })` 创建本 App 独占的缓存、变更日志和归档基线；工厂方法内部自动从配置位置导入 checkpoint 与 delta，调用方不负责启动导入。
-5. `MetadataCache` 把导入记录与实际文件 stat 合并，解析需要更新的 Markdown，并在内存中重建反链、链接解析和标签汇总；格式错误时清理归档状态并根据 Vault 文件重建。
+5. `MetadataCache` 把导入记录与实际文件 stat 合并，解析需要更新的 Markdown，并在第二阶段重建反链、链接解析、标签汇总和 `key → value → contentHash` 的 List 属性倒排表；格式错误时清理归档状态并根据 Vault 文件重建。
 6. 创建 Workspace、FileManager、CommandManager 和 SettingsRegistry，将 App 挂到 Workspace，然后注册 App 级命令和 Ribbon。
 7. 先加载不可禁用的核心插件，再按配置加载可选插件；插件全部就绪后才挂载 Workspace DOM。
 8. UI 可交互后启动浏览器生命周期处理、文件观察和周期校验。支持观察的 adapter 每 30 分钟做一次完整验证；不支持观察的环境每 5 分钟轮询。关闭后台扫描时只刷新当前活动文件。
@@ -128,7 +128,7 @@ navigator.storage.getDirectory()
 | Vault | `src/vault/vault.ts` | 组合 adapter，拥有 `fileMap`、`root`、规范化父子引用和文件树更新 | 持久化 Markdown metadata |
 | 文件树扫描 | `src/vault/scanFileTree.ts` | 通过 adapter 扫描目录并生成文件树批次 | metadata 解析或缓存持久化 |
 | Vault 配置 | `src/vault/config.ts` | `.cnote` 配置快照、文件排除规则的解析和路径过滤 | Markdown metadata 或远程协议 |
-| MetadataCache | `src/metadata/` | 对外提供 path→metadata，内部属性维护内容身份、运行时双链、archive base 与 changeLog | 物理文件树真相或设备凭据 |
+| MetadataCache | `src/metadata/` | 对外提供 path→metadata，内部属性维护内容身份、标签出现位置与上下文、运行时双链、archive base 与 changeLog | 物理文件树真相或设备凭据 |
 | MetadataCache 归档函数 | `src/metadata/cache/` | 以纯函数计算 checkpoint/delta、校验 hash 链；I/O 函数只通过 Vault 读写配置路径 | 持有 App 状态、IndexedDB 持久化或文件树扫描 |
 | Workspace | `src/workspace/` | 左/中/右区域、Split/Tabs/Leaf 布局、View 生命周期、文件打开去重、导航、局部重绘和布局持久化 | 直接读写浏览器文件系统或渲染插件内部内容 |
 | View 组件 | `src/components/` | View、FileView、EditableFileView、TextFileView、Modal、Menu、Notice 和命令面板等 UI 基础设施 | 全局 App 管理 |
@@ -177,9 +177,11 @@ Vault 直接维护运行时文件树和 adapter 的扫描快照；它不解析�
 
 业务层只有 `MetadataCache` 一个入口，不为 path 和 metadata 分别创建 Store 服务。两者只是类内部的 typed collection：保存时先安装新 hash 对应的 metadata，再切换 path 引用，最后统一清理已无任何 path 引用的旧 hash。
 
-反链、已解析/未解析链接、按文件名/别名查找以及标签汇总不写入归档，而是在每次启动时由基础缓存重新计算。文件树需求查询 `Vault`；语义搜索、标签、反链等需求查询 `MetadataCache`。不要为了取得文件列表触发 Markdown 内容解析。
+反链、已解析/未解析链接、按文件名/别名查找、标签汇总以及 List 内联属性倒排表不写入归档，而是在每次启动时由基础缓存重新计算。属性倒排表使用 `key → value → Set<contentHash>`：CM6 可直接查询已有 key/value，Base 等批量视图可再把内容哈希解析为当前路径；相同内容只建立一份语义索引，但仍可返回它对应的全部文件路径。文件树需求查询 `Vault`；语义搜索、标签、反链和属性值需求查询 `MetadataCache`。不要为了取得文件列表触发 Markdown 内容解析。
 
-Markdown 编辑器保存时会先规范化受管理的 frontmatter，并把 CM6 已解析出的 frontmatter、outlinks、tags 和 lists 与文本一起交给 `MetadataCache.writeEditorFile()`。MetadataCache 先准备内容 hash 对应的 metadata，再通过正常的 Vault `modify` 事件提交 path→metadata 和派生链接更新，从而避免对刚刚编辑的文档重复解析。编辑器修改后默认 1.5 秒延迟保存；全局 `Ctrl/Cmd+S` 立即调用当前活动 `EditableFileView.save()`，与 Workspace 布局保存是两条独立路径。
+Markdown 编辑器保存时会先规范化受管理的 frontmatter，并把 CM6 已解析出的 frontmatter、outlinks、tags 和 lists 与文本一起交给 `MetadataCache.writeEditorFile()`。MetadataCache 先准备内容 hash 对应的 metadata，再通过正常的 Vault `modify` 事件提交 path→metadata 和派生链接更新，从而避免对刚刚编辑的文档重复解析。编辑器修改后默认 1.5 秒延迟保存；全局 `Ctrl/Cmd+S` 会依次保存当前活动的 `EditableFileView` 并立即刷新待保存的 Workspace 布局。布局快照没有真实变化时不会更新时间戳或重复写入。
+
+文本文件打开时，Vault 对编辑器实际读取到的内容计算一次 SHA-256；该 hash 同时作为编辑会话的保存基线，并交给 MetadataCache 校验。缓存一致时不重复解析，不一致时以这份已读取内容修正 path→metadata。保存前 Vault 会在按 `vault + path` 串行的写锁中重新读取当前文件并比较基线：同一浏览器的多个 App 使用 Web Locks，不支持时使用进程内队列。外部内容已经变化时不会覆盖磁盘文件，编辑页继续保留本地内容，并在面包屑和状态栏显示“保存冲突”；没有本地修改的页面会自动载入外部版本。
 
 ### MetadataCache 的增量导入和导出
 
@@ -268,7 +270,7 @@ Workspace 的数据模型位于 `src/workspace/model.ts`，以 `SplitNode -> Tab
 
 ### 布局、Leaf 与文件打开
 
-Workspace 划分为 `left/main/right` 三个 region。每个 region 保存自己的 Split/Tabs/Leaf 树、宽度和折叠状态；侧栏拖到折叠阈值以下会直接隐藏。状态栏由 main region 定位，因此不会贴到整个浏览器窗口的最右侧。布局渲染器根据 `LayoutChange.parts` 只更新受影响的 region、Ribbon 或状态栏，插件 View 内部的局部状态变化不应要求 Workspace 重建整个 Leaf。
+Workspace 划分为 `left/main/right` 三个 region。每个 region 保存自己的 Split/Tabs/Leaf 树、宽度和折叠状态；侧栏拖到折叠阈值以下会直接隐藏。状态栏属于整个 Workspace 壳层并固定在应用窗口右下角，可显示布局“正在保存／已保存”状态。布局渲染器根据 `LayoutChange.parts` 只更新受影响的 region、Ribbon 或状态栏，插件 View 内部的局部状态变化不应要求 Workspace 重建整个 Leaf。
 
 打开文件统一调用 `Workspace.openFile(path, target?)`：
 
@@ -304,12 +306,12 @@ Markdown `![[path]]` 根据扩展名找到已注册 factory，创建一个不进
 Markdown 使用同一个 `MarkdownView` 承担编辑和预览，由 state 的 `mode` 决定创建可编辑 CM6 还是只读 CM6。主要扩展包括：
 
 - frontmatter 解析、隐藏和保存前格式化；
-- 标题、列表/任务、wiki link、标签、代码语言和 Markdown 快捷输入；
+- 标题、列表/任务、wiki link、标签、代码语言和 Markdown 快捷输入；任务内联字段默认提供 `area`、`project`、`due`、`completion`、`priority`，并从 MetadataCache 的属性倒排表补全已经使用过的自定义 key 和 value；
 - `[[...]]` 补全、链接解析和 Vault 文件拖入编辑器；
 - `![[...]]` Markdown 标题/块嵌入、图片嵌入，以及 Base、Canvas、Excalidraw 等已注册 FileView 的只读嵌入；
 - 可视化 Markdown 表格编辑，支持单元格输入、行列增加/删除/排序和仅在表格组件内部生效的 Pointer Events 行列拖动；左上角按钮可临时切回原始文本；
 - 编辑器右键菜单的插入、格式和剪贴板分区，以及插件命令扩展点；
-- 正文底部按文件折叠的正向链接、反向链接上下文和相同标签页面；没有内容的分区自动隐藏。
+- 正文底部按文件折叠地展示正向链接、反向链接和相同标签页面；相同标签按标签分组，正文 `#tag` 像双链一样展示所在行上下文，只有 frontmatter `tags` 而没有正文引用时只显示文章条目，没有内容的分区自动隐藏。
 
 文件标题只在 Markdown View 中显示，省略 `.md` 后缀并可原地重命名；实际操作调用 `app.fileManager.renameEntry()`。面包屑和文件名点击通过 File Explorer 插件公开的 `revealPath()` 定位文件树，不通过全局广播猜测 UI 状态。导航栏同时显示“已修改”或正在保存图标。
 

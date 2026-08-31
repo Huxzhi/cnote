@@ -1,6 +1,9 @@
+import type { TagReference } from '../../../metadata/types.ts'
+
 export interface TaggableFile {
   path: string
   tags: readonly string[]
+  tagReferences?: readonly TagReference[]
   frontmatter?: Record<string, unknown>
 }
 

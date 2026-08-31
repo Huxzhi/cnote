@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Vault } from '../src/vault/vault.ts'
+import {
+  Vault,
+  VaultWriteConflictError,
+} from '../src/vault/vault.ts'
 import { VaultAdapter } from '../src/vault/adapters/VaultAdapter.ts'
 import { TestOpfsVault } from './support/opfs.ts'
 
@@ -50,6 +53,46 @@ test('adapter watchers count every open view for the same file', async () => {
   stopSecond()
   assert.equal(adapter.watchers.has('a.md'), false)
 
+  vault.dispose()
+})
+
+test('Vault text writes reject a stale editor content hash', async () => {
+  const adapter = new TestOpfsVault({ 'a.md': '# Original' })
+  const vault = new Vault(adapter)
+  await vault.initialize()
+
+  const opened = await vault.readTextSnapshot('a.md')
+  await adapter.write('a.md', '# External change')
+
+  await assert.rejects(
+    vault.writeText('a.md', '# Local change', {
+      expectedContentHash: opened.contentHash,
+    }),
+    (error) => {
+      assert.ok(error instanceof VaultWriteConflictError)
+      assert.equal(error.path, 'a.md')
+      assert.equal(error.expectedContentHash, opened.contentHash)
+      assert.notEqual(error.actualContentHash, opened.contentHash)
+      return true
+    },
+  )
+  assert.equal(await vault.read('a.md'), '# External change')
+  vault.dispose()
+})
+
+test('Vault text writes return the new baseline after a matching write', async () => {
+  const adapter = new TestOpfsVault({ 'a.md': '# Original' })
+  const vault = new Vault(adapter)
+  await vault.initialize()
+
+  const opened = await vault.readTextSnapshot('a.md')
+  const savedHash = await vault.writeText('a.md', '# Saved', {
+    expectedContentHash: opened.contentHash,
+  })
+
+  const saved = await vault.readTextSnapshot('a.md')
+  assert.equal(saved.content, '# Saved')
+  assert.equal(saved.contentHash, savedHash)
   vault.dispose()
 })
 

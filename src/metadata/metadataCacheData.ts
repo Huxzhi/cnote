@@ -5,7 +5,7 @@ import {
   ArchiveFormatError,
   type IncrementalArchiveSnapshot,
 } from './cache/IncrementalArchive.ts'
-import type { ListItem, WikiLinkInfo } from './types.ts'
+import type { ListItem, TagReference, WikiLinkInfo } from './types.ts'
 
 export interface StoredContentMetadata {
   contentHash: string
@@ -13,6 +13,7 @@ export interface StoredContentMetadata {
   aliases: string[]
   links: WikiLinkInfo[]
   tags: string[]
+  tagReferences: TagReference[]
   lists: ListItem[]
 }
 
@@ -32,6 +33,8 @@ export function isStoredContentMetadata(
     isStringArray(value.aliases) &&
     Array.isArray(value.links) && value.links.every(isWikiLinkInfo) &&
     isStringArray(value.tags) &&
+    Array.isArray(value.tagReferences) &&
+    value.tagReferences.every(isTagReference) &&
     Array.isArray(value.lists) && value.lists.every(isListItem)
 }
 
@@ -120,15 +123,7 @@ export function extractAliases(value: unknown): string[] {
   return []
 }
 
-export async function hashText(content: string): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(content),
-  )
-  return [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('')
-}
+export { hashText } from '../lib/hash.ts'
 
 function isWikiLinkInfo(value: unknown): value is WikiLinkInfo {
   return isRecord(value) &&
@@ -147,6 +142,15 @@ function isWikiLinkContext(value: unknown): boolean {
     (value.before === null || typeof value.before === 'string') &&
     typeof value.line === 'string' &&
     (value.after === null || typeof value.after === 'string')
+}
+
+function isTagReference(value: unknown): value is TagReference {
+  return isRecord(value) &&
+    typeof value.tag === 'string' &&
+    value.source === 'inline' &&
+    isWikiLinkContext(value.context) &&
+    Number.isInteger(value.from) &&
+    Number.isInteger(value.to)
 }
 
 function isListItem(value: unknown): value is ListItem {

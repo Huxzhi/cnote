@@ -409,11 +409,22 @@ export class App extends Events<AppEvents> {
     })
     this.commands.addCommand({
       id: 'app:save-active-view',
-      name: '保存当前文件',
+      name: '保存当前文件与工作区',
       hotkeys: [{ modifiers: ['Mod'], key: 's' }],
-      callback: () => {
+      callback: async () => {
         const view = workspace.getActiveViewOfType(EditableFileView)
-        if (view) void view.save()
+        if (view) {
+          try {
+            await view.save()
+          } catch (error) {
+            console.error('Active file save failed:', error)
+          }
+        }
+        try {
+          await workspace.save()
+        } catch (error) {
+          console.error('Workspace save failed:', error)
+        }
       },
     })
     this.disposers.push(

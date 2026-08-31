@@ -61,7 +61,8 @@ export function mountWorkspace(
   const statusEl = div('workspace-statusbar')
   const switcher = createSwitcher(ws)
   bodyEl.append(ribbonEl, leftEl, mainEl, rightEl)
-  shell.append(bodyEl, switcher.el)
+  // 状态栏属于整个 Workspace 壳层，固定在应用窗口最右下角。
+  shell.append(bodyEl, statusEl, switcher.el)
   container.appendChild(shell)
 
   // 局部重渲染：按 layout-change 携带的变更范围只更新受影响的部分。
@@ -74,8 +75,6 @@ export function mountWorkspace(
     if (has('left')) renderRegion(dragManager, ws, leftEl, 'left')
     if (has('main')) {
       renderRegion(dragManager, ws, mainEl, 'main')
-      // 状态栏以 main region 为定位容器，不随右侧栏贴到窗口最右侧。
-      mainEl.appendChild(statusEl)
     }
     if (has('right')) renderRegion(dragManager, ws, rightEl, 'right')
     if (has('statusbar')) renderStatusBar(ws, statusEl)
@@ -468,9 +467,12 @@ function renderStatusBar(ws: Workspace, root: HTMLElement): void {
   root.innerHTML = ''
   const left = div('workspace-statusbar__left')
   left.textContent = text.left
+  const save = div('workspace-statusbar__save')
+  save.textContent = text.save
+  save.hidden = text.save === ''
   const right = div('workspace-statusbar__right')
   right.textContent = text.right
-  root.append(left, right)
+  root.append(left, save, right)
 }
 
 // =====================================================================
