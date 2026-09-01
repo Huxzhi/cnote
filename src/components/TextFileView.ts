@@ -58,7 +58,7 @@ export abstract class TextFileView extends EditableFileView {
     try {
       const snapshot = await vault.readTextSnapshot(file)
       if (this.file !== file) return
-      await this.applyLoadedSnapshot(file, snapshot)
+      this.applyLoadedSnapshot(file, snapshot)
     } catch {
       if (this.file === file) this.onFileError(`文件不存在: ${file}`)
     }
@@ -158,12 +158,10 @@ export abstract class TextFileView extends EditableFileView {
     }
   }
 
-  private async applyLoadedSnapshot(
+  private applyLoadedSnapshot(
     file: string,
     snapshot: VaultTextSnapshot,
-  ): Promise<void> {
-    await this.acceptLoadedContent(file, snapshot)
-    if (this.file !== file) return
+  ): void {
     this.externalCheckVersion++
     this.cancelPendingSave()
     this.setViewData(snapshot.content, true)
@@ -171,6 +169,22 @@ export abstract class TextFileView extends EditableFileView {
     this.externalConflict = false
     this.dirty = false
     this.notifySaveStateChanged()
+    // The exact file contents and save baseline are usable immediately.
+    // Metadata verification is derived work and must not delay first paint.
+    const refreshMetadata = () => {
+      try {
+        void Promise.resolve(this.acceptLoadedContent(file, snapshot)).catch(
+          (error) => {
+            console.error(`Metadata refresh failed for ${file}:`, error)
+          },
+        )
+      } catch (error) {
+        console.error(`Metadata refresh failed for ${file}:`, error)
+      }
+    }
+    const view = this.containerEl.ownerDocument.defaultView
+    if (view) view.setTimeout(refreshMetadata, 0)
+    else setTimeout(refreshMetadata, 0)
   }
 
   private async inspectExternalModification(
@@ -185,7 +199,7 @@ export abstract class TextFileView extends EditableFileView {
         snapshot.contentHash === this.baseContentHash
       ) return
       if (!this.dirty) {
-        await this.applyLoadedSnapshot(file, snapshot)
+        this.applyLoadedSnapshot(file, snapshot)
         return
       }
       this.externalConflict = true

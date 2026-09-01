@@ -309,6 +309,41 @@ test('MetadataCache reads and writes its configured Vault archive path', async (
   vault.dispose()
 })
 
+test('MetadataCache debounces runtime changes into automatic archive exports', async () => {
+  const adapter = new TestOpfsVault({ 'A.md': '# A' })
+  const vault = new Vault(adapter)
+  await vault.initialize()
+  const metadata = await MetadataCache.create(vault, {
+    autoExportDelay: 25,
+    autoExportMinInterval: 0,
+  })
+  await metadata.rebuild()
+
+  await waitFor(async () =>
+    (await vault.stat('.cnote/metadataCache/HEAD.json')) !== null)
+  const firstHead = JSON.parse(
+    await vault.read('.cnote/metadataCache/HEAD.json'),
+  )
+
+  await vault.write('A.md', '# Changed once')
+  await vault.write('A.md', '# Changed twice')
+  await metadata.whenIdle()
+  await waitFor(async () => {
+    const head = JSON.parse(
+      await vault.read('.cnote/metadataCache/HEAD.json'),
+    )
+    return head.generation > firstHead.generation
+  })
+
+  const secondHead = JSON.parse(
+    await vault.read('.cnote/metadataCache/HEAD.json'),
+  )
+  assert.equal(secondHead.generation, firstHead.generation + 1)
+  assert.equal(secondHead.deltas.length, 1)
+  metadata.dispose()
+  vault.dispose()
+})
+
 test('a new MetadataCache lifetime appends a new runtime Delta UUID', async () => {
   const adapter = new TestOpfsVault({ 'A.md': '# A' })
   const firstVault = new Vault(adapter)
@@ -353,3 +388,15 @@ test('OpfsVault binary writes preserve bytes and report byte size', async () => 
   )
   assert.equal((await vault.stat('asset.bin'))?.size, 4)
 })
+
+async function waitFor(
+  predicate: () => boolean | Promise<boolean>,
+  timeout = 1_000,
+): Promise<void> {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    if (await predicate()) return
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw new Error('Timed out waiting for condition')
+}

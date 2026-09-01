@@ -1,9 +1,5 @@
 import { Notice } from '../components/Notice.ts'
 import { Events } from '../events.ts'
-import {
-  createMarkdownParser,
-  type MarkdownParser,
-} from '../lib/cm6/parseMarkdown.ts'
 import type { FileStat } from '../vault/adapters/VaultAdapter.ts'
 import {
   basename,
@@ -42,7 +38,11 @@ import {
   type StoredPathMetadata,
   validatePathMetadataReferences,
 } from './metadataCacheData.ts'
-import { parseFrontmatter } from './parseFrontmatter.ts'
+import {
+  createMetadataContentParser,
+  type MetadataContentParser,
+} from './metadataParser.ts'
+import { MetadataWorker } from './metadataWorker.ts'
 import type {
   FileMeta,
   ListItem,
@@ -105,6 +105,15 @@ export interface MetadataCacheArchiveResult {
 
 export interface MetadataCacheOptions {
   archivePath?: string
+  /** Runtime auto-export debounce; tests may lower it deterministically. */
+  autoExportDelay?: number
+  /** Minimum interval between successful runtime archive exports. */
+  autoExportMinInterval?: number
+}
+
+export interface MetadataRebuildOptions {
+  /** Use the background parser for cold recovery or a synchronized batch. */
+  preferWorker?: boolean
 }
 
 export interface EditorMetadataSnapshot {
@@ -121,9 +130,15 @@ interface PreparedEditorMetadata {
   metadata: StoredContentMetadata
 }
 
+interface PendingForegroundUpdate {
+  generation: number
+  task: () => void | Promise<void>
+  resolve: () => void
+}
+
 export const DEFAULT_METADATA_CACHE_PATH = '.cnote/metadataCache'
-const CACHE_SAVE_DELAY = 15_000
-const CACHE_SAVE_MIN_INTERVAL = 30_000
+const AUTO_EXPORT_DELAY = 15_000
+const AUTO_EXPORT_MIN_INTERVAL = 30_000
 
 export class MetadataCache extends Events<MetadataCacheEvents> {
   private readonly vault: Vault
@@ -148,23 +163,41 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private lastExportedLogRevision = 0
   private nextLogRevision = 1
   private readonly archivePath: string
+  private readonly autoExportDelay: number
+  private readonly autoExportMinInterval: number
   private cacheExportPromise: Promise<void> | null = null
+  private archiveSavePromise: Promise<MetadataCacheArchiveResult> | null = null
+  private archiveSaveRequested = false
   private cacheLoaded = false
-  private cacheSaveTimer: ReturnType<typeof setTimeout> | null = null
-  private lastCacheSaveAt = 0
+  private autoExportTimer: ReturnType<typeof setTimeout> | null = null
+  private lastArchiveExportAt = 0
   private updateQueue: Promise<void> = Promise.resolve()
+  private readonly foregroundUpdates: PendingForegroundUpdate[] = []
+  private foregroundDrainScheduled = false
+  private rebuildRunning = false
+  private rebuildPromise: Promise<void> | null = null
   private readonly preparedEditorMetadata = new Map<
     string,
     PreparedEditorMetadata
   >()
   private updateGeneration = 0
   private scanVersion = 0
+  private preferWorkerForNextRebuild = false
+  private metadataWorker: MetadataWorker | null = null
   private disposed = false
 
   private constructor(vault: Vault, options: MetadataCacheOptions) {
     super()
     this.vault = vault
     this.archivePath = options.archivePath ?? DEFAULT_METADATA_CACHE_PATH
+    this.autoExportDelay = Math.max(
+      0,
+      options.autoExportDelay ?? AUTO_EXPORT_DELAY,
+    )
+    this.autoExportMinInterval = Math.max(
+      0,
+      options.autoExportMinInterval ?? AUTO_EXPORT_MIN_INTERVAL,
+    )
     this.unsubscribers = [
       vault.on('create', (path) =>
         this.enqueueUpdate(() => this.refreshPath(path)),
@@ -180,7 +213,9 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
           this.deletePath(path)
         }),
       ),
-      vault.on('rescan', () => this.enqueueUpdate(() => this.rebuild())),
+      vault.on('rescan', () => {
+        void this.rebuild()
+      }),
     ]
   }
 
@@ -207,19 +242,22 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.disposed = true
     this.scanVersion++
     this.updateGeneration++
-    if (this.cacheSaveTimer !== null) clearTimeout(this.cacheSaveTimer)
-    this.cacheSaveTimer = null
+    if (this.autoExportTimer !== null) clearTimeout(this.autoExportTimer)
+    this.autoExportTimer = null
     this.unsubscribeVaultEvents()
+    this.resolveForegroundUpdates()
+    this.metadataWorker?.dispose()
+    this.metadataWorker = null
     this.preparedEditorMetadata.clear()
     this.clearArchiveState()
-    this.lastCacheSaveAt = 0
+    this.lastArchiveExportAt = 0
     this.clear()
   }
 
   async flush(): Promise<void> {
-    if (this.cacheSaveTimer !== null) {
-      clearTimeout(this.cacheSaveTimer)
-      this.cacheSaveTimer = null
+    if (this.autoExportTimer !== null) {
+      clearTimeout(this.autoExportTimer)
+      this.autoExportTimer = null
     }
     await this.updateQueue
     await this.persistCache()
@@ -232,6 +270,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   /** Restores HEAD/checkpoint/deltas while the service is being created. */
   private async restoreLocalCache(): Promise<void> {
     const head = await readMetadataArchiveHead(this.vault, this.archivePath)
+    let restored = false
     if (head) {
       try {
         const snapshot = await loadArchiveDocuments(
@@ -244,12 +283,16 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
           { validateEntry: isMetadataArchiveEntry },
         )
         this.applyArchiveSnapshot(snapshot)
+        restored = true
       } catch (error) {
         if (!(error instanceof ArchiveFormatError)) throw error
         this.clearArchiveState()
         await clearMetadataArchive(this.vault, this.archivePath)
       }
     }
+    // Without a valid archive, the first metadata pass is a cold rebuild and
+    // should keep Markdown parsing off the UI thread.
+    this.preferWorkerForNextRebuild = !restored
     await this.reloadStoredCache()
   }
 
@@ -276,9 +319,28 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   }
 
   /** Persists Maps for lifecycle and sync callers without UI feedback. */
-  async save(): Promise<MetadataCacheArchiveResult> {
-    await this.flush()
-    return withMetadataArchiveLock(this.vault, () => this.exportArchive())
+  save(): Promise<MetadataCacheArchiveResult> {
+    this.archiveSaveRequested = true
+    if (this.archiveSavePromise) return this.archiveSavePromise
+    const pending = this.saveUntilCurrent().finally(() => {
+      if (this.archiveSavePromise === pending) this.archiveSavePromise = null
+    })
+    this.archiveSavePromise = pending
+    return pending
+  }
+
+  private async saveUntilCurrent(): Promise<MetadataCacheArchiveResult> {
+    let result: MetadataCacheArchiveResult | null = null
+    do {
+      this.archiveSaveRequested = false
+      await this.flush()
+      result = await withMetadataArchiveLock(
+        this.vault,
+        () => this.exportArchive(),
+      )
+      this.lastArchiveExportAt = Date.now()
+    } while (this.archiveSaveRequested && !this.disposed)
+    return result
   }
 
   /** Imports a synchronized archive and rebuilds all derived runtime data. */
@@ -320,7 +382,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (this.disposed) return
     await this.vault.whenReady()
     await this.loadCache()
-    await this.enqueueUpdate(() => this.refreshPath(path))
+    await this.enqueueForegroundUpdate(() => this.refreshPath(path))
   }
 
   /**
@@ -374,10 +436,9 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     contentHash: string,
   ): Promise<void> {
     if (this.disposed || !isMarkdownPath(path)) return
-    await this.vault.whenReady()
-    await this.loadCache()
+    if (!this.cacheLoaded) await this.loadCache()
     const parser = this.createParser()
-    await this.enqueueUpdate(() => {
+    await this.enqueueForegroundUpdate(() => {
       if (this.disposed) return
       const current = this.files.get(path)
       if (!current) return
@@ -388,17 +449,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
       let metadata = this.contents.get(contentHash)
       if (!metadata) {
-        const { frontmatter } = parseFrontmatter(content)
-        const parsed = parser.parse(content)
-        metadata = {
-          contentHash,
-          frontmatter,
-          aliases: extractAliases(frontmatter.aliases),
-          links: parsed.outLinks,
-          tags: parsed.inlineTags,
-          tagReferences: parsed.tagReferences,
-          lists: parsed.lists,
-        }
+        metadata = parser.parse(content, contentHash)
         this.contents.set(contentHash, metadata)
       }
 
@@ -409,51 +460,89 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       }, metadata)
       this.rebuildDerivedIndexes()
       this.garbageCollect()
-      this.scheduleCacheSave()
+      this.scheduleAutoExport()
       this.trigger('changed', path)
     })
   }
 
-  async rebuild(): Promise<void> {
+  rebuild(options: MetadataRebuildOptions = {}): Promise<void> {
+    if (this.disposed) return Promise.resolve()
+    if (options.preferWorker) this.preferWorkerForNextRebuild = true
+    if (this.rebuildPromise) return this.rebuildPromise
+    const pending = this.enqueueUpdate(async () => {
+      const preferWorker = this.preferWorkerForNextRebuild
+      this.preferWorkerForNextRebuild = false
+      await this.performRebuild(preferWorker)
+    })
+      .finally(() => {
+        if (this.rebuildPromise === pending) this.rebuildPromise = null
+      })
+    this.rebuildPromise = pending
+    return pending
+  }
+
+  private async performRebuild(preferWorker = false): Promise<void> {
     if (this.disposed) return
+    this.rebuildRunning = true
     const vault = this.vault
-    await vault.whenReady()
-    await this.loadCache()
-    const parser = this.createParser()
+    try {
+      await vault.whenReady()
+      await this.loadCache()
+      await this.drainForegroundUpdates()
+      const parser = this.createParser()
 
-    const version = ++this.scanVersion
-    const nextPaths = new Set<string>()
-    let changed = false
-    await vault.whenSettled()
-    const entries = vault.getFiles()
+      const version = ++this.scanVersion
+      const nextPaths = new Set<string>()
+      let changed = false
+      await vault.whenSettled()
+      const entries = vault.getFiles()
 
-    for (const entry of entries) {
-      if (version !== this.scanVersion) return
-      const stat = entry.stat
-      if (stat.kind !== 'file') continue
-      nextPaths.add(entry.path)
-      // A sparse OPFS entry is already represented by the synchronized
-      // archive. Rebuilding it must not download the file body in background.
-      if (stat.availability === 'remote') continue
-      changed =
-        (await this.cacheFile(vault, entry.path, stat, parser)) || changed
-    }
-
-    for (const path of [...this.files.keys()]) {
-      if (!nextPaths.has(path)) {
-        this.removePathData(path)
-        this.trigger('deleted', path)
-        changed = true
+      for (const entry of entries) {
+        if (version !== this.scanVersion) return
+        const stat = entry.stat
+        if (stat.kind !== 'file') continue
+        nextPaths.add(entry.path)
+        // A sparse OPFS entry is already represented by the synchronized
+        // archive. Rebuilding it must not download the file body in background.
+        if (stat.availability !== 'remote')
+          changed =
+            (await this.cacheFile(
+              vault,
+              entry.path,
+              stat,
+              parser,
+              preferWorker,
+            )) || changed
+        // A foreground file open only waits for the current scan item. Its
+        // exact snapshot is committed before the scan continues.
+        await this.drainForegroundUpdates()
       }
+
+      for (const path of [...this.files.keys()]) {
+        if (!nextPaths.has(path)) {
+          this.removePathData(path)
+          this.trigger('deleted', path)
+          changed = true
+        }
+      }
+      if (!changed) {
+        if (this.garbageCollect()) {
+          await this.persistCache()
+          this.scheduleAutoExport()
+        }
+        return
+      }
+      this.rebuildDerivedIndexes()
+      this.garbageCollect()
+      await this.persistCache()
+      this.scheduleAutoExport()
+      this.trigger('resolved')
+    } finally {
+      await this.drainForegroundUpdates()
+      this.rebuildRunning = false
+      if (this.foregroundUpdates.length > 0)
+        this.scheduleForegroundDrain()
     }
-    if (!changed) {
-      if (this.garbageCollect()) await this.persistCache()
-      return
-    }
-    this.rebuildDerivedIndexes()
-    this.garbageCollect()
-    await this.persistCache()
-    this.trigger('resolved')
   }
 
   /** Returns parsed metadata by Vault path. Content hashes stay private. */
@@ -592,8 +681,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     return { kind: 'missing' }
   }
 
-  private createParser(): MarkdownParser {
-    return createMarkdownParser()
+  private createParser(): MetadataContentParser {
+    return createMetadataContentParser()
   }
 
   private async refreshPath(path: string): Promise<void> {
@@ -617,7 +706,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       return
     }
     if (stat.kind === 'folder') {
-      await this.rebuild()
+      await this.performRebuild()
       return
     }
     const changed = await this.cacheFile(vault, path, stat, parser)
@@ -625,7 +714,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (!changed) return
     this.rebuildDerivedIndexes()
     this.garbageCollect()
-    this.scheduleCacheSave()
+    this.scheduleAutoExport()
     this.trigger('changed', path)
   }
 
@@ -638,7 +727,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     vault: Vault,
     path: string,
     stat: FileStat,
-    parser: MarkdownParser,
+    parser: MetadataContentParser,
+    preferWorker = false,
   ): Promise<boolean> {
     const file = this.buildCachedFile(path, stat)
     const previous = this.files.get(path)
@@ -702,18 +792,15 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
     let metadata = this.contents.get(file.contentHash)
     if (!metadata) {
-      const { frontmatter } = parseFrontmatter(content)
-      const parsed = parser.parse(content)
-      const aliases = extractAliases(frontmatter.aliases)
-      metadata = {
-        contentHash: file.contentHash,
-        frontmatter,
-        aliases,
-        links: parsed.outLinks,
-        tags: parsed.inlineTags,
-        tagReferences: parsed.tagReferences,
-        lists: parsed.lists,
-      }
+      const parsedMetadata = preferWorker
+        ? await this.getMetadataWorker().parse(content, file.contentHash)
+        : parser.parse(content, file.contentHash)
+      if (!parsedMetadata || this.disposed) return false
+      if (
+        preferWorker &&
+        !sameFileIdentity(stat, await vault.stat(path))
+      ) return false
+      metadata = parsedMetadata
       this.contents.set(file.contentHash, metadata)
     }
     this.commitPathMetadata(file, metadata)
@@ -757,7 +844,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (!changed) return false
     this.rebuildDerivedIndexes()
     if (!preserveContent) this.garbageCollect()
-    this.scheduleCacheSave()
+    this.scheduleAutoExport()
     this.trigger('deleted', path)
     return true
   }
@@ -806,6 +893,57 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     return this.updateQueue
   }
 
+  private enqueueForegroundUpdate(
+    task: () => void | Promise<void>,
+  ): Promise<void> {
+    if (this.disposed) return Promise.resolve()
+    const generation = this.updateGeneration
+    const pending = new Promise<void>((resolve) => {
+      this.foregroundUpdates.push({ generation, task, resolve })
+    })
+    if (!this.rebuildRunning) this.scheduleForegroundDrain()
+    return pending
+  }
+
+  private scheduleForegroundDrain(): void {
+    if (this.disposed || this.foregroundDrainScheduled) return
+    this.foregroundDrainScheduled = true
+    void this.enqueueUpdate(async () => {
+      this.foregroundDrainScheduled = false
+      await this.drainForegroundUpdates()
+    }).finally(() => {
+      if (
+        !this.disposed &&
+        !this.rebuildRunning &&
+        this.foregroundUpdates.length > 0
+      )
+        this.scheduleForegroundDrain()
+    })
+  }
+
+  private async drainForegroundUpdates(): Promise<void> {
+    while (this.foregroundUpdates.length > 0) {
+      const pending = this.foregroundUpdates.shift()
+      if (!pending) return
+      try {
+        if (
+          !this.disposed &&
+          pending.generation === this.updateGeneration
+        )
+          await pending.task()
+      } catch (error) {
+        console.error('Metadata cache foreground update failed:', error)
+      } finally {
+        pending.resolve()
+      }
+    }
+  }
+
+  private resolveForegroundUpdates(): void {
+    this.foregroundDrainScheduled = false
+    for (const pending of this.foregroundUpdates.splice(0)) pending.resolve()
+  }
+
   private unsubscribeVaultEvents(): void {
     for (const unsub of this.unsubscribers) unsub()
     this.unsubscribers = []
@@ -838,6 +976,11 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     )
       return null
     return cached.contentHash ?? null
+  }
+
+  private getMetadataWorker(): MetadataWorker {
+    this.metadataWorker ??= new MetadataWorker()
+    return this.metadataWorker
   }
 
   private canonicalLinkPath(target: string): string {
@@ -928,8 +1071,6 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       (left, right) => left.path.localeCompare(right.path),
     )
     const contents = [...this.metadataRecords.values()]
-    this.lastCacheSaveAt = Date.now()
-
     this.clear()
     for (const metadata of contents)
       this.contents.set(metadata.contentHash, metadata)
@@ -947,26 +1088,30 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.trigger('resolved')
   }
 
-  private scheduleCacheSave(): void {
-    if (this.cacheSaveTimer !== null) return
-    const sinceLastSave = Date.now() - this.lastCacheSaveAt
+  private scheduleAutoExport(): void {
+    if (this.disposed) return
+    if (this.autoExportTimer !== null) clearTimeout(this.autoExportTimer)
+    const sinceLastSave = Date.now() - this.lastArchiveExportAt
     const delay = Math.max(
-      CACHE_SAVE_DELAY,
-      CACHE_SAVE_MIN_INTERVAL - sinceLastSave,
+      this.autoExportDelay,
+      this.autoExportMinInterval - sinceLastSave,
     )
-    this.cacheSaveTimer = setTimeout(() => {
-      this.cacheSaveTimer = null
-      void this.persistCache()
+    this.autoExportTimer = setTimeout(() => {
+      this.autoExportTimer = null
+      void this.save().catch((error) => {
+        console.error('Metadata cache auto-export failed:', error)
+        this.scheduleAutoExport()
+      })
     }, delay)
-    const timer = this.cacheSaveTimer as unknown as { unref?: () => void }
+    const timer = this.autoExportTimer as unknown as { unref?: () => void }
     timer.unref?.()
   }
 
   private async persistCache(journal = true): Promise<void> {
     if (!this.cacheLoaded) return
-    if (this.cacheSaveTimer !== null) {
-      clearTimeout(this.cacheSaveTimer)
-      this.cacheSaveTimer = null
+    if (this.autoExportTimer !== null) {
+      clearTimeout(this.autoExportTimer)
+      this.autoExportTimer = null
     }
     this.garbageCollect()
 
@@ -1004,7 +1149,6 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
         ? (key, operation) => this.recordChange('path', key, operation)
         : null,
     )
-    this.lastCacheSaveAt = Date.now()
   }
 
   private async exportArchive(): Promise<MetadataCacheArchiveResult> {
@@ -1187,4 +1331,14 @@ function normalizePropertyKey(value: string): string {
 
 function normalizePropertyValue(value: string): string {
   return value.trim()
+}
+
+function sameFileIdentity(
+  expected: FileStat,
+  current: FileStat | null,
+): boolean {
+  return current?.kind === 'file' &&
+    current.mtime === expected.mtime &&
+    current.size === expected.size &&
+    current.sourceRevision === expected.sourceRevision
 }

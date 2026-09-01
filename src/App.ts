@@ -518,6 +518,10 @@ export class App extends Events<AppEvents> {
       void this.flushAppState()
     }
     const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void this.flushAppState()
+        return
+      }
       if (
         document.visibilityState === 'visible' &&
         this.stopVaultWatching === null &&
@@ -538,7 +542,9 @@ export class App extends Events<AppEvents> {
 
   private restartFileMaintenance(): void {
     this.stopFileMaintenance()
-    void this.runFileMaintenance()
+    // Vault.initialize() has just produced the canonical fileMap. The first
+    // metadata pass can reuse it instead of immediately scanning storage again.
+    void this.runFileMaintenance(false)
     this.fileMaintenanceTimer = setInterval(
       () => void this.runFileMaintenance(),
       this.stopVaultWatching !== null
@@ -558,12 +564,12 @@ export class App extends Events<AppEvents> {
     this.fileMaintenanceRun = null
   }
 
-  private runFileMaintenance(): Promise<void> {
+  private runFileMaintenance(refreshVault = true): Promise<void> {
     if (this.fileMaintenanceRun) return this.fileMaintenanceRun
     this.lastFileMaintenanceAt = Date.now()
     const scan = (async () => {
       if (this.deviceSettings.backgroundFileScanning) {
-        await this.vault.rebuild()
+        if (refreshVault) await this.vault.rebuild()
         if (!this.deviceSettings.backgroundFileScanning) return
         await this.metadataCache.rebuild()
         return
@@ -631,12 +637,15 @@ export class App extends Events<AppEvents> {
   }
 
   private async flushAppState(): Promise<void> {
-    if (this.workspace) await this.workspace.save()
-    else await this.configStore?.flush()
-    if (!this.metadataCache) return
-    await this.metadataCache.save().catch((error) => {
-      console.error('Metadata cache export failed:', error)
-    })
+    const workspaceSave = this.workspace
+      ? this.workspace.save()
+      : this.configStore?.flush() ?? Promise.resolve()
+    const metadataSave = this.metadataCache
+      ? this.metadataCache.save().catch((error) => {
+          console.error('Metadata cache export failed:', error)
+        })
+      : Promise.resolve()
+    await Promise.all([workspaceSave, metadataSave])
   }
 
   private async loadBackgroundImages(): Promise<void> {

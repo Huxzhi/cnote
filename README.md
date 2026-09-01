@@ -128,7 +128,7 @@ navigator.storage.getDirectory()
 | Vault | `src/vault/vault.ts` | 组合 adapter，拥有 `fileMap`、`root`、规范化父子引用和文件树更新 | 持久化 Markdown metadata |
 | 文件树扫描 | `src/vault/scanFileTree.ts` | 通过 adapter 扫描目录并生成文件树批次 | metadata 解析或缓存持久化 |
 | Vault 配置 | `src/vault/config.ts` | `.cnote` 配置快照、文件排除规则的解析和路径过滤 | Markdown metadata 或远程协议 |
-| MetadataCache | `src/metadata/` | 对外提供 path→metadata，内部属性维护内容身份、标签出现位置与上下文、运行时双链、archive base 与 changeLog | 物理文件树真相或设备凭据 |
+| MetadataCache | `src/metadata/` | 对外提供 path→metadata，内部属性维护内容身份、标签出现位置与上下文、运行时双链、archive base 与 changeLog；冷重建和同步批量对账可把纯解析交给单个 Worker | 物理文件树真相或设备凭据 |
 | MetadataCache 归档函数 | `src/metadata/cache/` | 以纯函数计算 checkpoint/delta、校验 hash 链；I/O 函数只通过 Vault 读写配置路径 | 持有 App 状态、IndexedDB 持久化或文件树扫描 |
 | Workspace | `src/workspace/` | 左/中/右区域、Split/Tabs/Leaf 布局、View 生命周期、文件打开去重、导航、局部重绘和布局持久化 | 直接读写浏览器文件系统或渲染插件内部内容 |
 | View 组件 | `src/components/` | View、FileView、EditableFileView、TextFileView、Modal、Menu、Notice 和命令面板等 UI 基础设施 | 全局 App 管理 |
@@ -181,7 +181,9 @@ Vault 直接维护运行时文件树和 adapter 的扫描快照；它不解析�
 
 Markdown 编辑器保存时会先规范化受管理的 frontmatter，并把 CM6 已解析出的 frontmatter、outlinks、tags 和 lists 与文本一起交给 `MetadataCache.writeEditorFile()`。MetadataCache 先准备内容 hash 对应的 metadata，再通过正常的 Vault `modify` 事件提交 path→metadata 和派生链接更新，从而避免对刚刚编辑的文档重复解析。编辑器修改后默认 1.5 秒延迟保存；全局 `Ctrl/Cmd+S` 会依次保存当前活动的 `EditableFileView` 并立即刷新待保存的 Workspace 布局。布局快照没有真实变化时不会更新时间戳或重复写入。
 
-文本文件打开时，Vault 对编辑器实际读取到的内容计算一次 SHA-256；该 hash 同时作为编辑会话的保存基线，并交给 MetadataCache 校验。缓存一致时不重复解析，不一致时以这份已读取内容修正 path→metadata。保存前 Vault 会在按 `vault + path` 串行的写锁中重新读取当前文件并比较基线：同一浏览器的多个 App 使用 Web Locks，不支持时使用进程内队列。外部内容已经变化时不会覆盖磁盘文件，编辑页继续保留本地内容，并在面包屑和状态栏显示“保存冲突”；没有本地修改的页面会自动载入外部版本。
+文本文件打开时，Vault 对编辑器实际读取到的内容计算一次 SHA-256；该 hash 同时作为编辑会话的保存基线，并交给 MetadataCache 校验。正文会在读取和 hash 完成后立即进入 View，MetadataCache 校验则从下一任务开始在后台执行，不阻塞首屏。启动后的首次 metadata 维护直接复用 `Vault.initialize()` 已建立的 `fileMap`，不会立刻重复扫描存储；全量 metadata 扫描每处理一个文件都会让出前台通道，已打开文件的精确快照优先提交。没有有效归档的冷重建以及同步后的批量对账会懒加载单个 Metadata Worker，把 frontmatter、链接、标签和列表等纯 Markdown 解析移出 UI 线程；普通打开、保存和少量增量变化仍在主线程按高优先级处理。Worker 不修改 Map 或 changeLog，结果返回后主线程会再次核对文件身份，再统一提交缓存和事件；浏览器不支持 Worker 或 Worker 加载失败时自动回退到相同的主线程纯解析器。缓存一致时不重复解析，不一致时以实际读取内容修正 path→metadata。Markdown 底部的双链、标签和上下文 CM6 也不参与首屏：短文档在下一帧渲染，长文档等滚动接近底部后再渲染。保存前 Vault 会在按 `vault + path` 串行的写锁中重新读取当前文件并比较基线：同一浏览器的多个 App 使用 Web Locks，不支持时使用进程内队列。外部内容已经变化时不会覆盖磁盘文件，编辑页继续保留本地内容，并在面包屑和状态栏显示“保存冲突”；没有本地修改的页面会自动载入外部版本。
+
+MetadataCache 的运行期变化会防抖自动导出到配置路径，并持续覆盖本次 App UUID 对应的 Delta；没有新 revision 时归档算法不会重写文件。页面进入后台时立即启动 Workspace 和 MetadataCache 的并行落盘，`pagehide` 再做相同的尽力刷新，但不会在文件 View 仍可能加载时主动调用其 `save()`。切换 Vault 和主动关闭 App 才会先等待所有可编辑 View 保存完毕，再等待 Workspace 与 MetadataCache 完成，因此这些受控关闭路径能够保证最终导出。
 
 ### MetadataCache 的增量导入和导出
 
@@ -431,7 +433,7 @@ Workspace 公开三类菜单事件：`file-menu` 用于文件树条目，`tab-me
 3. 把普通远程文件写入持久化清单而不下载正文；`.cnote` 的依赖文件优先下载，MetadataCache `HEAD.json` 最后下载。
 4. 同步插件使用 IndexedDB 的下载确认状态和 OPFS 待发布日志比较 revision。远程下载不会形成用户修改；普通文件通过 `read/readBinary` 物化后也仍是干净副本，只有 `write/rename/remove` 才形成离线修改。
 5. 远端变化且本地没有修改时，只更新远程占位状态，或在文件已经物化时刷新本地副本；本地和远端都变化时保留本地并报告冲突。远端缺失不会自动删除本地文件。
-6. 下载结束后让 Vault 刷新完整逻辑 `fileMap`，再调用 MetadataCache `reload()`。不紧接着完整解析普通文件，否则会破坏按需下载；运行时双链由已导入的基础缓存重建。
+6. 下载结束后让 Vault 刷新完整逻辑 `fileMap`，再调用 MetadataCache `reload()` 并以 Worker 优先模式对账。远程未物化文件仍会跳过，不触发按需下载；只有本地已有且确实失效的 Markdown 才进入 Worker，运行时双链由导入和对账后的基础缓存重建。
 
 OPFS 的普通 write/rename/remove 会把文件级 set/remove 合并到自己的 `pending-file-changes`；远程下载不写该日志。MetadataCache 自动导出则写入 `pending-archive-changes`，后续上传必须将整个归档作为一个发布单元处理。当前明确不做：上传、删除本地独有文件、根据远程缺失删除文件、自动解决内容冲突。扩展同步协议时应实现 `RemoteFileSource`，且凭据和下载确认状态必须保留在同步插件的设备侧存储。
 

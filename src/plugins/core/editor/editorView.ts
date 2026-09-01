@@ -47,6 +47,8 @@ import {
 /** Markdown 文本文件视图：TextFileView 负责文件读写，CM6 负责编辑。 */
 export class MarkdownView extends TextFileView {
   private readonly messageEl: HTMLElement
+  private readonly scrollEl: HTMLElement
+  private readonly relatedPagesSentinel: HTMLElement
   private readonly relatedPagesEl: HTMLElement
   private readonly unwatchMetadata: (() => void)[]
   private cm: EditorView | null = null
@@ -60,6 +62,10 @@ export class MarkdownView extends TextFileView {
   private mainExtensionContext: MarkdownEditorExtensionContext | null = null
   private renderedMode: 'view' | 'edit' | null = null
   private disposeRelatedPages: () => void = () => {}
+  private relatedPagesObserver: IntersectionObserver | null = null
+  private relatedPagesNearViewport = false
+  private relatedPagesDirty = true
+  private cancelRelatedPagesFrame: (() => void) | null = null
   private readonly collapsedBacklinkSources = new Set<string>()
 
   constructor(
@@ -72,10 +78,10 @@ export class MarkdownView extends TextFileView {
     this.contextMenuRegistry = contextMenuRegistry
     this.relatedOptions = this.getDefaultRelatedOptions()
     this.containerEl.classList.add('markdown-view')
-    const scrollEl = document.createElement('div')
-    scrollEl.className = 'markdown-view__scroll'
-    this.contentEl.before(scrollEl)
-    scrollEl.appendChild(this.contentEl)
+    this.scrollEl = document.createElement('div')
+    this.scrollEl.className = 'markdown-view__scroll'
+    this.contentEl.before(this.scrollEl)
+    this.scrollEl.appendChild(this.contentEl)
     this.fileTitle = new MarkdownFileTitle(this.contentEl, {
       getPath: () => this.file,
       save: () => this.save(),
@@ -95,11 +101,14 @@ export class MarkdownView extends TextFileView {
     this.relatedPagesEl.className = 'markdown-related-pages'
     this.relatedPagesEl.setAttribute('aria-label', '关联页面')
     this.relatedPagesEl.hidden = true
-    scrollEl.appendChild(this.relatedPagesEl)
+    this.relatedPagesSentinel = document.createElement('div')
+    this.relatedPagesSentinel.className = 'markdown-related-pages__sentinel'
+    this.scrollEl.append(this.relatedPagesSentinel, this.relatedPagesEl)
+    this.observeRelatedPagesViewport()
 
     const refreshMetadataPath = () => {
       this.refreshRegisteredExtensionData(true)
-      this.renderRelatedPages()
+      this.invalidateRelatedPages()
     }
     const refreshAllMetadata = () => {
       this.embedRevision++
@@ -143,7 +152,7 @@ export class MarkdownView extends TextFileView {
     )
     super.setState(state)
     this.refreshRegisteredExtensionData(false)
-    this.renderRelatedPages()
+    this.invalidateRelatedPages()
   }
 
   protected getViewData(): string {
@@ -183,6 +192,7 @@ export class MarkdownView extends TextFileView {
   }
 
   protected override onFilePathChanged(file: string | null): void {
+    this.resetRelatedPages()
     this.fileTitle.setPath(file)
     this.fileTitle.setDisplayOptions({
       editable: this.getMode() === 'edit',
@@ -256,7 +266,7 @@ export class MarkdownView extends TextFileView {
           parent: this.contentEl,
         })
         this.renderedMode = 'view'
-        this.renderRelatedPages()
+        this.invalidateRelatedPages()
         this.requestLayout()
         return
       }
@@ -334,7 +344,7 @@ export class MarkdownView extends TextFileView {
         parent: this.contentEl,
       })
       this.renderedMode = 'edit'
-      this.renderRelatedPages()
+      this.invalidateRelatedPages()
       return
     }
 
@@ -343,7 +353,7 @@ export class MarkdownView extends TextFileView {
       selection: { anchor: data.length },
       scrollIntoView: clear,
     })
-    this.renderRelatedPages()
+    this.invalidateRelatedPages()
   }
 
   protected override onFileError(message: string): void {
@@ -366,6 +376,9 @@ export class MarkdownView extends TextFileView {
     this.unwatchMetadata.forEach((unwatch) => unwatch())
     this.unwatchExtensions()
     this.fileTitle.destroy()
+    this.relatedPagesObserver?.disconnect()
+    this.relatedPagesObserver = null
+    this.cancelRelatedPagesRender()
     this.disposeRelatedPages()
     this.disposeRelatedPages = () => {}
     super.onClose()
@@ -382,7 +395,67 @@ export class MarkdownView extends TextFileView {
     }
   }
 
-  private renderRelatedPages(): void {
+  private invalidateRelatedPages(): void {
+    this.relatedPagesDirty = true
+    if (this.relatedPagesNearViewport || !this.relatedPagesObserver)
+      this.scheduleRelatedPagesRender()
+  }
+
+  private resetRelatedPages(): void {
+    this.cancelRelatedPagesRender()
+    this.disposeRelatedPages()
+    this.disposeRelatedPages = () => {}
+    this.relatedPagesDirty = true
+    this.relatedPagesEl.replaceChildren()
+    this.relatedPagesEl.hidden = true
+  }
+
+  private scheduleRelatedPagesRender(): void {
+    if (this.cancelRelatedPagesFrame || !this.relatedPagesDirty) return
+    const view = this.containerEl.ownerDocument.defaultView
+    const render = () => {
+      this.cancelRelatedPagesFrame = null
+      this.renderRelatedPagesNow()
+    }
+    if (view?.requestAnimationFrame) {
+      const id = view.requestAnimationFrame(render)
+      this.cancelRelatedPagesFrame = () => view.cancelAnimationFrame(id)
+      return
+    }
+    const id = setTimeout(render, 0)
+    this.cancelRelatedPagesFrame = () => clearTimeout(id)
+  }
+
+  private cancelRelatedPagesRender(): void {
+    this.cancelRelatedPagesFrame?.()
+    this.cancelRelatedPagesFrame = null
+  }
+
+  private observeRelatedPagesViewport(): void {
+    const view = this.containerEl.ownerDocument.defaultView
+    const Observer = view?.IntersectionObserver
+    if (!Observer) {
+      this.relatedPagesNearViewport = true
+      return
+    }
+    this.relatedPagesObserver = new Observer(
+      (entries) => {
+        this.relatedPagesNearViewport = entries.some((entry) =>
+          entry.isIntersecting)
+        if (this.relatedPagesNearViewport)
+          this.scheduleRelatedPagesRender()
+      },
+      {
+        root: this.scrollEl,
+        rootMargin: '400px 0px',
+      },
+    )
+    this.relatedPagesObserver.observe(this.relatedPagesSentinel)
+  }
+
+  private renderRelatedPagesNow(): void {
+    if (!this.relatedPagesDirty || !this.cm) return
+    this.relatedPagesDirty = false
     this.disposeRelatedPages()
     this.disposeRelatedPages = () => {}
     if (this.isEmbedded()) {

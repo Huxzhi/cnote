@@ -147,6 +147,36 @@ test('an opened text snapshot corrects stale metadata without rereading', async 
   assert.deepEqual(app.metadataCache.getPropertyValues('area'), ['学生管理']);
 });
 
+test('an opened file metadata update runs before a queued full scan', async () => {
+  const seed: Record<string, string> = { 'Foreground.md': '#old' };
+  for (let index = 0; index < 200; index++)
+    seed[`background/${String(index).padStart(3, '0')}.md`] = `# ${index}`;
+  const vault = new CountingOpfsVault(seed);
+  const { app } = await loadMetadataCache(vault);
+  const handle = vault.testRoot.children.get('Foreground.md');
+  assert.ok(handle && handle.kind === 'file');
+  handle.bytes = new TextEncoder().encode('#foreground');
+  handle.modified++;
+  await app.vault.rebuild();
+  const snapshot = await app.vault.readTextSnapshot('Foreground.md');
+
+  let rebuildFinished = false;
+  const rebuild = app.metadataCache.rebuild().then(() => {
+    rebuildFinished = true;
+  });
+  await app.metadataCache.acceptFileContent(
+    'Foreground.md',
+    snapshot.content,
+    snapshot.contentHash,
+  );
+
+  assert.equal(rebuildFinished, false);
+  assert.deepEqual(app.metadataCache.get('Foreground.md')?.tags, [
+    'foreground',
+  ]);
+  await rebuild;
+});
+
 test('editor saves hand parsed metadata to the modify event without rereading Markdown', async () => {
   const vault = new CountingOpfsVault({
     'Note.md': '# Before',

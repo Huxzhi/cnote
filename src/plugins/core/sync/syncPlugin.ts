@@ -159,6 +159,10 @@ export class SyncPlugin extends Plugin {
       )
       await this.app.vault.rebuild()
       await this.app.metadataCache.reload()
+      // A synchronized batch may invalidate many Markdown entries at once.
+      // Keep their CPU-heavy parsing off the UI thread; unchanged and
+      // remote-only entries are still reused without entering the Worker.
+      await this.app.metadataCache.rebuild({ preferWorker: true })
       this.setState('completed')
       return result
     } catch (error) {

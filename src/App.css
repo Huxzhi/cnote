@@ -24,6 +24,12 @@
   overflow: visible;
 }
 
+.markdown-related-pages__sentinel {
+  width: 100%;
+  height: 1px;
+  pointer-events: none;
+}
+
 .markdown-editor .cm-editor,
 .markdown-editor .cm-scroller {
   min-height: 100%;
