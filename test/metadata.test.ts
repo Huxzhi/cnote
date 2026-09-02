@@ -73,6 +73,7 @@ test('only inline tags create contextual tag references', async () => {
   const { app } = await makeMetadataApp({
     'frontmatter.md': '---\ntags: [topic]\n---\n\n# Note',
     'inline.md': 'before\n#topic\nafter',
+    'nested.md': '#topic/child',
   });
 
   assert.deepEqual(
@@ -83,6 +84,7 @@ test('only inline tags create contextual tag references', async () => {
     app.metadataCache.get('inline.md')?.tagReferences[0]?.context.line,
     '#topic',
   );
+  assert.deepEqual(app.metadataCache.getTags(), ['topic', 'topic/child']);
 });
 
 test('metadata cache derives a content-addressed list property index', async () => {

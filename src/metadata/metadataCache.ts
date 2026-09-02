@@ -154,6 +154,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private resolvedLinks = new Map<string, Map<string, number>>()
   private unresolvedLinks = new Map<string, Set<string>>()
   private backlinks = new Map<string, Map<string, WikiLinkInfo[]>>()
+  private tagIndex = new Set<string>()
   private propertyIndex = new Map<string, Map<string, Set<string>>>()
   private pathRecords = new Map<string, StoredPathMetadata>()
   private metadataRecords = new Map<string, StoredContentMetadata>()
@@ -562,6 +563,12 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     return [...this.pathMetadata.values()]
   }
 
+  /** 当前 Vault 中出现过的标签及其层级前缀。 */
+  getTags(): string[] {
+    return [...this.tagIndex].sort((left, right) =>
+      left.localeCompare(right, 'zh-CN'))
+  }
+
   /** List 内联字段中已经使用过的规范化 key。 */
   getPropertyKeys(): string[] {
     return [...this.propertyIndex.keys()].sort((left, right) =>
@@ -877,6 +884,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.resolvedLinks.clear()
     this.unresolvedLinks.clear()
     this.backlinks.clear()
+    this.tagIndex.clear()
     this.propertyIndex.clear()
   }
 
@@ -1013,9 +1021,18 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.resolvedLinks.clear()
     this.unresolvedLinks.clear()
     this.backlinks.clear()
+    this.tagIndex.clear()
     this.propertyIndex.clear()
 
     for (const [source, metadata] of this.pathMetadata) {
+      for (const rawTag of metadata.tags) {
+        const parts = rawTag.split('/').map((part) => part.trim()).filter(Boolean)
+        let tag = ''
+        for (const part of parts) {
+          tag = tag ? `${tag}/${part}` : part
+          this.tagIndex.add(tag)
+        }
+      }
       for (const link of metadata.links) {
         const resolution = this.resolveLink(link.target)
         if (resolution.kind !== 'resolved') {

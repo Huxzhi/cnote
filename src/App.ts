@@ -25,6 +25,7 @@ import { FolderOverviewPlugin } from './plugins/folder-overview/folderOverviewPl
 import { GlobalGraphPlugin } from './plugins/global-graph/globalGraphPlugin.ts'
 import { PluginManager } from './plugins/plugins.ts'
 import { RecentFilesPlugin } from './plugins/recent-files/recentFiles.ts'
+import { TaskPlugin } from './plugins/tasks/taskPlugin.ts'
 import {
   type DeviceSettings,
   readDeviceSettings,
@@ -447,6 +448,7 @@ export class App extends Events<AppEvents> {
       [
         RecentFilesPlugin,
         CalendarPlugin,
+        TaskPlugin,
         GlobalGraphPlugin,
         FolderOverviewPlugin,
       ],

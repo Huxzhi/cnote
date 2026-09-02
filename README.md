@@ -400,6 +400,7 @@ this.registerEditorContextMenuCommand({
 | OPFS 核心 | Sync | 仅 OPFS 启动条件加载的 GitHub/WebDAV 拉取插件 |
 | 可选 | Recent Files | 最近打开文件列表 |
 | 可选 | Calendar | 从 metadata 和外部接口汇总的日/周/月日历；日页面含提醒、外部日程与前后日切换 |
+| 可选 | Tasks | 汇总 MetadataCache 的 Markdown 任务；按状态、关键词、路径、标签和 List 内联属性过滤，支持截止/完成日期正序与倒序、每页 50 项分页和持久化过滤方案 |
 | 可选 | Global Graph | MetadataCache 驱动的全局双链图 |
 | 可选 | Folder Overview | 当前文件夹内容总览 |
 
@@ -418,7 +419,7 @@ this.registerEditorContextMenuCommand({
 
 Workspace 公开三类菜单事件：`file-menu` 用于文件树条目，`tab-menu-mode` 用于预览/回忆等 View 模式，`tab-menu` 用于普通标签操作。编辑器内部菜单单独走 Markdown Editor API，避免其他插件直接依赖具体 `MarkdownView` 实现。
 
-如果插件需要跨设备数据，使用 `loadData/saveData`；如果数据包含 Token、密码、目录句柄或只对本设备有效，应建立按 `vault.cacheKey` 隔离的设备存储。
+如果插件需要跨设备数据，使用 `loadData/saveData`；Tasks 的过滤方案就保存在 `.cnote/plugins/tasks/data.json`，跟随 Vault 同步。每个方案完整保存完成状态、关键词、路径、标签、多个 `key/value` 属性条件和排序方式，Ribbon 或 `tasks:open` 命令打开的 TaskView 可以直接切换。属性条件的 key/value 和标签直接使用 MetadataCache 的运行时汇总提供浏览器自动补全，文件或路径条件则直接使用 `Vault.fileMap` 中的文件与文件夹条目；路径和标签候选都逐层展示，初始只列顶层，输入父级和 `/` 后才列下一层。多标签补全只替换当前输入项并保留前面的标签。缓存或文件树变化后同步刷新建议，不建立 Tasks 私有索引。如果数据包含 Token、密码、目录句柄或只对本设备有效，应建立按 `vault.cacheKey` 隔离的设备存储。
 
 ## 同步插件现状
 
@@ -459,6 +460,7 @@ src/
 │   │   ├── canvas/         # .canvas 文档和 FileView
 │   │   ├── sync/           # OPFS 的 GitHub/WebDAV 单向拉取
 │   │   └── ...             # 文件树、双链、标签、搜索、预览等核心插件
+│   ├── tasks/              # MetadataCache 任务汇总、过滤方案和 TaskView
 │   └── ...                 # Calendar、Excalidraw、图谱等独立插件
 ├── settings/               # 设置注册、控件和持久化策略
 ├── lib/
