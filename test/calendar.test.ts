@@ -134,7 +134,7 @@ test('day content groups complete reminders, external events, and files', () => 
   const localDone = {
     date,
     text: 'Finished task',
-    kind: 'list-item' as const,
+    kind: 'task' as const,
     path: 'Tasks.md',
     line: 4,
     checked: true,
@@ -142,7 +142,7 @@ test('day content groups complete reminders, external events, and files', () => 
   const localOpen = {
     date,
     text: 'Open task',
-    kind: 'list-item' as const,
+    kind: 'task' as const,
     path: 'Tasks.md',
     line: 2,
     checked: false,
@@ -193,8 +193,8 @@ test('collectCalendarItems includes list items on their due date', () => {
       ],
     }]),
     [
-      { path: 'Tasks.md', date: '2026-07-14', text: 'Ship release', line: 3, kind: 'list-item', checked: false, depth: 0 },
-      { path: 'Tasks.md', date: '2026-07-14', text: 'Finished', line: 5, kind: 'list-item', checked: true, depth: 0 },
+      { path: 'Tasks.md', date: '2026-07-14', text: 'Ship release', line: 3, kind: 'list', checked: false, depth: 0 },
+      { path: 'Tasks.md', date: '2026-07-14', text: 'Finished', line: 5, kind: 'task', checked: true, depth: 0 },
     ],
   )
 })
@@ -223,7 +223,7 @@ test('calendar hides ordinary lists without due but uses file dates for tasks an
         date: '2026-07-15',
         text: 'Daily task',
         line: 4,
-        kind: 'list-item',
+        kind: 'task',
         checked: false,
         depth: 0,
       },
@@ -232,7 +232,7 @@ test('calendar hides ordinary lists without due but uses file dates for tasks an
         date: '2026-07-15',
         text: 'Daily event',
         line: 5,
-        kind: 'list-item',
+        kind: 'bujo',
         checked: false,
         depth: 0,
       },
@@ -241,7 +241,7 @@ test('calendar hides ordinary lists without due but uses file dates for tasks an
         date: '2026-07-18',
         text: 'Scheduled elsewhere',
         line: 3,
-        kind: 'list-item',
+        kind: 'list',
         checked: false,
         depth: 0,
       },

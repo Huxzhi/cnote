@@ -543,8 +543,22 @@
 }
 
 .calendar-view__list-item::before {
-  content: '• ';
+  content: '– ';
   color: var(--color-text-muted);
+}
+
+.calendar-view__list-item--task::before {
+  content: '☐ ';
+  color: var(--color-accent);
+}
+
+.calendar-view__list-item--task.calendar-view__list-item--checked::before {
+  content: '☑ ';
+}
+
+.calendar-view__list-item--bujo::before {
+  content: '◆ ';
+  color: var(--color-calendar-reminder, #ff9f0a);
 }
 
 .calendar-view__list-item--checked {
@@ -702,6 +716,14 @@ button.calendar-view__day-item:hover {
 }
 
 .calendar-view__day-item--external-reminder .calendar-view__day-item-badge {
+  color: var(--color-calendar-reminder, #ff9f0a);
+}
+
+.calendar-view__day-item--task .calendar-view__day-item-badge {
+  color: var(--color-accent);
+}
+
+.calendar-view__day-item--bujo .calendar-view__day-item-badge {
   color: var(--color-calendar-reminder, #ff9f0a);
 }
 

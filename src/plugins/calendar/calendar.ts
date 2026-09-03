@@ -24,7 +24,13 @@ export interface CalendarItem {
   date: string
   text: string
   line?: number
-  kind: 'file' | 'list-item' | 'external-event' | 'external-reminder'
+  kind:
+    | 'file'
+    | 'list'
+    | 'task'
+    | 'bujo'
+    | 'external-event'
+    | 'external-reminder'
   checked?: boolean
   depth?: number
   details?: string
@@ -352,11 +358,14 @@ export class CalendarView extends ItemView {
         const item = document.createElement(entry.path ? 'button' : 'div')
         if (item instanceof HTMLButtonElement) item.type = 'button'
         item.className = 'calendar-view__file'
-        item.classList.toggle('calendar-view__list-item', entry.kind === 'list-item')
+        const localListItem = isLocalListItem(entry)
+        item.classList.toggle('calendar-view__list-item', localListItem)
+        if (localListItem)
+          item.classList.add(`calendar-view__list-item--${entry.kind}`)
         item.classList.toggle('calendar-view__external-event', entry.kind === 'external-event')
         item.classList.toggle('calendar-view__external-reminder', entry.kind === 'external-reminder')
         item.classList.toggle('calendar-view__list-item--checked', entry.checked === true)
-        if (entry.kind === 'list-item')
+        if (localListItem)
           item.style.paddingInlineStart = `${2 + (entry.depth ?? 0) * 12}px`
         item.textContent = entry.text
         item.title = entry.details ?? (entry.line === undefined ? entry.path ?? '' : `${entry.path}:${entry.line + 1}`)
@@ -616,7 +625,7 @@ export function collectCalendarItems(
         date,
         text: listItem.visual,
         line: listItem.line,
-        kind: 'list-item',
+        kind: listItem.kind,
         checked: listItem.checked,
         depth,
       })
@@ -696,7 +705,7 @@ export function collectCalendarDayContent(
   return {
     reminders: entries
       .filter((item) =>
-        item.kind === 'list-item' || item.kind === 'external-reminder')
+        isLocalListItem(item) || item.kind === 'external-reminder')
       .sort(sortItems),
     externalEvents: entries
       .filter((item) => item.kind === 'external-event')
@@ -769,7 +778,15 @@ function dayItemLabel(item: CalendarItem): string {
   if (item.kind === 'external-event') return '外部日程'
   if (item.kind === 'external-reminder') return '外部提醒'
   if (item.kind === 'file') return '笔记'
-  return item.checked ? '已完成' : '本地提醒'
+  if (item.kind === 'task') return item.checked ? '已完成任务' : '任务'
+  if (item.kind === 'bujo') return 'BuJo'
+  return '列表'
+}
+
+function isLocalListItem(
+  item: CalendarItem,
+): item is CalendarItem & { kind: 'list' | 'task' | 'bujo' } {
+  return item.kind === 'list' || item.kind === 'task' || item.kind === 'bujo'
 }
 
 function dayItemDetails(item: CalendarItem): string {
