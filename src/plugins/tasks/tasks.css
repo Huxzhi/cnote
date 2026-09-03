@@ -81,8 +81,9 @@
 }
 
 .task-view__filters {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(130px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
   gap: 12px;
   margin: 0 auto 14px;
   max-width: 1080px;
@@ -94,7 +95,9 @@
 
 .task-view__control {
   display: grid;
+  flex: 1 1 150px;
   gap: 5px;
+  max-width: 210px;
   min-width: 0;
 }
 
@@ -106,8 +109,9 @@
 
 .task-view__property-filters {
   display: grid;
-  grid-column: 1 / -1;
+  flex: 1 0 100%;
   gap: 7px;
+  min-width: 0;
   padding-top: 2px;
 }
 
@@ -229,10 +233,6 @@
 }
 
 @container task-view (max-width: 900px) {
-  .task-view__filters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .task-view__task {
     grid-template-columns: 22px minmax(0, 1fr);
   }
@@ -254,9 +254,12 @@
     justify-content: flex-start;
   }
 
-  .task-view__filters,
   .task-view__property-row {
     grid-template-columns: 1fr;
+  }
+
+  .task-view__control {
+    max-width: none;
   }
 }
 
