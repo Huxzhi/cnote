@@ -143,6 +143,7 @@ navigator.storage.getDirectory()
 | Bases 插件 | `src/plugins/core/bases/` | 独立处理 `.base` YAML、MetadataCache 查询、内嵌 Base 与可编辑文件视图 | Canvas 文档、文件树或额外数据库 |
 | Canvas 插件 | `src/plugins/core/canvas/` | 独立处理 `.canvas` JSON、节点/连线编辑和画布视口状态 | Base 查询、Markdown metadata 或文件同步 |
 | Excalidraw 插件 | `src/plugins/excalidraw/` | 注册 `.excalidraw`/`.excalidraw.md`、编辑场景并提供图片式嵌入预览 | 通用 Canvas 或 Markdown metadata |
+| Projects 插件 | `src/plugins/projects/` | 从配置根目录、项目说明文件和 MetadataCache 任务生成项目汇总、过滤与进度 | 建立私有索引，或用 Tag/文件夹猜测项目状态 |
 
 ## Vault 与 MetadataCache 体系
 
@@ -401,6 +402,7 @@ this.registerEditorContextMenuCommand({
 | 可选 | Recent Files | 最近打开文件列表 |
 | 可选 | Calendar | 从 metadata 和外部接口汇总的日/周/月日历；日页面含提醒、外部日程与前后日切换 |
 | 可选 | Tasks | 汇总 MetadataCache 的 Markdown 任务；按状态、关键词、路径、标签和 List 内联属性过滤，支持截止/完成日期正序与倒序、每页 50 项分页和持久化过滤方案 |
+| 可选 | Projects | 读取项目根目录的一级子文件夹和项目说明文件，按状态、Area、Tag 过滤，汇总截止日期、修改时间和任务进度 |
 | 可选 | Global Graph | MetadataCache 驱动的全局双链图 |
 | 可选 | Folder Overview | 当前文件夹内容总览 |
 
@@ -422,6 +424,14 @@ Workspace 公开三类菜单事件：`file-menu` 用于文件树条目，`tab-me
 开发服务器运行时，通用 `Events.trigger()` 会把每一次 Cnote 事件通知输出到浏览器 Console，格式为 `[cnote:event] <来源类> <事件名> listeners=<数量> ...参数`；即使当前没有监听器也会记录，便于追踪事件链。生产构建会移除该行为。这里仅覆盖 Cnote 类型化事件总线，不记录浏览器原生 DOM 事件。
 
 如果插件需要跨设备数据，使用 `loadData/saveData`；Tasks 的过滤方案就保存在 `.cnote/plugins/tasks/data.json`，跟随 Vault 同步。每个方案完整保存完成状态、关键词、路径、标签、多个 `key/value` 属性条件和排序方式，Ribbon 或 `tasks:open` 命令打开的 TaskView 可以直接切换。属性条件的 key/value 和标签直接使用 MetadataCache 的运行时汇总提供浏览器自动补全，文件或路径条件则直接使用 `Vault.fileMap` 中的文件与文件夹条目；路径和标签候选都逐层展示，初始只列顶层，输入父级和 `/` 后才列下一层。多标签补全只替换当前输入项并保留前面的标签。缓存或文件树变化后同步刷新建议，不建立 Tasks 私有索引。如果数据包含 Token、密码、目录句柄或只对本设备有效，应建立按 `vault.cacheKey` 隔离的设备存储。
+
+### 项目插件
+
+Projects 是独立的可选插件，但不建立自己的项目或任务索引。它每次从 `Vault.getFolders()` 取得实际目录结构，从 `MetadataCache.values()` 取得项目 frontmatter、Tag 和 List 任务，再用纯查询函数生成 Project View。默认项目根目录是 `200-Projects`，可以在设置的“项目”页配置多个相对 Vault 的根目录；设置和当前过滤条件保存在 `.cnote/plugins/projects/data.json`。
+
+每个项目根目录的一级子文件夹都会成为候选。插件依次查找文件夹范围内声明 `type: project` 的 Markdown、文件夹直属的同名 `.md` 和 `README.md`；找到说明文件才是正式项目，没有找到时仅显示为“未配置候选”。位于配置根目录之外、但显式声明 `type: project` 的 Markdown 也会作为独立项目出现。项目身份不由 Tag 决定，正式项目缺少有效 `status` 时按 `planning` 展示；支持 `active`、`planning`、`on-hold`、`completed` 和 `archived`。
+
+任务先读取 List 内联字段 `[project:: [[项目名]]]`，通过 MetadataCache 的链接解析和项目别名匹配；显式引用无法解析时留在“未归属任务”，不会再按目录猜测。没有 `project` 字段的任务才按所在项目文件夹自动归属。Project View 默认只展示 `active` 项目，可按状态、Area、Tag 和关键词过滤，按截止日期正序/倒序、任务进度、最近修改或名称排序；点击项目首页和任务统一通过 `Workspace.openFile()` 打开，点击文件夹通过 File Explorer 的 `revealPath()` 定位。
 
 ## 同步插件现状
 
@@ -463,6 +473,7 @@ src/
 │   │   ├── sync/           # OPFS 的 GitHub/WebDAV 单向拉取
 │   │   └── ...             # 文件树、双链、标签、搜索、预览等核心插件
 │   ├── tasks/              # MetadataCache 任务汇总、过滤方案和 TaskView
+│   ├── projects/           # 项目发现、任务归属、持久过滤和 ProjectView
 │   └── ...                 # Calendar、Excalidraw、图谱等独立插件
 ├── settings/               # 设置注册、控件和持久化策略
 ├── lib/

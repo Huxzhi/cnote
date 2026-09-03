@@ -1,0 +1,283 @@
+.workspace-view-content.project-view {
+  box-sizing: border-box;
+  container: project-view / inline-size;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 24px clamp(18px, 4vw, 48px) 48px;
+}
+
+.project-view__header,
+.project-view__filters,
+.project-view__summary,
+.project-view__results {
+  max-width: 1080px;
+  margin-right: auto;
+  margin-left: auto;
+}
+
+.project-view__header {
+  margin-bottom: 18px;
+}
+
+.project-view__header h2 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 1.45rem;
+}
+
+.project-view__header span,
+.project-view__control > span,
+.project-view__summary {
+  color: var(--color-text-muted);
+  font-size: 0.82rem;
+}
+
+.project-view__header span {
+  display: block;
+  margin-top: 4px;
+}
+
+.project-view__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 14px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-surface-raised) 72%, transparent);
+}
+
+.project-view__control {
+  display: grid;
+  flex: 1 1 150px;
+  gap: 5px;
+  max-width: 210px;
+  min-width: 0;
+}
+
+.project-view__control input,
+.project-view__control select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 7px;
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.project-view__summary {
+  margin-bottom: 9px;
+}
+
+.project-view__cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+  gap: 12px;
+}
+
+.project-view__card {
+  display: flex;
+  min-width: 0;
+  padding: 15px;
+  flex-direction: column;
+  gap: 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 10px;
+  background: var(--color-surface-raised);
+}
+
+.project-view__card-header {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.project-view__project-name,
+.project-view__tasks button,
+.project-view__actions button {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.project-view__project-name {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  font-size: 1rem;
+  font-weight: 650;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-view__project-name:hover,
+.project-view__tasks button:hover {
+  color: var(--color-accent);
+}
+
+.project-view__status {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-text-muted) 12%, transparent);
+  color: var(--color-text-muted);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.project-view__status--active {
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
+  color: var(--color-accent);
+}
+
+.project-view__status--completed {
+  background: color-mix(in srgb, #4c9b68 15%, transparent);
+  color: #3f895a;
+}
+
+.project-view__status--on-hold {
+  background: color-mix(in srgb, #cb8249 16%, transparent);
+  color: #ad6732;
+}
+
+.project-view__status--candidate {
+  border: 1px dashed var(--color-border-subtle);
+  background: transparent;
+}
+
+.project-view__facts,
+.project-view__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--color-text-muted);
+  font-size: 0.78rem;
+}
+
+.project-view__tags span {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-accent) 9%, transparent);
+}
+
+.project-view__progress {
+  display: grid;
+  gap: 6px;
+  color: var(--color-text-muted);
+  font-size: 0.78rem;
+}
+
+.project-view__progress-track {
+  display: block;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-text-muted) 13%, transparent);
+}
+
+.project-view__progress-bar {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-accent);
+}
+
+.project-view__tasks {
+  display: grid;
+  gap: 2px;
+}
+
+.project-view__tasks button {
+  padding: 5px 7px;
+  overflow: hidden;
+  border-radius: 5px;
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-view__tasks button::before {
+  content: '○';
+  margin-right: 7px;
+}
+
+.project-view__tasks button:hover {
+  background: var(--color-surface-hover);
+}
+
+.project-view__candidate-hint,
+.project-view__unassigned > p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.project-view__actions {
+  display: flex;
+  gap: 7px;
+  margin-top: auto;
+  padding-top: 2px;
+}
+
+.project-view__actions button {
+  padding: 4px 8px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 6px;
+  color: var(--color-text-muted);
+  font-size: 0.78rem;
+}
+
+.project-view__actions button:hover {
+  border-color: var(--color-accent);
+  color: var(--color-text);
+}
+
+.project-view__unassigned {
+  margin-top: 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--color-surface-raised) 60%, transparent);
+}
+
+.project-view__unassigned summary {
+  color: var(--color-text-muted);
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+
+.project-view__unassigned[open] summary {
+  margin-bottom: 8px;
+}
+
+.project-view__empty {
+  padding: 56px 20px;
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+@container project-view (max-width: 600px) {
+  .project-view__control {
+    max-width: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .workspace-view-content.project-view {
+    padding: 16px 12px 32px;
+  }
+}

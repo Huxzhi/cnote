@@ -7,6 +7,7 @@ import './plugins/core/tags/tags.css'
 import './plugins/excalidraw/excalidraw.css'
 import './plugins/folder-overview/folderOverview.css'
 import './plugins/global-graph/globalGraph.css'
+import './plugins/projects/projects.css'
 import './plugins/tasks/tasks.css'
 import './settings/settings.css'
 import {

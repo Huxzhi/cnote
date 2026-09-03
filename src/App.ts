@@ -24,6 +24,7 @@ import { ExcalidrawPlugin } from './plugins/excalidraw/excalidrawPlugin.ts'
 import { FolderOverviewPlugin } from './plugins/folder-overview/folderOverviewPlugin.ts'
 import { GlobalGraphPlugin } from './plugins/global-graph/globalGraphPlugin.ts'
 import { PluginManager } from './plugins/plugins.ts'
+import { ProjectPlugin } from './plugins/projects/projectPlugin.ts'
 import { RecentFilesPlugin } from './plugins/recent-files/recentFiles.ts'
 import { TaskPlugin } from './plugins/tasks/taskPlugin.ts'
 import {
@@ -449,6 +450,7 @@ export class App extends Events<AppEvents> {
         RecentFilesPlugin,
         CalendarPlugin,
         TaskPlugin,
+        ProjectPlugin,
         GlobalGraphPlugin,
         FolderOverviewPlugin,
       ],
