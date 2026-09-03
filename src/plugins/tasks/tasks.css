@@ -1,5 +1,6 @@
 .workspace-view-content.task-view {
   box-sizing: border-box;
+  container: task-view / inline-size;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
@@ -227,9 +228,9 @@
   text-align: center;
 }
 
-@media (max-width: 900px) {
+@container task-view (max-width: 900px) {
   .task-view__filters {
-    grid-template-columns: repeat(2, minmax(140px, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .task-view__task {
@@ -243,11 +244,7 @@
   }
 }
 
-@media (max-width: 600px) {
-  .task-view {
-    padding: 16px 12px 32px;
-  }
-
+@container task-view (max-width: 600px) {
   .task-view__header {
     align-items: stretch;
     flex-direction: column;
@@ -260,5 +257,11 @@
   .task-view__filters,
   .task-view__property-row {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .workspace-view-content.task-view {
+    padding: 16px 12px 32px;
   }
 }
