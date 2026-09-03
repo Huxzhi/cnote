@@ -112,13 +112,17 @@ export class FileTreeView extends ItemView {
       render()
     }
 
-    // FileManager 已完成文件操作和 metadata 协调；这里只收尾视图状态。
-    function afterMutation(): void {
+    function renderAfterMutation(): void {
       errorText = ''
-      editing = null
       reconcileExpandedPaths()
       persistExpandedPaths()
       render()
+    }
+
+    // FileManager 已完成文件操作和 metadata 协调；这里只收尾视图状态。
+    function afterMutation(): void {
+      editing = null
+      renderAfterMutation()
     }
 
     function targetDir(): string {
@@ -511,13 +515,20 @@ export class FileTreeView extends ItemView {
           app.vault.getEntry(joinPath(dir, name)) !== null)
       }
       row.appendChild(input)
+      const submit = (): void => {
+        if (!editSession || editing !== editSession) return
+        void confirmInput(editSession, input.value.trim(), renameTarget)
+      }
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
+          if (e.isComposing) return
           e.preventDefault()
-          void confirmInput(input.value.trim(), renameTarget)
+          e.stopPropagation()
+          submit()
         }
         if (e.key === 'Escape') {
           e.preventDefault()
+          e.stopPropagation()
           editing = null
           errorText = ''
           render()
@@ -526,9 +537,7 @@ export class FileTreeView extends ItemView {
       input.addEventListener('blur', () => {
         // 成功或失败后的 render 已经替换了旧输入框，不再处理它的 blur。
         if (!input.isConnected || editing !== editSession) return
-        editing = null
-        errorText = ''
-        render()
+        submit()
       })
       queueMicrotask(() => {
         input.focus()
@@ -538,17 +547,18 @@ export class FileTreeView extends ItemView {
     }
 
     async function confirmInput(
+      editSession: Exclude<Editing, null>,
       name: string,
       renameTarget?: VaultEntry,
     ): Promise<void> {
-      if (!editing) return
+      if (editing !== editSession) return
       if (!isValidName(name)) {
         errorText = `非法名称: "${name}"`
         render()
         return
       }
       try {
-        if (editing.mode === 'rename' && renameTarget) {
+        if (editSession.mode === 'rename' && renameTarget) {
           const newPath = joinPath(dirname(renameTarget.path), name)
           if (
             newPath !== renameTarget.path &&
@@ -558,6 +568,9 @@ export class FileTreeView extends ItemView {
             render()
             return
           }
+          // 文件操作会触发 structure-change。先结束本次编辑，避免异步操作
+          // 尚未返回时重绘出第二个输入框。
+          editing = null
           if (newPath !== renameTarget.path) {
             await app.fileManager.renameEntry(renameTarget, newPath)
             if (
@@ -583,28 +596,32 @@ export class FileTreeView extends ItemView {
               }
             }
           }
-          afterMutation()
-        } else if (editing.mode === 'create-file') {
+          renderAfterMutation()
+        } else if (editSession.mode === 'create-file') {
           const fileName = withDefaultExtension(name, 'md')
-          const path = joinPath(editing.dir, fileName)
+          const path = joinPath(editSession.dir, fileName)
           if (app.vault.getEntry(path)) {
             errorText = `同一文件夹下已存在："${fileName}"`
             render()
             return
           }
+          editing = null
           await app.fileManager.createFile(path)
-          afterMutation()
-        } else if (editing.mode === 'create-folder') {
-          const path = joinPath(editing.dir, name)
+          renderAfterMutation()
+        } else if (editSession.mode === 'create-folder') {
+          const path = joinPath(editSession.dir, name)
           if (app.vault.getEntry(path)) {
             errorText = `同一文件夹下已存在："${name}"`
             render()
             return
           }
+          editing = null
           await app.fileManager.createFolder(path)
-          afterMutation()
+          renderAfterMutation()
         }
       } catch (err) {
+        // 失败时恢复原输入；若用户已经开始另一项编辑，则保留新的编辑。
+        if (!editing) editing = editSession
         errorText = err instanceof Error ? err.message : String(err)
         render()
       }
