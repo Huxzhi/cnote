@@ -77,7 +77,9 @@ export function collectTasks(
     const defaultDue = normalizeDateKey(file.frontmatter?.dated) ??
       dateFromFilePrefix(file.path)
     return file.lists
-      .filter((item) => item.kind === 'task')
+      .filter((item) =>
+        item.kind === 'task' && hasReadableTaskText(item.visual || item.text)
+      )
       .map((item) => {
         const fields = { ...item.fields }
         applyDefaultDue(fields, defaultDue)
@@ -94,6 +96,10 @@ export function collectTasks(
         }
       })
   })
+}
+
+function hasReadableTaskText(text: string): boolean {
+  return /[A-Za-z\p{Script=Han}]/u.test(text)
 }
 
 function applyDefaultDue(

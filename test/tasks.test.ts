@@ -87,6 +87,24 @@ test('task aggregation includes only metadata task list items', () => {
   )
 })
 
+test('task aggregation excludes entries containing only numbers and punctuation', () => {
+  const collected = collectTasks([{
+    path: 'Daily/2026-09-03.md',
+    lists: [
+      item('task', 1, '1、'),
+      item('task', 2, '2、，'),
+      item('task', 3, '1.'),
+      item('task', 4, '3、完成材料'),
+      item('task', 5, '4. Review notes'),
+    ],
+  }])
+
+  assert.deepEqual(
+    collected.map((task) => task.text),
+    ['3、完成材料', '4. Review notes'],
+  )
+})
+
 test('task aggregation derives a missing due date from the Markdown file date', () => {
   const derived = collectTasks([
     {
