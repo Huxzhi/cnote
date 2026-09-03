@@ -87,6 +87,45 @@ test('task aggregation includes only metadata task list items', () => {
   )
 })
 
+test('task aggregation derives a missing due date from the Markdown file date', () => {
+  const derived = collectTasks([
+    {
+      path: 'Daily/20260903 note.md',
+      frontmatter: {},
+      lists: [
+        item('task', 2, 'Uses filename date'),
+        item('task', 3, 'Keeps explicit due', {
+          fields: { due: '2026-09-10' },
+        }),
+      ],
+    },
+    {
+      path: 'Journal.md',
+      frontmatter: { dated: '2026-09-04' },
+      lists: [
+        item('task', 1, 'Uses frontmatter date', {
+          fields: { Due: '' },
+        }),
+      ],
+    },
+    {
+      path: '2026-02-30 invalid.md',
+      frontmatter: {},
+      lists: [item('task', 1, 'Invalid file date')],
+    },
+  ])
+
+  assert.deepEqual(
+    derived.map((task) => [task.text, task.fields]),
+    [
+      ['Uses filename date', { due: '2026-09-03' }],
+      ['Keeps explicit due', { due: '2026-09-10' }],
+      ['Uses frontmatter date', { Due: '2026-09-04' }],
+      ['Invalid file date', {}],
+    ],
+  )
+})
+
 test('task pagination clamps pages and returns stable one-based ranges', () => {
   const items = Array.from({ length: 112 }, (_, index) => index + 1)
   assert.deepEqual(paginateTasks(items, 2, 50), {

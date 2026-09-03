@@ -1,4 +1,8 @@
 import type { CachedMetadata } from '../../metadata/metadataCache.ts'
+import {
+  dateFromFilePrefix,
+  normalizeDateKey,
+} from '../../metadata/fileDate.ts'
 
 export type TaskCompletionFilter = 'open' | 'completed' | 'all'
 export type TaskSort =
@@ -64,23 +68,42 @@ export function paginateTasks<T>(
 }
 
 export function collectTasks(
-  files: ReadonlyArray<Pick<CachedMetadata, 'path' | 'lists'>>,
+  files: ReadonlyArray<
+    Pick<CachedMetadata, 'path' | 'lists'> &
+    Partial<Pick<CachedMetadata, 'frontmatter'>>
+  >,
 ): TaskRecord[] {
-  return files.flatMap((file) =>
-    file.lists
+  return files.flatMap((file) => {
+    const defaultDue = normalizeDateKey(file.frontmatter?.dated) ??
+      dateFromFilePrefix(file.path)
+    return file.lists
       .filter((item) => item.kind === 'task')
-      .map((item) => ({
-        id: `${file.path}\0${item.line}`,
-        path: file.path,
-        line: item.line,
-        text: item.visual || item.text,
-        checked: item.checked,
-        status: item.status,
-        heading: item.heading,
-        tags: [...item.tags],
-        fields: { ...item.fields },
-      })),
-  )
+      .map((item) => {
+        const fields = { ...item.fields }
+        applyDefaultDue(fields, defaultDue)
+        return {
+          id: `${file.path}\0${item.line}`,
+          path: file.path,
+          line: item.line,
+          text: item.visual || item.text,
+          checked: item.checked,
+          status: item.status,
+          heading: item.heading,
+          tags: [...item.tags],
+          fields,
+        }
+      })
+  })
+}
+
+function applyDefaultDue(
+  fields: Record<string, string>,
+  defaultDue: string | null,
+): void {
+  if (!defaultDue) return
+  const dueKey = Object.keys(fields).find((key) => normalize(key) === 'due')
+  if (dueKey === undefined) fields.due = defaultDue
+  else if (!fields[dueKey].trim()) fields[dueKey] = defaultDue
 }
 
 export function filterTasks(
