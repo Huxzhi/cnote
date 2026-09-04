@@ -270,9 +270,207 @@
   text-align: center;
 }
 
+.project-view__detail-header,
+.project-view__detail-content {
+  max-width: 1080px;
+  margin-right: auto;
+  margin-left: auto;
+}
+
+.project-view__detail-header {
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.project-view__back {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.project-view__back:hover {
+  color: var(--color-accent);
+}
+
+.project-view__detail-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.project-view__detail-title h2 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 1.45rem;
+}
+
+.project-view__detail-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 18px;
+  margin: 8px 0 14px;
+  color: var(--color-text-muted);
+  font-size: 0.82rem;
+}
+
+.project-view__detail-tabs {
+  display: flex;
+  gap: 22px;
+  overflow-x: auto;
+}
+
+.project-view__detail-tab {
+  flex: none;
+  padding: 9px 0 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.project-view__detail-tab[aria-current='true'] {
+  border-bottom-color: var(--color-accent);
+  color: var(--color-text);
+  font-weight: 650;
+}
+
+.project-view__detail-section-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.project-view__detail-section-header h3 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 1rem;
+}
+
+.project-view__detail-section-header span {
+  color: var(--color-text-muted);
+  font-size: 0.78rem;
+}
+
+.project-view__detail-list {
+  display: grid;
+}
+
+.project-view__detail-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 2px;
+  border: 0;
+  border-top: 1px solid var(--color-border-subtle);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.project-view__detail-row:first-child {
+  border-top: 0;
+}
+
+.project-view__detail-row:hover {
+  background: color-mix(in srgb, var(--color-surface-hover) 55%, transparent);
+}
+
+.project-view__detail-row-body {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.project-view__detail-row-name,
+.project-view__detail-task-name {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.project-view__detail-kind {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  color: var(--color-accent);
+  font-size: 0.7rem;
+  font-weight: 400;
+}
+
+.project-view__detail-row-meta,
+.project-view__detail-date,
+.project-view__detail-mention-source {
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-view__detail-date {
+  align-self: start;
+}
+
+.project-view__detail-check {
+  display: grid;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  place-items: center;
+  border: 1.5px solid var(--color-text-muted);
+  border-radius: 4px;
+  color: var(--color-accent);
+  font-size: 0.72rem;
+}
+
+.project-view__detail-row--completed .project-view__detail-task-name {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+}
+
+.project-view__detail-mention-source {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.project-view__detail-context {
+  overflow: hidden;
+  padding-left: 9px;
+  border-left: 2px solid var(--color-border-subtle);
+  color: var(--color-text);
+  font-size: 0.82rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @container project-view (max-width: 600px) {
   .project-view__control {
     max-width: none;
+  }
+
+  .project-view__detail-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .project-view__detail-date {
+    padding-left: 25px;
   }
 }
 

@@ -1,5 +1,9 @@
 import type { CachedMetadata } from '../../metadata/metadataCache.ts'
-import { normalizeDateKey } from '../../metadata/fileDate.ts'
+import {
+  dateFromFilePrefix,
+  normalizeDateKey,
+} from '../../metadata/fileDate.ts'
+import type { WikiLinkContext } from '../../metadata/types.ts'
 import {
   basename,
   dirname,
@@ -54,12 +58,34 @@ export interface ProjectSourceFolder {
 export interface ProjectSourceEntry {
   path: string
   mtime: number
+  kind: 'file' | 'folder'
 }
 
 export type ProjectSourceFile = Pick<
   CachedMetadata,
-  'path' | 'frontmatter' | 'tags' | 'lists'
+  'path' | 'frontmatter' | 'links' | 'tags' | 'lists'
 >
+
+export type ProjectFileSource = 'home' | 'folder' | 'explicit'
+
+export interface ProjectMemberFile {
+  path: string
+  name: string
+  source: ProjectFileSource
+  modified: number
+}
+
+export type ProjectMentionKind = 'outgoing' | 'incoming' | 'daily'
+
+export interface ProjectMention {
+  id: string
+  sourcePath: string
+  targetPath: string
+  openPath: string
+  kind: ProjectMentionKind
+  context: WikiLinkContext
+  modified: number
+}
 
 export interface ProjectRecord {
   id: string
@@ -72,7 +98,9 @@ export interface ProjectRecord {
   tags: string[]
   due: string | null
   modified: number
+  files: ProjectMemberFile[]
   tasks: TaskRecord[]
+  mentions: ProjectMention[]
   openTasks: number
   completedTasks: number
 }
@@ -118,6 +146,8 @@ export function collectProjects(
     projects.push(createProject(null, file, options.entries, options.status))
   }
 
+  assignProjectFiles(projects, files, options.entries, options.resolveLink)
+
   const tasks = collectTasks(files)
   const unassignedTasks: TaskRecord[] = []
   const tasksByProject = new Map(projects.map((project) => [project.id, [] as TaskRecord[]]))
@@ -131,6 +161,7 @@ export function collectProjects(
     project.openTasks = project.tasks.filter((task) => !task.checked).length
     project.completedTasks = project.tasks.length - project.openTasks
   }
+  collectProjectMentions(projects, files, options.entries, options.resolveLink)
   return {
     projects: projects.sort((left, right) => left.name.localeCompare(right.name, 'zh-CN')),
     unassignedTasks: unassignedTasks.sort(compareTaskLocation),
@@ -205,7 +236,9 @@ function createProject(
     tags: home ? uniqueTags(home.tags) : [],
     due: normalizeDateKey(home?.frontmatter.due),
     modified: latestModified(folderPath, home?.path ?? null, entries),
+    files: [],
     tasks: [],
+    mentions: [],
     openTasks: 0,
     completedTasks: 0,
   }
@@ -218,20 +251,180 @@ function projectForTask(
 ): ProjectRecord | null {
   const explicit = fieldValue(task.fields, 'project')?.trim()
   if (explicit) {
-    const target = projectReferenceTarget(explicit)
-    const resolved = resolveLink?.(target) ?? null
-    if (resolved) {
-      const byHome = projects.find((project) => project.homePath === resolved)
-      if (byHome) return byHome
-    }
-    const reference = normalizedReference(target)
-    return projects.find((project) => projectAliases(project).has(reference)) ?? null
+    return projectForReference(explicit, projects, resolveLink)
   }
   return projects
     .filter((project) =>
       project.folderPath && isInside(task.path, project.folderPath))
     .sort((left, right) =>
       (right.folderPath?.length ?? 0) - (left.folderPath?.length ?? 0))[0] ?? null
+}
+
+function assignProjectFiles(
+  projects: readonly ProjectRecord[],
+  files: readonly ProjectSourceFile[],
+  entries: readonly ProjectSourceEntry[],
+  resolveLink?: (target: string) => string | null,
+): void {
+  const entriesByPath = new Map(entries
+    .filter((entry) => entry.kind === 'file')
+    .map((entry) => [entry.path, entry]))
+  const metadataByPath = new Map(files.map((file) => [file.path, file]))
+  const assigned = new Map(projects.map((project) => [
+    project.id,
+    new Map<string, ProjectMemberFile>(),
+  ]))
+
+  for (const project of projects) {
+    if (project.homePath) addProjectFile(
+      assigned.get(project.id)!,
+      project.homePath,
+      'home',
+      entriesByPath,
+    )
+  }
+
+  for (const entry of entriesByPath.values()) {
+    const metadata = metadataByPath.get(entry.path)
+    const references = metadata ? projectReferences(metadata.frontmatter) : []
+    if (references.length > 0) {
+      for (const reference of references) {
+        const project = projectForReference(reference, projects, resolveLink)
+        if (project) addProjectFile(
+          assigned.get(project.id)!,
+          entry.path,
+          project.homePath === entry.path ? 'home' : 'explicit',
+          entriesByPath,
+        )
+      }
+      continue
+    }
+    const project = containingProject(entry.path, projects)
+    if (project) addProjectFile(
+      assigned.get(project.id)!,
+      entry.path,
+      project.homePath === entry.path ? 'home' : 'folder',
+      entriesByPath,
+    )
+  }
+
+  for (const project of projects) {
+    project.files = [...assigned.get(project.id)!.values()].sort(compareMemberFiles)
+    project.modified = Math.max(
+      project.modified,
+      ...project.files.map((file) => file.modified),
+    )
+  }
+}
+
+function addProjectFile(
+  target: Map<string, ProjectMemberFile>,
+  path: string,
+  source: ProjectFileSource,
+  entriesByPath: ReadonlyMap<string, ProjectSourceEntry>,
+): void {
+  const existing = target.get(path)
+  if (existing && projectFileSourceOrder(existing.source) <= projectFileSourceOrder(source))
+    return
+  target.set(path, {
+    path,
+    name: displayFileName(path),
+    source,
+    modified: entriesByPath.get(path)?.mtime ?? 0,
+  })
+}
+
+function collectProjectMentions(
+  projects: readonly ProjectRecord[],
+  files: readonly ProjectSourceFile[],
+  entries: readonly ProjectSourceEntry[],
+  resolveLink?: (target: string) => string | null,
+): void {
+  const modified = new Map(entries.map((entry) => [entry.path, entry.mtime]))
+  for (const project of projects) {
+    const members = new Set(project.files.map((file) => file.path))
+    const mentions = new Map<string, ProjectMention>()
+    const projectTarget = project.homePath ?? project.folderPath ?? project.id
+    for (const task of project.tasks) {
+      if (!dateFromFilePrefix(task.path) || members.has(task.path)) continue
+      const id = `task\0${task.id}`
+      mentions.set(id, {
+        id,
+        sourcePath: task.path,
+        targetPath: projectTarget,
+        openPath: task.path,
+        kind: 'daily',
+        context: { before: null, line: task.text, after: null },
+        modified: modified.get(task.path) ?? 0,
+      })
+    }
+    for (const file of files) {
+      const sourceIsMember = members.has(file.path)
+      for (const link of file.links) {
+        const targetPath = resolveLink?.(link.target) ?? null
+        if (!targetPath || members.has(file.path) === members.has(targetPath)) continue
+        const targetIsMember = members.has(targetPath)
+        const kind: ProjectMentionKind = sourceIsMember
+          ? 'outgoing'
+          : dateFromFilePrefix(file.path) ? 'daily' : 'incoming'
+        if (!sourceIsMember && !targetIsMember) continue
+        const id = `${file.path}\0${targetPath}\0${link.from}`
+        mentions.set(id, {
+          id,
+          sourcePath: file.path,
+          targetPath,
+          openPath: sourceIsMember ? targetPath : file.path,
+          kind,
+          context: link.context,
+          modified: modified.get(file.path) ?? 0,
+        })
+      }
+    }
+    project.mentions = [...mentions.values()].sort((left, right) =>
+      right.modified - left.modified ||
+      left.sourcePath.localeCompare(right.sourcePath) ||
+      left.id.localeCompare(right.id))
+  }
+}
+
+function projectForReference(
+  value: string,
+  projects: readonly ProjectRecord[],
+  resolveLink?: (target: string) => string | null,
+): ProjectRecord | null {
+  const target = projectReferenceTarget(value)
+  const resolved = resolveLink?.(target) ?? null
+  if (resolved) {
+    const byHome = projects.find((project) => project.homePath === resolved)
+    if (byHome) return byHome
+  }
+  const reference = normalizedReference(target)
+  return projects.find((project) => projectAliases(project).has(reference)) ?? null
+}
+
+function containingProject(
+  path: string,
+  projects: readonly ProjectRecord[],
+): ProjectRecord | null {
+  return projects
+    .filter((project) => project.folderPath && isInside(path, project.folderPath))
+    .sort((left, right) =>
+      (right.folderPath?.length ?? 0) - (left.folderPath?.length ?? 0))[0] ?? null
+}
+
+function projectReferences(frontmatter: Readonly<Record<string, unknown>>): string[] {
+  const values = [
+    ...propertyValues(frontmatterValue(frontmatter, 'project')),
+    ...propertyValues(frontmatterValue(frontmatter, 'projects')),
+  ]
+  return values
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => stripQuotes(item.trim()))
+    .filter(Boolean)
+}
+
+function propertyValues(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : value == null ? [] : [value]
 }
 
 function projectAliases(project: ProjectRecord): Set<string> {
@@ -340,6 +533,30 @@ function compareProjectName(left: ProjectRecord, right: ProjectRecord): number {
 
 function compareTaskLocation(left: TaskRecord, right: TaskRecord): number {
   return left.path.localeCompare(right.path) || left.line - right.line
+}
+
+function compareMemberFiles(
+  left: ProjectMemberFile,
+  right: ProjectMemberFile,
+): number {
+  return projectFileSourceOrder(left.source) - projectFileSourceOrder(right.source) ||
+    left.path.localeCompare(right.path, 'zh-CN')
+}
+
+function projectFileSourceOrder(source: ProjectFileSource): number {
+  return source === 'home' ? 0 : source === 'folder' ? 1 : 2
+}
+
+function displayFileName(path: string): string {
+  return basename(path).replace(/\.md$/i, '')
+}
+
+function stripQuotes(value: string): string {
+  if (
+    (value.startsWith('"') && value.endsWith('"')) ||
+    (value.startsWith("'") && value.endsWith("'"))
+  ) return value.slice(1, -1).trim()
+  return value
 }
 
 function markdownStem(path: string): string {

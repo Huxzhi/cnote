@@ -1,13 +1,25 @@
 import { ItemView } from '../../components/ItemView.ts'
 import type { FileExplorerApi } from '../core/file-explorer/fileExplorer.ts'
 import type { WorkspaceLeaf } from '../../workspace/runtime.ts'
-import type { TaskRecord } from '../tasks/taskQuery.ts'
+import {
+  fieldValue,
+  type TaskRecord,
+} from '../tasks/taskQuery.ts'
 import type { ProjectPluginApi, ProjectPluginChange } from './projectPlugin.ts'
 import {
   filterProjects,
+  type ProjectMemberFile,
+  type ProjectMention,
   type ProjectFilter,
   type ProjectRecord,
 } from './projectQuery.ts'
+
+type ProjectDetailTab = 'files' | 'tasks' | 'mentions'
+
+interface ProjectViewState {
+  selectedProjectId: string | null
+  detailTab: ProjectDetailTab
+}
 
 const STATUS_OPTIONS = [
   ['active', '进行中'],
@@ -23,12 +35,14 @@ export class ProjectView extends ItemView {
   private readonly api: ProjectPluginApi
   private summaryEl: HTMLElement | null = null
   private resultsEl: HTMLElement | null = null
+  private selectedProjectId: string | null = null
+  private detailTab: ProjectDetailTab = 'files'
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
     this.contentEl.className = 'workspace-view-content project-view'
     this.api = this.app.getPluginApi<ProjectPluginApi>('projects')!
-    const refresh = () => this.renderResults()
+    const refresh = () => this.refresh()
     this.register(this.app.metadataCache.on('changed', refresh))
     this.register(this.app.metadataCache.on('deleted', refresh))
     this.register(this.app.metadataCache.on('resolved', refresh))
@@ -45,16 +59,48 @@ export class ProjectView extends ItemView {
     return '项目'
   }
 
+  getState(): ProjectViewState {
+    return {
+      selectedProjectId: this.selectedProjectId,
+      detailTab: this.detailTab,
+    }
+  }
+
+  setState(state: unknown): void {
+    const candidate = state as Partial<ProjectViewState> | null
+    this.selectedProjectId = typeof candidate?.selectedProjectId === 'string'
+      ? candidate.selectedProjectId
+      : null
+    this.detailTab = isDetailTab(candidate?.detailTab)
+      ? candidate.detailTab
+      : 'files'
+  }
+
   onOpen(): void {
     this.render()
   }
 
   private onPluginChange(change: ProjectPluginChange): void {
-    if (change === 'settings') this.render()
+    if (change === 'settings' || this.selectedProjectId) this.render()
     else this.renderResults()
   }
 
   private render(): void {
+    const collection = this.api.getCollection()
+    if (this.selectedProjectId) {
+      const project = collection.projects.find((candidate) =>
+        candidate.id === this.selectedProjectId)
+      if (project) {
+        this.renderDetail(project)
+        return
+      }
+      this.selectedProjectId = null
+      this.persistViewState()
+    }
+    this.renderOverview(collection)
+  }
+
+  private renderOverview(collection = this.api.getCollection()): void {
     this.contentEl.replaceChildren()
     const header = document.createElement('header')
     header.className = 'project-view__header'
@@ -79,7 +125,7 @@ export class ProjectView extends ItemView {
       this.summaryEl,
       this.resultsEl,
     )
-    this.renderResults()
+    this.renderResults(collection)
   }
 
   private renderFilters(filter: ProjectFilter): HTMLElement {
@@ -105,9 +151,8 @@ export class ProjectView extends ItemView {
     return panel
   }
 
-  private renderResults(): void {
+  private renderResults(collection = this.api.getCollection()): void {
     if (!this.summaryEl || !this.resultsEl) return
-    const collection = this.api.getCollection()
     const visible = filterProjects(collection.projects, this.api.getData().filter)
     const configured = collection.projects.filter((project) => project.configured).length
     const candidates = collection.projects.length - configured
@@ -142,8 +187,8 @@ export class ProjectView extends ItemView {
     title.type = 'button'
     title.className = 'project-view__project-name'
     title.textContent = project.name
-    title.title = project.homePath ? '打开项目首页' : '在文件树中显示项目文件夹'
-    title.addEventListener('click', () => void this.openProject(project))
+    title.title = '查看项目详情'
+    title.addEventListener('click', () => this.selectProject(project))
     const badge = document.createElement('span')
     const status = project.configured ? project.status : 'candidate'
     badge.className = `project-view__status project-view__status--${status}`
@@ -193,6 +238,7 @@ export class ProjectView extends ItemView {
     }
     const footer = document.createElement('footer')
     footer.className = 'project-view__actions'
+    footer.appendChild(actionButton('查看详情', () => this.selectProject(project)))
     if (project.homePath)
       footer.appendChild(actionButton('项目首页', () =>
         void this.app.workspace.openFile(project.homePath!)))
@@ -251,9 +297,171 @@ export class ProjectView extends ItemView {
     return unique(this.api.getCollection().projects.flatMap((project) => project.tags))
   }
 
-  private async openProject(project: ProjectRecord): Promise<void> {
-    if (project.homePath) await this.app.workspace.openFile(project.homePath)
-    else if (project.folderPath) await this.revealFolder(project.folderPath)
+  private refresh(): void {
+    if (this.selectedProjectId) this.render()
+    else this.renderResults()
+  }
+
+  private selectProject(project: ProjectRecord): void {
+    this.selectedProjectId = project.id
+    this.detailTab = 'files'
+    this.persistViewState()
+    this.renderDetail(project)
+  }
+
+  private showOverview(): void {
+    this.selectedProjectId = null
+    this.persistViewState()
+    this.renderOverview()
+  }
+
+  private selectDetailTab(tab: ProjectDetailTab, project: ProjectRecord): void {
+    if (tab === this.detailTab) return
+    this.detailTab = tab
+    this.persistViewState()
+    this.renderDetail(project)
+  }
+
+  private persistViewState(): void {
+    this.leaf.setViewData(this.getState())
+  }
+
+  private renderDetail(project: ProjectRecord): void {
+    this.summaryEl = null
+    this.resultsEl = null
+    this.contentEl.replaceChildren()
+    const header = document.createElement('header')
+    header.className = 'project-view__detail-header'
+    const back = document.createElement('button')
+    back.type = 'button'
+    back.className = 'project-view__back'
+    back.textContent = '← 所有项目'
+    back.addEventListener('click', () => this.showOverview())
+    const titleRow = document.createElement('div')
+    titleRow.className = 'project-view__detail-title'
+    const title = document.createElement('h2')
+    title.textContent = project.name
+    const status = project.configured ? project.status : 'candidate'
+    const badge = document.createElement('span')
+    badge.className = `project-view__status project-view__status--${status}`
+    badge.textContent = statusLabel(status)
+    titleRow.append(title, badge)
+    const facts = document.createElement('div')
+    facts.className = 'project-view__detail-facts'
+    appendFact(facts, 'Area', project.area)
+    appendFact(facts, '截止', formatDate(project.due))
+    appendFact(facts, '任务', `${project.completedTasks}/${project.tasks.length} 已完成`)
+    appendFact(facts, '修改', formatModified(project.modified))
+    const tabs = document.createElement('nav')
+    tabs.className = 'project-view__detail-tabs'
+    tabs.setAttribute('aria-label', '项目内容分类')
+    tabs.append(
+      this.detailTabButton('files', `项目文件 ${project.files.length}`, project),
+      this.detailTabButton('tasks', `项目任务 ${project.tasks.length}`, project),
+      this.detailTabButton('mentions', `相关提及 ${project.mentions.length}`, project),
+    )
+    header.append(back, titleRow, facts, tabs)
+    const content = document.createElement('section')
+    content.className = 'project-view__detail-content'
+    if (this.detailTab === 'files') content.appendChild(this.renderProjectFiles(project))
+    else if (this.detailTab === 'tasks') content.appendChild(this.renderProjectTasks(project))
+    else content.appendChild(this.renderProjectMentions(project))
+    this.contentEl.append(header, content)
+  }
+
+  private detailTabButton(
+    tab: ProjectDetailTab,
+    label: string,
+    project: ProjectRecord,
+  ): HTMLButtonElement {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = label
+    button.className = 'project-view__detail-tab'
+    button.setAttribute('aria-current', String(this.detailTab === tab))
+    button.addEventListener('click', () => this.selectDetailTab(tab, project))
+    return button
+  }
+
+  private renderProjectFiles(project: ProjectRecord): HTMLElement {
+    const section = detailSection('项目文件', '项目首页、文件夹成员和显式归属文件')
+    const list = detailList()
+    for (const file of project.files)
+      list.appendChild(this.projectFileRow(file))
+    section.appendChild(project.files.length ? list : detailEmpty('暂无项目文件'))
+    return section
+  }
+
+  private projectFileRow(file: ProjectMemberFile): HTMLElement {
+    const row = detailRow(() => void this.app.workspace.openFile(file.path))
+    const body = document.createElement('span')
+    body.className = 'project-view__detail-row-body'
+    const name = document.createElement('span')
+    name.className = 'project-view__detail-row-name'
+    name.textContent = file.name
+    const source = document.createElement('span')
+    source.className = 'project-view__detail-kind'
+    source.textContent = fileSourceLabel(file.source)
+    name.appendChild(source)
+    const path = document.createElement('span')
+    path.className = 'project-view__detail-row-meta'
+    path.textContent = file.path
+    body.append(name, path)
+    row.append(body, detailDate(formatModified(file.modified)))
+    return row
+  }
+
+  private renderProjectTasks(project: ProjectRecord): HTMLElement {
+    const section = detailSection('项目任务', '未完成优先，再按截止日期排序')
+    const tasks = [...project.tasks].sort(compareProjectTasks)
+    const list = detailList()
+    for (const task of tasks) {
+      const row = detailRow(() => void this.app.workspace.openFile(task.path))
+      row.classList.toggle('project-view__detail-row--completed', task.checked)
+      const body = document.createElement('span')
+      body.className = 'project-view__detail-row-body'
+      const name = document.createElement('span')
+      name.className = 'project-view__detail-task-name'
+      const check = document.createElement('span')
+      check.className = 'project-view__detail-check'
+      check.textContent = task.checked ? '✓' : ''
+      const text = document.createElement('span')
+      text.textContent = task.text
+      name.append(check, text)
+      const location = document.createElement('span')
+      location.className = 'project-view__detail-row-meta'
+      location.textContent = `${task.path} · 第 ${task.line} 行`
+      body.append(name, location)
+      const due = fieldValue(task.fields, 'due')
+      row.append(body, detailDate(due ? `截止 ${due}` : null))
+      list.appendChild(row)
+    }
+    section.appendChild(tasks.length ? list : detailEmpty('暂无项目任务'))
+    return section
+  }
+
+  private renderProjectMentions(project: ProjectRecord): HTMLElement {
+    const section = detailSection('相关提及', '仅直接正向链接、反向链接和日记动态')
+    const list = detailList()
+    for (const mention of project.mentions)
+      list.appendChild(this.projectMentionRow(mention))
+    section.appendChild(project.mentions.length ? list : detailEmpty('暂无相关提及'))
+    return section
+  }
+
+  private projectMentionRow(mention: ProjectMention): HTMLElement {
+    const row = detailRow(() => void this.app.workspace.openFile(mention.openPath))
+    const body = document.createElement('span')
+    body.className = 'project-view__detail-row-body'
+    const source = document.createElement('span')
+    source.className = 'project-view__detail-mention-source'
+    source.textContent = mentionLabel(mention)
+    const context = document.createElement('span')
+    context.className = 'project-view__detail-context'
+    context.textContent = mention.context.line
+    body.append(source, context)
+    row.append(body, detailDate(formatModified(mention.modified)))
+    return row
   }
 
   private async revealFolder(path: string): Promise<void> {
@@ -357,4 +565,86 @@ function splitTags(value: string): string[] {
 function unique(values: readonly string[]): string[] {
   return [...new Set(values.filter(Boolean))].sort((left, right) =>
     left.localeCompare(right, 'zh-CN'))
+}
+
+function isDetailTab(value: unknown): value is ProjectDetailTab {
+  return value === 'files' || value === 'tasks' || value === 'mentions'
+}
+
+function detailSection(titleText: string, noteText: string): HTMLElement {
+  const section = document.createElement('section')
+  section.className = 'project-view__detail-section'
+  const header = document.createElement('header')
+  header.className = 'project-view__detail-section-header'
+  const title = document.createElement('h3')
+  title.textContent = titleText
+  const note = document.createElement('span')
+  note.textContent = noteText
+  header.append(title, note)
+  section.appendChild(header)
+  return section
+}
+
+function detailList(): HTMLElement {
+  const list = document.createElement('div')
+  list.className = 'project-view__detail-list'
+  return list
+}
+
+function detailRow(action: () => void): HTMLButtonElement {
+  const row = document.createElement('button')
+  row.type = 'button'
+  row.className = 'project-view__detail-row'
+  row.addEventListener('click', action)
+  return row
+}
+
+function detailDate(value: string | null): HTMLElement {
+  const date = document.createElement('span')
+  date.className = 'project-view__detail-date'
+  date.textContent = value ?? ''
+  return date
+}
+
+function detailEmpty(message: string): HTMLElement {
+  const empty = document.createElement('div')
+  empty.className = 'project-view__empty'
+  empty.textContent = message
+  return empty
+}
+
+function fileSourceLabel(source: ProjectMemberFile['source']): string {
+  if (source === 'home') return '项目首页'
+  if (source === 'explicit') return '显式归属'
+  return '项目文件夹'
+}
+
+function mentionLabel(mention: ProjectMention): string {
+  const source = displayPathName(mention.sourcePath)
+  if (mention.kind === 'daily') return `${source} · 日记动态`
+  if (mention.kind === 'incoming') return `${source} · 反向链接`
+  return `${source} → ${displayPathName(mention.targetPath)} · 正向链接`
+}
+
+function displayPathName(path: string): string {
+  const name = path.split('/').at(-1) ?? path
+  return name.replace(/\.md$/i, '')
+}
+
+function compareProjectTasks(left: TaskRecord, right: TaskRecord): number {
+  if (left.checked !== right.checked) return left.checked ? 1 : -1
+  const leftDue = taskDue(left)
+  const rightDue = taskDue(right)
+  if (leftDue !== null && rightDue !== null && leftDue !== rightDue)
+    return leftDue - rightDue
+  if (leftDue !== null) return -1
+  if (rightDue !== null) return 1
+  return left.path.localeCompare(right.path) || left.line - right.line
+}
+
+function taskDue(task: TaskRecord): number | null {
+  const due = fieldValue(task.fields, 'due')?.trim()
+  if (!due || !/^\d{4}-\d{2}-\d{2}$/.test(due)) return null
+  const timestamp = Date.parse(`${due}T00:00:00Z`)
+  return Number.isFinite(timestamp) ? timestamp : null
 }

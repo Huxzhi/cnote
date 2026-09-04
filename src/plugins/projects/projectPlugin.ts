@@ -120,6 +120,7 @@ export class ProjectPlugin extends Plugin {
       entries: this.app.vault.getAllLoadedFiles().map((entry) => ({
         path: entry.path,
         mtime: entry.stat.mtime,
+        kind: entry.kind,
       })),
       files: metadata.values(),
       resolveLink: (target) => {

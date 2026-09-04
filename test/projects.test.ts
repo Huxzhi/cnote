@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ListItem } from '../src/metadata/types.ts'
+import type { WikiLinkInfo } from '../src/metadata/types.ts'
+import { createMetadataContentParser } from '../src/metadata/metadataParser.ts'
 import {
   DEFAULT_PROJECT_PLUGIN_DATA,
   parseProjectPluginData,
@@ -43,8 +45,20 @@ function note(
   frontmatter: Record<string, unknown> = {},
   lists: ListItem[] = [],
   tags: string[] = [],
+  links: WikiLinkInfo[] = [],
 ): ProjectSourceFile {
-  return { path, frontmatter, lists, tags }
+  return { path, frontmatter, lists, tags, links }
+}
+
+function link(target: string, line: string): WikiLinkInfo {
+  return {
+    target,
+    headingPath: [],
+    lineTags: [],
+    context: { before: null, line, after: null },
+    from: 0,
+    to: target.length,
+  }
 }
 
 const collection = collectProjects({
@@ -59,10 +73,16 @@ const collection = collectProjects({
     { path: 'Archive', name: 'Archive' },
   ],
   entries: [
-    { path: '200-Projects/回国准备/回国准备.md', mtime: 100 },
-    { path: '200-Projects/回国准备/人员统计.md', mtime: 300 },
-    { path: '200-Projects/论文研究/README.md', mtime: 200 },
-    { path: 'Archive/独立项目.md', mtime: 400 },
+    { path: '200-Projects/回国准备/回国准备.md', mtime: 100, kind: 'file' },
+    { path: '200-Projects/回国准备/人员统计.md', mtime: 300, kind: 'file' },
+    { path: '200-Projects/回国准备/附件.pdf', mtime: 250, kind: 'file' },
+    { path: '200-Projects/论文研究/README.md', mtime: 200, kind: 'file' },
+    { path: '200-Projects/只有资料/记录.md', mtime: 150, kind: 'file' },
+    { path: 'Archive/独立项目.md', mtime: 400, kind: 'file' },
+    { path: 'Daily/2026-09-03.md', mtime: 500, kind: 'file' },
+    { path: 'Reference/外部归属.md', mtime: 450, kind: 'file' },
+    { path: 'Reference/直接提及.md', mtime: 460, kind: 'file' },
+    { path: 'Reference/政策.md', mtime: 420, kind: 'file' },
   ],
   files: [
     note('200-Projects/回国准备/回国准备.md', {
@@ -70,7 +90,9 @@ const collection = collectProjects({
       status: 'active',
       area: '中日班级管理',
       due: '2026-08-31',
-    }, [], ['教学', '回国事务']),
+    }, [], ['教学', '回国事务'], [
+      link('Reference/政策.md', '依据 [[Reference/政策]] 整理通知。'),
+    ]),
     note('200-Projects/回国准备/人员统计.md', {}, [
       task(1, '提醒未填写人员'),
       task(2, '这个显式字段优先归到论文', { project: '[[论文研究]]' }),
@@ -86,6 +108,13 @@ const collection = collectProjects({
       task(1, '跨目录显式归属', { project: '[[回国准备]]' }),
       task(2, '普通未归属任务'),
     ]),
+    note('Reference/外部归属.md', {
+      projects: ['[[回国准备]]', '[[论文研究]]'],
+    }),
+    note('Reference/直接提及.md', {}, [], [], [
+      link('回国准备.md', '相关项目是 [[回国准备]]。'),
+    ]),
+    note('Reference/政策.md'),
     note('Archive/独立项目.md', {
       type: 'project',
       title: '独立项目',
@@ -94,7 +123,9 @@ const collection = collectProjects({
   ],
   resolveLink: (target) => ({
     回国准备: '200-Projects/回国准备/回国准备.md',
+    '回国准备.md': '200-Projects/回国准备/回国准备.md',
     论文研究: '200-Projects/论文研究/README.md',
+    'Reference/政策.md': 'Reference/政策.md',
   })[target] ?? null,
 })
 
@@ -139,6 +170,43 @@ test('task assignment prefers explicit project then falls back to containing fol
   assert.deepEqual(
     collection.unassignedTasks.map((item) => item.text),
     ['错误的显式项目不会按目录兜底', '普通未归属任务'],
+  )
+})
+
+test('project files combine home, folder entries and explicit frontmatter membership', () => {
+  const project = collection.projects.find((candidate) => candidate.name === '回国准备')!
+  assert.deepEqual(
+    project.files.map((file) => [file.path, file.source]),
+    [
+      ['200-Projects/回国准备/回国准备.md', 'home'],
+      ['200-Projects/回国准备/附件.pdf', 'folder'],
+      ['200-Projects/回国准备/人员统计.md', 'folder'],
+      ['Reference/外部归属.md', 'explicit'],
+    ],
+  )
+  const research = collection.projects.find((candidate) => candidate.name === '论文研究')!
+  assert.deepEqual(
+    research.files.map((file) => [file.path, file.source]),
+    [
+      ['200-Projects/论文研究/README.md', 'home'],
+      ['Reference/外部归属.md', 'explicit'],
+    ],
+  )
+})
+
+test('related mentions include only direct links crossing the project boundary', () => {
+  const project = collection.projects.find((candidate) => candidate.name === '回国准备')!
+  assert.deepEqual(
+    project.mentions.map((mention) => [
+      mention.kind,
+      mention.sourcePath,
+      mention.targetPath,
+    ]),
+    [
+      ['daily', 'Daily/2026-09-03.md', '200-Projects/回国准备/回国准备.md'],
+      ['incoming', 'Reference/直接提及.md', '200-Projects/回国准备/回国准备.md'],
+      ['outgoing', '200-Projects/回国准备/回国准备.md', 'Reference/政策.md'],
+    ],
   )
 })
 
@@ -194,7 +262,7 @@ test('project status key and values can be configured without changing internal 
       { path: 'Projects', name: 'Projects' },
       { path: 'Projects/发布', name: '发布' },
     ],
-    entries: [],
+    entries: [{ path: 'Projects/发布/发布.md', mtime: 10, kind: 'file' }],
     files: [note('Projects/发布/发布.md', {
       type: 'project',
       项目状态: '进行中',
@@ -219,4 +287,63 @@ test('project status key and values can be configured without changing internal 
   })
   assert.equal(parsed.status.key, 'phase')
   assert.equal(parsed.status.values.completed, 'done')
+})
+
+test('real metadata parsing recognizes frontmatter type project instead of an inline tag', () => {
+  const parser = createMetadataContentParser()
+  const declared = parser.parse(
+    '---\ntype: project\nstatus: active\n---\n\n# Declared',
+    'declared-hash',
+  )
+  const tagged = parser.parse('# Tagged\n\n#type/project', 'tagged-hash')
+  const parsed = collectProjects({
+    roots: ['Projects'],
+    status: DEFAULT_PROJECT_STATUS_SETTINGS,
+    folders: [],
+    entries: [
+      { path: 'Notes/Declared.md', mtime: 1, kind: 'file' },
+      { path: 'Notes/Tagged.md', mtime: 1, kind: 'file' },
+    ],
+    files: [
+      { path: 'Notes/Declared.md', ...declared },
+      { path: 'Notes/Tagged.md', ...tagged },
+    ],
+  })
+
+  assert.deepEqual(parsed.projects.map((project) => project.name), ['Declared'])
+})
+
+test('a project task in a dated note becomes a daily project mention', () => {
+  const parser = createMetadataContentParser()
+  const project = parser.parse(
+    '---\ntype: project\nstatus: active\n---\n\n# Demo',
+    'project-hash',
+  )
+  const daily = parser.parse(
+    '- [ ] 推进项目 [project:: [[Demo]]]',
+    'daily-hash',
+  )
+  const parsed = collectProjects({
+    roots: [],
+    status: DEFAULT_PROJECT_STATUS_SETTINGS,
+    folders: [],
+    entries: [
+      { path: 'Projects/Demo.md', mtime: 1, kind: 'file' },
+      { path: 'Daily/2026-09-04.md', mtime: 2, kind: 'file' },
+    ],
+    files: [
+      { path: 'Projects/Demo.md', ...project },
+      { path: 'Daily/2026-09-04.md', ...daily },
+    ],
+    resolveLink: (target) => target === 'Demo'
+      ? 'Projects/Demo.md'
+      : null,
+  })
+
+  assert.equal(daily.links.length, 0)
+  assert.equal(parsed.projects[0].tasks.length, 1)
+  assert.deepEqual(
+    parsed.projects[0].mentions.map((mention) => mention.kind),
+    ['daily'],
+  )
 })

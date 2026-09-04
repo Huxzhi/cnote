@@ -435,6 +435,14 @@ Projects 是独立的可选插件，但不建立自己的项目或任务索引�
 
 任务先读取 List 内联字段 `[project:: [[项目名]]]`，通过 MetadataCache 的链接解析和项目别名匹配；显式引用无法解析时留在“未归属任务”，不会再按目录猜测。没有 `project` 字段的任务才按所在项目文件夹自动归属。Project View 默认只展示 `active` 项目，可按状态、Area、Tag 和关键词过滤，按截止日期正序/倒序、任务进度、最近修改或名称排序；点击项目首页和任务统一通过 `Workspace.openFile()` 打开，点击文件夹通过 File Explorer 的 `revealPath()` 定位。
 
+Project View 使用“总览卡片 → 单项目详情”的两级结构，当前项目和详情页签保存在该 Leaf 的可序列化 state 中。项目详情分为：
+
+- 项目文件：项目首页、项目文件夹内的全部文件，以及在 frontmatter 中通过 `project: "[[项目]]"` 或 `projects` 数组显式归属的外部 Markdown；显式属性优先于所在文件夹，多项目数组可以让同一文件进入多个项目。
+- 项目任务：继续复用 MetadataCache 中的 List 任务，未完成任务优先，再按 `due` 从早到晚显示。
+- 相关提及：项目成员指向外部文件的直接正向链接，以及外部 Markdown 指向任一项目成员的直接反向链接；日期文件中的反向链接，以及日期文件里通过 `[project:: [[项目]]]` 归属的任务标记为“日记动态”。任务属性中的嵌套双链不依赖普通 outlinks 解析。项目成员之间的内部链接不会重复显示，也不会递归追踪链接的链接。
+
+详情中的文件、任务和提及都通过 `Workspace.openFile()` 打开来源或目标文件。成员关系、任务关系和直接提及均在纯查询过程中即时生成，Projects 不持久化第二份关系索引。
+
 ## 同步插件现状
 
 同步能力位于 `src/plugins/core/sync/`，只在以 `opfs` 条件启动的 App 中加载。未配置同步时，OPFS Vault 仍然完全离线可用。插件的 WebDAV 账号/密码、Bearer Token 或 GitHub Token 从当前 OPFS Vault 的设备侧配置读取；GitHub 公开仓库可以不填写 Token。当前同步只读取远程文件，并把下载内容写入 main 已创建或打开的命名 OPFS 根目录。
