@@ -1,9 +1,11 @@
 import { Briefcase } from 'lucide'
+import { Notice } from '../../components/Notice.ts'
 import { PluginSettingTab, Setting } from '../../settings/index.ts'
 import { Plugin } from '../plugins.ts'
 import {
   cloneProjectPluginData,
   type ProjectPluginData,
+  isDistinctProjectStatusValue,
   parseProjectPluginData,
   parseProjectRoots,
 } from './projectData.ts'
@@ -11,6 +13,7 @@ import {
   collectProjects,
   type ProjectCollection,
   type ProjectFilter,
+  type ProjectStatus,
 } from './projectQuery.ts'
 import { ProjectView } from './projectView.ts'
 
@@ -21,6 +24,8 @@ export interface ProjectPluginApi {
   getCollection(): ProjectCollection
   updateFilter(filter: ProjectFilter): void
   updateRoots(value: string): void
+  updateStatusKey(value: string): boolean
+  updateStatusValue(status: ProjectStatus, value: string): boolean
   onChange(callback: (change: ProjectPluginChange) => void): () => void
 }
 
@@ -45,6 +50,8 @@ export class ProjectPlugin extends Plugin {
       getCollection: () => this.getCollection(),
       updateFilter: (filter) => this.updateFilter(filter),
       updateRoots: (value) => this.updateRoots(value),
+      updateStatusKey: (value) => this.updateStatusKey(value),
+      updateStatusValue: (status, value) => this.updateStatusValue(status, value),
       onChange: (callback) => {
         this.listeners.add(callback)
         return () => this.listeners.delete(callback)
@@ -83,10 +90,29 @@ export class ProjectPlugin extends Plugin {
     this.changed('settings')
   }
 
+  updateStatusKey(value: string): boolean {
+    const key = value.trim().slice(0, 100)
+    if (!key) return false
+    if (key === this.data.status.key) return true
+    this.data.status.key = key
+    this.changed('settings')
+    return true
+  }
+
+  updateStatusValue(status: ProjectStatus, value: string): boolean {
+    const next = value.trim().slice(0, 100)
+    if (!isDistinctProjectStatusValue(this.data.status, status, next)) return false
+    if (next === this.data.status.values[status]) return true
+    this.data.status.values[status] = next
+    this.changed('settings')
+    return true
+  }
+
   private getCollection(): ProjectCollection {
     const metadata = this.app.metadataCache
     return collectProjects({
       roots: this.data.roots,
+      status: this.data.status,
       folders: this.app.vault.getFolders().map((folder) => ({
         path: folder.path,
         name: folder.name,
@@ -139,6 +165,7 @@ class ProjectSettingTab extends PluginSettingTab {
 
   display(): void {
     this.containerEl.replaceChildren()
+    const data = this.projects.getData()
     new Setting(this.containerEl)
       .setName('项目根目录')
       .setDesc(
@@ -150,5 +177,43 @@ class ProjectSettingTab extends PluginSettingTab {
           .setValue(this.projects.getData().roots.join('\n'))
           .onChange((value) => this.projects.updateRoots(value)),
       )
+    new Setting(this.containerEl)
+      .setName('项目状态属性')
+      .setDesc('项目说明文件 frontmatter 中用于保存状态的 key。默认是 status。')
+      .addText((text) => {
+        text
+          .setPlaceholder('status')
+          .setValue(data.status.key)
+        text.inputEl.addEventListener('change', () => {
+          if (!this.projects.updateStatusKey(text.getValue())) {
+            text.setValue(this.projects.getData().status.key)
+            new Notice('项目状态属性名不能为空')
+          }
+        })
+      })
+
+    const labels: ReadonlyArray<readonly [ProjectStatus, string]> = [
+      ['active', '进行中'],
+      ['planning', '计划中'],
+      ['on-hold', '暂停'],
+      ['completed', '已完成'],
+      ['archived', '已归档'],
+    ]
+    for (const [status, label] of labels) {
+      new Setting(this.containerEl)
+        .setName(`${label}的值`)
+        .setDesc(`读取到这个值时，内部识别为 ${status}。五个值不能重复。`)
+        .addText((text) => {
+          text
+            .setPlaceholder(status)
+            .setValue(data.status.values[status])
+          text.inputEl.addEventListener('change', () => {
+            if (!this.projects.updateStatusValue(status, text.getValue())) {
+              text.setValue(this.projects.getData().status.values[status])
+              new Notice('项目状态值不能为空，并且不能和其他状态值重复')
+            }
+          })
+        })
+    }
   }
 }

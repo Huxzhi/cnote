@@ -22,6 +22,22 @@ export type ProjectStatus = typeof PROJECT_STATUSES[number]
 export type ProjectStatusFilter = ProjectStatus | 'candidate' | 'all'
 export type ProjectSort = 'due' | 'due-desc' | 'progress' | 'modified' | 'name'
 
+export interface ProjectStatusSettings {
+  key: string
+  values: Record<ProjectStatus, string>
+}
+
+export const DEFAULT_PROJECT_STATUS_SETTINGS: ProjectStatusSettings = {
+  key: 'status',
+  values: {
+    active: 'active',
+    planning: 'planning',
+    'on-hold': 'on-hold',
+    completed: 'completed',
+    archived: 'archived',
+  },
+}
+
 export interface ProjectFilter {
   status: ProjectStatusFilter
   query: string
@@ -68,6 +84,7 @@ export interface ProjectCollection {
 
 export interface CollectProjectsOptions {
   roots: readonly string[]
+  status: ProjectStatusSettings
   folders: readonly ProjectSourceFolder[]
   entries: readonly ProjectSourceEntry[]
   files: readonly ProjectSourceFile[]
@@ -88,7 +105,7 @@ export function collectProjects(
   const projects = candidates.map((folder) => {
     const home = findCandidateHome(folder, files)
     if (home) claimedHomes.add(home.path)
-    return createProject(folder, home, options.entries)
+    return createProject(folder, home, options.entries, options.status)
   })
 
   // An explicit project note remains discoverable outside configured roots.
@@ -98,7 +115,7 @@ export function collectProjects(
       candidates.some((folder) => isInside(file.path, folder.path)) ||
       !isProjectFile(file)
     ) continue
-    projects.push(createProject(null, file, options.entries))
+    projects.push(createProject(null, file, options.entries, options.status))
   }
 
   const tasks = collectTasks(files)
@@ -172,6 +189,7 @@ function createProject(
   folder: ProjectSourceFolder | null,
   home: ProjectSourceFile | null,
   entries: readonly ProjectSourceEntry[],
+  statusSettings: ProjectStatusSettings,
 ): ProjectRecord {
   const folderPath = folder?.path ?? null
   const name = scalarText(home?.frontmatter.title) ??
@@ -182,7 +200,7 @@ function createProject(
     folderPath,
     homePath: home?.path ?? null,
     configured: home !== null,
-    status: home ? projectStatus(home.frontmatter.status) ?? 'planning' : null,
+    status: home ? projectStatus(home.frontmatter, statusSettings) ?? 'planning' : null,
     area: scalarText(home?.frontmatter.area),
     tags: home ? uniqueTags(home.tags) : [],
     due: normalizeDateKey(home?.frontmatter.due),
@@ -240,10 +258,26 @@ function isProjectFile(file: ProjectSourceFile): boolean {
       typeof value === 'string' && normalized(value) === 'project')
 }
 
-function projectStatus(value: unknown): ProjectStatus | null {
+function projectStatus(
+  frontmatter: Readonly<Record<string, unknown>>,
+  settings: ProjectStatusSettings,
+): ProjectStatus | null {
+  const value = frontmatterValue(frontmatter, settings.key)
   if (typeof value !== 'string') return null
-  const status = normalized(value).replaceAll('_', '-')
-  return PROJECT_STATUSES.find((candidate) => candidate === status) ?? null
+  const status = normalized(value)
+  return PROJECT_STATUSES.find((candidate) =>
+    normalized(settings.values[candidate]) === status) ?? null
+}
+
+function frontmatterValue(
+  frontmatter: Readonly<Record<string, unknown>>,
+  key: string,
+): unknown {
+  if (Object.hasOwn(frontmatter, key)) return frontmatter[key]
+  const normalizedKey = normalized(key)
+  const entry = Object.entries(frontmatter).find(([candidate]) =>
+    normalized(candidate) === normalizedKey)
+  return entry?.[1]
 }
 
 function scalarText(value: unknown): string | null {

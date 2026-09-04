@@ -7,6 +7,7 @@ import {
   parseProjectRoots,
 } from '../src/plugins/projects/projectData.ts'
 import {
+  DEFAULT_PROJECT_STATUS_SETTINGS,
   collectProjects,
   filterProjects,
   type ProjectFilter,
@@ -48,6 +49,7 @@ function note(
 
 const collection = collectProjects({
   roots: ['200-Projects'],
+  status: DEFAULT_PROJECT_STATUS_SETTINGS,
   folders: [
     { path: '200-Projects', name: '200-Projects' },
     { path: '200-Projects/回国准备', name: '回国准备' },
@@ -169,4 +171,52 @@ test('project plugin data normalizes roots and resets unsupported persisted data
     ['200-Projects', 'Work/Projects'],
   )
   assert.deepEqual(parseProjectPluginData({ version: 2 }), DEFAULT_PROJECT_PLUGIN_DATA)
+  assert.deepEqual(
+    parseProjectPluginData({ version: 1, roots: ['Projects'], filter: {} }).status,
+    DEFAULT_PROJECT_STATUS_SETTINGS,
+  )
+})
+
+test('project status key and values can be configured without changing internal states', () => {
+  const localized = collectProjects({
+    roots: ['Projects'],
+    status: {
+      key: '项目状态',
+      values: {
+        active: '进行中',
+        planning: '计划中',
+        'on-hold': '暂停',
+        completed: '已完成',
+        archived: '已归档',
+      },
+    },
+    folders: [
+      { path: 'Projects', name: 'Projects' },
+      { path: 'Projects/发布', name: '发布' },
+    ],
+    entries: [],
+    files: [note('Projects/发布/发布.md', {
+      type: 'project',
+      项目状态: '进行中',
+    })],
+  })
+
+  assert.equal(localized.projects[0].status, 'active')
+  const parsed = parseProjectPluginData({
+    version: 1,
+    roots: ['Projects'],
+    status: {
+      key: 'phase',
+      values: {
+        active: 'doing',
+        planning: 'todo',
+        'on-hold': 'paused',
+        completed: 'done',
+        archived: 'stored',
+      },
+    },
+    filter: {},
+  })
+  assert.equal(parsed.status.key, 'phase')
+  assert.equal(parsed.status.values.completed, 'done')
 })

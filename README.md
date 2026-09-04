@@ -429,7 +429,9 @@ Workspace 公开三类菜单事件：`file-menu` 用于文件树条目，`tab-me
 
 Projects 是独立的可选插件，但不建立自己的项目或任务索引。它每次从 `Vault.getFolders()` 取得实际目录结构，从 `MetadataCache.values()` 取得项目 frontmatter、Tag 和 List 任务，再用纯查询函数生成 Project View。默认项目根目录是 `200-Projects`，可以在设置的“项目”页配置多个相对 Vault 的根目录；设置和当前过滤条件保存在 `.cnote/plugins/projects/data.json`。
 
-每个项目根目录的一级子文件夹都会成为候选。插件依次查找文件夹范围内声明 `type: project` 的 Markdown、文件夹直属的同名 `.md` 和 `README.md`；找到说明文件才是正式项目，没有找到时仅显示为“未配置候选”。位于配置根目录之外、但显式声明 `type: project` 的 Markdown 也会作为独立项目出现。项目身份不由 Tag 决定，正式项目缺少有效 `status` 时按 `planning` 展示；支持 `active`、`planning`、`on-hold`、`completed` 和 `archived`。
+每个项目根目录的一级子文件夹都会成为候选。插件依次查找文件夹范围内声明 `type: project` 的 Markdown、文件夹直属的同名 `.md` 和 `README.md`；找到说明文件才是正式项目，没有找到时仅显示为“未配置候选”。位于配置根目录之外、但显式声明 `type: project` 的 Markdown 也会作为独立项目出现。项目身份不由 Tag 决定。
+
+项目状态在内部始终归一化为 `active`、`planning`、`on-hold`、`completed` 和 `archived`，Project View 和过滤器只依赖这五种稳定语义。默认从 frontmatter 的 `status` 属性读取相同英文值；插件设置可以修改状态属性 key，并分别设置五种内部状态对应的外部 value。例如把 key 改成 `项目状态`，把五个 value 改成 `进行中`、`计划中`、`暂停`、`已完成`、`已归档` 后，项目文件可以写 `项目状态: 进行中`。五个外部值必须非空且互不重复；缺少状态或值无法识别的正式项目按 `planning` 展示。
 
 任务先读取 List 内联字段 `[project:: [[项目名]]]`，通过 MetadataCache 的链接解析和项目别名匹配；显式引用无法解析时留在“未归属任务”，不会再按目录猜测。没有 `project` 字段的任务才按所在项目文件夹自动归属。Project View 默认只展示 `active` 项目，可按状态、Area、Tag 和关键词过滤，按截止日期正序/倒序、任务进度、最近修改或名称排序；点击项目首页和任务统一通过 `Workspace.openFile()` 打开，点击文件夹通过 File Explorer 的 `revealPath()` 定位。
 
