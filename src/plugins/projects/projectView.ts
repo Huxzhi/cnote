@@ -417,13 +417,14 @@ export class ProjectView extends ItemView {
       if (files.length) list.appendChild(this.projectCodeGroup(
         files,
         folder.path,
-        codeFolderLabel(folder.path, folder.languages),
+        folder.languages,
       ))
     }
     if (looseCodeFiles.length && project.folderPath) {
       list.appendChild(this.projectCodeGroup(
         looseCodeFiles,
         project.folderPath,
+        [],
         '其他代码文件',
       ))
       for (const file of looseCodeFiles) codePaths.add(file.path)
@@ -438,13 +439,26 @@ export class ProjectView extends ItemView {
   private projectCodeGroup(
     files: readonly ProjectMemberFile[],
     folderPath: string,
-    labelText = `代码 · ${displayPathName(folderPath)}`,
+    languages: readonly string[],
+    fallbackLabel?: string,
   ): HTMLElement {
     const details = document.createElement('details')
     details.className = 'project-view__code-group'
     const summary = document.createElement('summary')
     const label = document.createElement('span')
-    label.textContent = labelText
+    label.className = 'project-view__code-title'
+    if (languages.length) {
+      for (const language of languages) {
+        const badge = document.createElement('span')
+        badge.className = `project-view__code-language project-view__code-language--${codeLanguageClass(language)}`
+        badge.textContent = language
+        label.appendChild(badge)
+      }
+      const folder = document.createElement('span')
+      folder.className = 'project-view__code-folder-name'
+      folder.textContent = displayPathName(folderPath)
+      label.appendChild(folder)
+    } else label.textContent = fallbackLabel ?? `代码 · ${displayPathName(folderPath)}`
     const count = document.createElement('span')
     count.textContent = `${files.length} 个文件，默认隐藏`
     summary.append(label, count)
@@ -705,9 +719,18 @@ function displayPathName(path: string): string {
   return name.replace(/\.md$/i, '')
 }
 
-function codeFolderLabel(path: string, languages: readonly string[]): string {
-  const type = languages.length ? languages.join(' / ') : '代码'
-  return `${type} · ${displayPathName(path)}`
+function codeLanguageClass(language: string): string {
+  if (language === 'Python') return 'python'
+  if (language === 'C/C++') return 'native'
+  if (language === 'Java' || language === 'Kotlin' || language === 'Java/Kotlin')
+    return 'jvm'
+  if (language === 'JavaScript/TypeScript') return 'javascript'
+  if (language === 'Go') return 'go'
+  if (language === 'Rust') return 'rust'
+  if (language === '.NET') return 'dotnet'
+  if (language === 'PHP') return 'php'
+  if (language === 'Ruby') return 'ruby'
+  return 'other'
 }
 
 function compareProjectTasks(left: TaskRecord, right: TaskRecord): number {

@@ -442,7 +442,7 @@ Project View 使用“总览卡片 → 单项目详情”的两级结构，当�
 
 详情中的文件、任务和提及都通过 `Workspace.openFile()` 打开来源或目标文件。成员关系、任务关系和直接提及均在纯查询过程中即时生成，Projects 不持久化第二份关系索引。
 
-项目文件按“Markdown 文档 → 折叠的代码文件夹 → 其他附件”的顺序展示；代码目录内的 Markdown 也保持独立并置于最前，不会被代码分组隐藏。某个目录直接包含 `src/` 或工程标记文件时，该目录就是代码根。支持的常见标记包括 JavaScript/TypeScript 的 `package.json`，Python 的 `requirements.txt`、`pyproject.toml`、`Pipfile`、`setup.py`，C/C++ 的 `CMakeLists.txt`、`Makefile`、`meson.build`，Java/Kotlin 的 `pom.xml` 与 Gradle 文件，以及 Go、Rust、.NET、PHP、Ruby 的常见工程文件。折叠项会显示推断出的语言；混合工程可以显示多个语言。项目中可以识别多个嵌套前端/后端工程，父代码根已经覆盖的子根不会重复展示。未处于代码根内的常见源码、脚本、样式、配置、`Dockerfile`、`Makefile` 和 `.gitignore` 等文件会归入“其他代码文件”。分组可在 Cnote 文件树中定位，也可唤起 VS Code 打开对应代码根目录。后者需要在“设置 → 项目”填写当前 Vault 的本机绝对路径；配置按 `vault.cacheKey` 隔离并只保存在当前浏览器，不写入 `.cnote`、不会同步。浏览器的 File System Access 句柄和 OPFS 都不公开真实系统路径，因此普通网页不能可靠地直接唤起系统文件管理器；若以后需要该能力，应由桌面宿主提供受控的本机打开接口。
+项目文件按“Markdown 文档 → 折叠的代码文件夹 → 其他附件”的顺序展示；代码目录内的 Markdown 也保持独立并置于最前，不会被代码分组隐藏。某个目录直接包含 `src/` 或工程标记文件时，该目录就是代码根。支持的常见标记包括 JavaScript/TypeScript 的 `package.json`，Python 的 `requirements.txt`、`pyproject.toml`、`Pipfile`、`setup.py`，C/C++ 的 `CMakeLists.txt`、`Makefile`、`meson.build`，Java/Kotlin 的 `pom.xml` 与 Gradle 文件，以及 Go、Rust、.NET、PHP、Ruby 的常见工程文件。折叠项用独立的彩色语言徽标显示推断类型，文件夹名称保持正文颜色；混合工程可以并列显示多个语言徽标。项目中可以识别多个嵌套前端/后端工程，父代码根已经覆盖的子根不会重复展示。未处于代码根内的常见源码、脚本、样式、配置、`Dockerfile`、`Makefile` 和 `.gitignore` 等文件会归入“其他代码文件”。分组可在 Cnote 文件树中定位，也可唤起 VS Code 打开对应代码根目录。后者需要在“设置 → 项目”填写当前 Vault 的本机绝对路径；配置按 `vault.cacheKey` 隔离并只保存在当前浏览器，不写入 `.cnote`、不会同步。浏览器的 File System Access 句柄和 OPFS 都不公开真实系统路径，因此普通网页不能可靠地直接唤起系统文件管理器；若以后需要该能力，应由桌面宿主提供受控的本机打开接口。
 
 ## 同步插件现状
 

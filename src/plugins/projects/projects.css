@@ -383,13 +383,73 @@
   list-style-position: inside;
 }
 
-.project-view__code-group summary > span:first-of-type {
+.project-view__code-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
   font-weight: 600;
 }
 
 .project-view__code-group summary > span:last-child {
   color: var(--color-text-muted);
   font-size: 0.78rem;
+}
+
+.project-view__code-language {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--code-language-color) 15%, transparent);
+  color: var(--code-language-color);
+  font-size: 0.7rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.project-view__code-language--python {
+  --code-language-color: #3977a8;
+}
+
+.project-view__code-language--native {
+  --code-language-color: #6868b9;
+}
+
+.project-view__code-language--jvm {
+  --code-language-color: #c26438;
+}
+
+.project-view__code-language--javascript {
+  --code-language-color: #a87900;
+}
+
+.project-view__code-language--go {
+  --code-language-color: #16869a;
+}
+
+.project-view__code-language--rust {
+  --code-language-color: #a6532c;
+}
+
+.project-view__code-language--dotnet {
+  --code-language-color: #744fc2;
+}
+
+.project-view__code-language--php {
+  --code-language-color: #5c67a7;
+}
+
+.project-view__code-language--ruby {
+  --code-language-color: #b54242;
+}
+
+.project-view__code-language--other {
+  --code-language-color: var(--color-accent);
+}
+
+.project-view__code-folder-name {
+  color: var(--color-text);
+  font-size: 0.82rem;
+  font-weight: 600;
 }
 
 .project-view__code-group-body {
