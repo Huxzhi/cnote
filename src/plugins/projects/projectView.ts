@@ -10,6 +10,7 @@ import {
   findProjectCodeFolders,
   isPathInsideFolder,
   isProjectCodeFile,
+  isProjectMarkdownFile,
 } from './projectCodeFiles.ts'
 import {
   filterProjects,
@@ -397,7 +398,8 @@ export class ProjectView extends ItemView {
       : []
     const codePaths = new Set(codeFolders.flatMap((folder) =>
       folder.files
-        .filter((file) => file.path !== project.homePath)
+        .filter((file) =>
+          file.path !== project.homePath && !isProjectMarkdownFile(file.path))
         .map((file) => file.path)))
     const looseCodeFiles = project.folderPath
       ? project.files.filter((file) =>
@@ -406,8 +408,12 @@ export class ProjectView extends ItemView {
           isPathInsideFolder(file.path, project.folderPath!) &&
           isProjectCodeFile(file.path))
       : []
+    const markdownFiles = project.files.filter((file) =>
+      isProjectMarkdownFile(file.path))
+    for (const file of markdownFiles) list.appendChild(this.projectFileRow(file))
     for (const folder of codeFolders) {
-      const files = folder.files.filter((file) => file.path !== project.homePath)
+      const files = folder.files.filter((file) =>
+        file.path !== project.homePath && !isProjectMarkdownFile(file.path))
       if (files.length) list.appendChild(this.projectCodeGroup(
         files,
         folder.path,
@@ -422,7 +428,8 @@ export class ProjectView extends ItemView {
       ))
       for (const file of looseCodeFiles) codePaths.add(file.path)
     }
-    for (const file of project.files.filter((file) => !codePaths.has(file.path)))
+    for (const file of project.files.filter((file) =>
+      !isProjectMarkdownFile(file.path) && !codePaths.has(file.path)))
       list.appendChild(this.projectFileRow(file))
     section.appendChild(project.files.length ? list : detailEmpty('暂无项目文件'))
     return section

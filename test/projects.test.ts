@@ -19,6 +19,7 @@ import {
   findProjectCodeFolders,
   isPathInsideFolder,
   isProjectCodeFile,
+  isProjectMarkdownFile,
 } from '../src/plugins/projects/projectCodeFiles.ts'
 import {
   joinExternalVaultPath,
@@ -68,6 +69,9 @@ test('project code files collapse only for known code names and extensions', () 
   assert.equal(isProjectCodeFile('200-Projects/App/.gitignore'), true)
   assert.equal(isProjectCodeFile('200-Projects/App/README.md'), false)
   assert.equal(isProjectCodeFile('200-Projects/App/design.canvas'), false)
+  assert.equal(isProjectMarkdownFile('200-Projects/App/README.md'), true)
+  assert.equal(isProjectMarkdownFile('200-Projects/App/drawing.excalidraw.md'), true)
+  assert.equal(isProjectMarkdownFile('200-Projects/App/readme.mdx'), false)
   assert.equal(isPathInsideFolder('200-Projects/App/src/main.ts', '200-Projects/App'), true)
   assert.equal(isPathInsideFolder('200-Projects/Application/main.ts', '200-Projects/App'), false)
 })

@@ -71,6 +71,10 @@ export function isProjectCodeFile(path: string): boolean {
   return CODE_EXTENSIONS.has(extension)
 }
 
+export function isProjectMarkdownFile(path: string): boolean {
+  return path.toLocaleLowerCase().endsWith('.md')
+}
+
 export function isPathInsideFolder(path: string, folderPath: string): boolean {
   const folder = folderPath.replace(/^\/+|\/+$/g, '')
   return Boolean(folder) && path.startsWith(`${folder}/`)
