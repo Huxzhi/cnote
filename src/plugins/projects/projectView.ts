@@ -394,10 +394,10 @@ export class ProjectView extends ItemView {
           isProjectCodeFile(file.path))
       : []
     const codePaths = new Set(codeFiles.map((file) => file.path))
-    for (const file of project.files.filter((file) => !codePaths.has(file.path)))
-      list.appendChild(this.projectFileRow(file))
     if (codeFiles.length && project.folderPath)
       list.appendChild(this.projectCodeGroup(codeFiles, project.folderPath))
+    for (const file of project.files.filter((file) => !codePaths.has(file.path)))
+      list.appendChild(this.projectFileRow(file))
     section.appendChild(project.files.length ? list : detailEmpty('暂无项目文件'))
     return section
   }
