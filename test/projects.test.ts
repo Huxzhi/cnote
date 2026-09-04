@@ -16,6 +16,7 @@ import {
   type ProjectSourceFile,
 } from '../src/plugins/projects/projectQuery.ts'
 import {
+  findProjectCodeFolders,
   isPathInsideFolder,
   isProjectCodeFile,
 } from '../src/plugins/projects/projectCodeFiles.ts'
@@ -69,6 +70,30 @@ test('project code files collapse only for known code names and extensions', () 
   assert.equal(isProjectCodeFile('200-Projects/App/design.canvas'), false)
   assert.equal(isPathInsideFolder('200-Projects/App/src/main.ts', '200-Projects/App'), true)
   assert.equal(isPathInsideFolder('200-Projects/Application/main.ts', '200-Projects/App'), false)
+})
+
+test('project code folders use the parent of src or package.json as their root', () => {
+  const files = [
+    { path: 'Projects/App/App.md' },
+    { path: 'Projects/App/package.json' },
+    { path: 'Projects/App/src/main.ts' },
+    { path: 'Projects/App/packages/web/package.json' },
+    { path: 'Projects/App/packages/web/src/app.tsx' },
+    { path: 'Projects/App/docs/guide.md' },
+  ]
+  const roots = findProjectCodeFolders(files, 'Projects/App')
+  assert.deepEqual(roots.map((root) => root.path), ['Projects/App'])
+  assert.deepEqual(roots[0].files.map((file) => file.path), files.map((file) => file.path))
+
+  const splitRoots = findProjectCodeFolders([
+    { path: 'Projects/Mixed/frontend/src/main.ts' },
+    { path: 'Projects/Mixed/backend/package.json' },
+    { path: 'Projects/Mixed/notes/README.md' },
+  ], 'Projects/Mixed')
+  assert.deepEqual(splitRoots.map((root) => root.path), [
+    'Projects/Mixed/backend',
+    'Projects/Mixed/frontend',
+  ])
 })
 
 test('external project roots are device-local per vault and build VS Code paths', () => {

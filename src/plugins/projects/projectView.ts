@@ -6,7 +6,11 @@ import {
   type TaskRecord,
 } from '../tasks/taskQuery.ts'
 import type { ProjectPluginApi, ProjectPluginChange } from './projectPlugin.ts'
-import { isPathInsideFolder, isProjectCodeFile } from './projectCodeFiles.ts'
+import {
+  findProjectCodeFolders,
+  isPathInsideFolder,
+  isProjectCodeFile,
+} from './projectCodeFiles.ts'
 import {
   filterProjects,
   type ProjectMemberFile,
@@ -388,14 +392,32 @@ export class ProjectView extends ItemView {
   private renderProjectFiles(project: ProjectRecord): HTMLElement {
     const section = detailSection('项目文件', '项目首页、文件夹成员和显式归属文件')
     const list = detailList()
-    const codeFiles = project.folderPath
+    const codeFolders = project.folderPath
+      ? findProjectCodeFolders(project.files, project.folderPath)
+      : []
+    const codePaths = new Set(codeFolders.flatMap((folder) =>
+      folder.files
+        .filter((file) => file.path !== project.homePath)
+        .map((file) => file.path)))
+    const looseCodeFiles = project.folderPath
       ? project.files.filter((file) =>
+          file.path !== project.homePath &&
+          !codePaths.has(file.path) &&
           isPathInsideFolder(file.path, project.folderPath!) &&
           isProjectCodeFile(file.path))
       : []
-    const codePaths = new Set(codeFiles.map((file) => file.path))
-    if (codeFiles.length && project.folderPath)
-      list.appendChild(this.projectCodeGroup(codeFiles, project.folderPath))
+    for (const folder of codeFolders) {
+      const files = folder.files.filter((file) => file.path !== project.homePath)
+      if (files.length) list.appendChild(this.projectCodeGroup(files, folder.path))
+    }
+    if (looseCodeFiles.length && project.folderPath) {
+      list.appendChild(this.projectCodeGroup(
+        looseCodeFiles,
+        project.folderPath,
+        '其他代码文件',
+      ))
+      for (const file of looseCodeFiles) codePaths.add(file.path)
+    }
     for (const file of project.files.filter((file) => !codePaths.has(file.path)))
       list.appendChild(this.projectFileRow(file))
     section.appendChild(project.files.length ? list : detailEmpty('暂无项目文件'))
@@ -405,12 +427,13 @@ export class ProjectView extends ItemView {
   private projectCodeGroup(
     files: readonly ProjectMemberFile[],
     folderPath: string,
+    labelText = `代码 · ${displayPathName(folderPath)}`,
   ): HTMLElement {
     const details = document.createElement('details')
     details.className = 'project-view__code-group'
     const summary = document.createElement('summary')
     const label = document.createElement('span')
-    label.textContent = '代码'
+    label.textContent = labelText
     const count = document.createElement('span')
     count.textContent = `${files.length} 个文件，默认隐藏`
     summary.append(label, count)
