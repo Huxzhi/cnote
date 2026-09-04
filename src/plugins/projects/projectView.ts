@@ -6,6 +6,7 @@ import {
   type TaskRecord,
 } from '../tasks/taskQuery.ts'
 import type { ProjectPluginApi, ProjectPluginChange } from './projectPlugin.ts'
+import { isPathInsideFolder, isProjectCodeFile } from './projectCodeFiles.ts'
 import {
   filterProjects,
   type ProjectMemberFile,
@@ -81,7 +82,8 @@ export class ProjectView extends ItemView {
   }
 
   private onPluginChange(change: ProjectPluginChange): void {
-    if (change === 'settings' || this.selectedProjectId) this.render()
+    if (change === 'settings' || change === 'device-settings' || this.selectedProjectId)
+      this.render()
     else this.renderResults()
   }
 
@@ -386,10 +388,48 @@ export class ProjectView extends ItemView {
   private renderProjectFiles(project: ProjectRecord): HTMLElement {
     const section = detailSection('项目文件', '项目首页、文件夹成员和显式归属文件')
     const list = detailList()
-    for (const file of project.files)
+    const codeFiles = project.folderPath
+      ? project.files.filter((file) =>
+          isPathInsideFolder(file.path, project.folderPath!) &&
+          isProjectCodeFile(file.path))
+      : []
+    const codePaths = new Set(codeFiles.map((file) => file.path))
+    for (const file of project.files.filter((file) => !codePaths.has(file.path)))
       list.appendChild(this.projectFileRow(file))
+    if (codeFiles.length && project.folderPath)
+      list.appendChild(this.projectCodeGroup(codeFiles, project.folderPath))
     section.appendChild(project.files.length ? list : detailEmpty('暂无项目文件'))
     return section
+  }
+
+  private projectCodeGroup(
+    files: readonly ProjectMemberFile[],
+    folderPath: string,
+  ): HTMLElement {
+    const details = document.createElement('details')
+    details.className = 'project-view__code-group'
+    const summary = document.createElement('summary')
+    const label = document.createElement('span')
+    label.textContent = '代码'
+    const count = document.createElement('span')
+    count.textContent = `${files.length} 个文件，默认隐藏`
+    summary.append(label, count)
+    const body = document.createElement('div')
+    body.className = 'project-view__code-group-body'
+    const path = document.createElement('span')
+    path.className = 'project-view__detail-row-meta'
+    path.textContent = folderPath
+    const actions = document.createElement('div')
+    actions.className = 'project-view__code-actions'
+    actions.append(
+      actionButton('在 Cnote 文件树定位', () => void this.revealFolder(folderPath)),
+      actionButton('在 VS Code 打开', () => {
+        this.api.openFolderInVsCode(folderPath)
+      }),
+    )
+    body.append(path, actions)
+    details.append(summary, body)
+    return details
   }
 
   private projectFileRow(file: ProjectMemberFile): HTMLElement {

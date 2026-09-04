@@ -15,6 +15,17 @@ import {
   type ProjectFilter,
   type ProjectSourceFile,
 } from '../src/plugins/projects/projectQuery.ts'
+import {
+  isPathInsideFolder,
+  isProjectCodeFile,
+} from '../src/plugins/projects/projectCodeFiles.ts'
+import {
+  joinExternalVaultPath,
+  readExternalVaultRoot,
+  vscodeFileUrl,
+  writeExternalVaultRoot,
+  type ProjectExternalStorage,
+} from '../src/plugins/projects/projectExternalOpen.ts'
 
 function task(
   line: number,
@@ -49,6 +60,40 @@ function note(
 ): ProjectSourceFile {
   return { path, frontmatter, lists, tags, links }
 }
+
+test('project code files collapse only for known code names and extensions', () => {
+  assert.equal(isProjectCodeFile('200-Projects/App/src/main.ts'), true)
+  assert.equal(isProjectCodeFile('200-Projects/App/Dockerfile'), true)
+  assert.equal(isProjectCodeFile('200-Projects/App/.gitignore'), true)
+  assert.equal(isProjectCodeFile('200-Projects/App/README.md'), false)
+  assert.equal(isProjectCodeFile('200-Projects/App/design.canvas'), false)
+  assert.equal(isPathInsideFolder('200-Projects/App/src/main.ts', '200-Projects/App'), true)
+  assert.equal(isPathInsideFolder('200-Projects/Application/main.ts', '200-Projects/App'), false)
+})
+
+test('external project roots are device-local per vault and build VS Code paths', () => {
+  const values = new Map<string, string>()
+  const storage: ProjectExternalStorage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => void values.set(key, value),
+    removeItem: (key) => void values.delete(key),
+  }
+  assert.equal(writeExternalVaultRoot('vault-a', 'C:\\Notes\\', storage), true)
+  assert.equal(readExternalVaultRoot('vault-a', storage), 'C:\\Notes')
+  assert.equal(readExternalVaultRoot('vault-b', storage), '')
+  assert.equal(writeExternalVaultRoot('vault-b', 'relative/path', storage), false)
+  assert.equal(
+    joinExternalVaultPath('C:\\Notes', '200-Projects/App'),
+    'C:\\Notes\\200-Projects\\App',
+  )
+  assert.equal(joinExternalVaultPath('C:\\', 'App'), 'C:\\App')
+  assert.equal(joinExternalVaultPath('/', 'App'), '/App')
+  assert.equal(joinExternalVaultPath('/Users/me/Notes', '../outside'), null)
+  assert.equal(
+    vscodeFileUrl('C:\\Notes\\项目 #1'),
+    'vscode://file/C:/Notes/%E9%A1%B9%E7%9B%AE%20%231',
+  )
+})
 
 function link(target: string, line: string): WikiLinkInfo {
   return {

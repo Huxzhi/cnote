@@ -16,8 +16,14 @@ import {
   type ProjectStatus,
 } from './projectQuery.ts'
 import { ProjectView } from './projectView.ts'
+import {
+  joinExternalVaultPath,
+  openVsCodePath,
+  readExternalVaultRoot,
+  writeExternalVaultRoot,
+} from './projectExternalOpen.ts'
 
-export type ProjectPluginChange = 'filter' | 'settings'
+export type ProjectPluginChange = 'device-settings' | 'filter' | 'settings'
 
 export interface ProjectPluginApi {
   getData(): ProjectPluginData
@@ -26,6 +32,9 @@ export interface ProjectPluginApi {
   updateRoots(value: string): void
   updateStatusKey(value: string): boolean
   updateStatusValue(status: ProjectStatus, value: string): boolean
+  getExternalVaultRoot(): string
+  updateExternalVaultRoot(value: string): boolean
+  openFolderInVsCode(path: string): boolean
   onChange(callback: (change: ProjectPluginChange) => void): () => void
 }
 
@@ -52,6 +61,9 @@ export class ProjectPlugin extends Plugin {
       updateRoots: (value) => this.updateRoots(value),
       updateStatusKey: (value) => this.updateStatusKey(value),
       updateStatusValue: (status, value) => this.updateStatusValue(status, value),
+      getExternalVaultRoot: () => this.getExternalVaultRoot(),
+      updateExternalVaultRoot: (value) => this.updateExternalVaultRoot(value),
+      openFolderInVsCode: (path) => this.openFolderInVsCode(path),
       onChange: (callback) => {
         this.listeners.add(callback)
         return () => this.listeners.delete(callback)
@@ -78,6 +90,30 @@ export class ProjectPlugin extends Plugin {
 
   getData(): ProjectPluginData {
     return cloneProjectPluginData(this.data)
+  }
+
+  getExternalVaultRoot(): string {
+    return readExternalVaultRoot(this.app.vault.cacheKey)
+  }
+
+  updateExternalVaultRoot(value: string): boolean {
+    if (!writeExternalVaultRoot(this.app.vault.cacheKey, value)) return false
+    this.notify('device-settings')
+    return true
+  }
+
+  openFolderInVsCode(path: string): boolean {
+    const root = this.getExternalVaultRoot()
+    if (!root) {
+      new Notice('请先在设置 → 项目中配置本机 Vault 绝对路径')
+      return false
+    }
+    const absolutePath = joinExternalVaultPath(root, path)
+    if (!absolutePath || !openVsCodePath(absolutePath)) {
+      new Notice('无法生成这个项目的 VS Code 路径')
+      return false
+    }
+    return true
   }
 
   updateRoots(value: string): void {
@@ -136,8 +172,12 @@ export class ProjectPlugin extends Plugin {
   }
 
   private changed(change: ProjectPluginChange): void {
-    for (const listener of [...this.listeners]) listener(change)
+    this.notify(change)
     void this.persist()
+  }
+
+  private notify(change: ProjectPluginChange): void {
+    for (const listener of [...this.listeners]) listener(change)
   }
 
   private persist(): Promise<void> {
@@ -178,6 +218,22 @@ class ProjectSettingTab extends PluginSettingTab {
           .setValue(this.projects.getData().roots.join('\n'))
           .onChange((value) => this.projects.updateRoots(value)),
       )
+    new Setting(this.containerEl)
+      .setName('本机 Vault 绝对路径')
+      .setDesc(
+        '仅保存在当前浏览器和当前 Vault，用于从项目页唤起 VS Code，不写入 .cnote。OPFS 通常没有对应的系统目录。',
+      )
+      .addText((text) => {
+        text
+          .setPlaceholder('C:\\Users\\name\\Notes')
+          .setValue(this.projects.getExternalVaultRoot())
+        text.inputEl.addEventListener('change', () => {
+          if (!this.projects.updateExternalVaultRoot(text.getValue())) {
+            text.setValue(this.projects.getExternalVaultRoot())
+            new Notice('请输入 Windows、UNC 或 POSIX 绝对路径；留空可清除配置')
+          }
+        })
+      })
     new Setting(this.containerEl)
       .setName('项目状态属性')
       .setDesc('项目说明文件 frontmatter 中用于保存状态的 key。默认是 status。')
