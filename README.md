@@ -404,7 +404,6 @@ this.registerEditorContextMenuCommand({
 | 可选 | Tasks | 汇总 MetadataCache 的 Markdown 任务；按状态、关键词、路径、标签和 List 内联属性过滤，支持截止/完成日期正序与倒序、每页 50 项分页和持久化过滤方案 |
 | 可选 | Projects | 读取项目根目录的一级子文件夹和项目说明文件，按状态、Area、Tag 过滤，汇总截止日期、修改时间和任务进度 |
 | 可选 | Global Graph | MetadataCache 驱动的全局双链图 |
-| 可选 | Folder Overview | 当前文件夹内容总览 |
 
 核心插件的数组顺序也是依赖顺序。Markdown Editor 必须先加载并发布扩展注册 API，Recall 和 Bases 才能注册其 CM6 扩展；Sync 只有当前 `startCondition === 'opfs'` 才加入核心插件列表。
 

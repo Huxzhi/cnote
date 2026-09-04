@@ -21,7 +21,6 @@ import { SyncPlugin } from './plugins/core/sync/syncPlugin.ts'
 import { TagsPlugin } from './plugins/core/tags/tags.ts'
 import { TemplatesPlugin } from './plugins/core/templates/templates.ts'
 import { ExcalidrawPlugin } from './plugins/excalidraw/excalidrawPlugin.ts'
-import { FolderOverviewPlugin } from './plugins/folder-overview/folderOverviewPlugin.ts'
 import { GlobalGraphPlugin } from './plugins/global-graph/globalGraphPlugin.ts'
 import { PluginManager } from './plugins/plugins.ts'
 import { ProjectPlugin } from './plugins/projects/projectPlugin.ts'
@@ -452,7 +451,6 @@ export class App extends Events<AppEvents> {
         TaskPlugin,
         ProjectPlugin,
         GlobalGraphPlugin,
-        FolderOverviewPlugin,
       ],
       [
         MarkdownEditorPlugin,
