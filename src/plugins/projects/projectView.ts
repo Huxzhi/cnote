@@ -408,7 +408,11 @@ export class ProjectView extends ItemView {
       : []
     for (const folder of codeFolders) {
       const files = folder.files.filter((file) => file.path !== project.homePath)
-      if (files.length) list.appendChild(this.projectCodeGroup(files, folder.path))
+      if (files.length) list.appendChild(this.projectCodeGroup(
+        files,
+        folder.path,
+        codeFolderLabel(folder.path, folder.languages),
+      ))
     }
     if (looseCodeFiles.length && project.folderPath) {
       list.appendChild(this.projectCodeGroup(
@@ -692,6 +696,11 @@ function mentionLabel(mention: ProjectMention): string {
 function displayPathName(path: string): string {
   const name = path.split('/').at(-1) ?? path
   return name.replace(/\.md$/i, '')
+}
+
+function codeFolderLabel(path: string, languages: readonly string[]): string {
+  const type = languages.length ? languages.join(' / ') : '代码'
+  return `${type} · ${displayPathName(path)}`
 }
 
 function compareProjectTasks(left: TaskRecord, right: TaskRecord): number {

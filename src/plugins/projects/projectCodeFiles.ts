@@ -12,7 +12,56 @@ const CODE_FILE_NAMES = new Set([
   '.babelrc', '.editorconfig', '.eslintignore', '.eslintrc', '.gitattributes',
   '.gitignore', '.npmignore', '.npmrc', '.prettierignore', '.prettierrc',
   'cmakelists.txt', 'containerfile', 'dockerfile', 'gemfile', 'makefile',
-  'procfile', 'rakefile',
+  'pipfile', 'procfile', 'rakefile', 'requirements.txt',
+])
+
+const LANGUAGE_MARKERS = new Map<string, string>([
+  ['package.json', 'JavaScript/TypeScript'],
+  ['requirements.txt', 'Python'],
+  ['pyproject.toml', 'Python'],
+  ['pipfile', 'Python'],
+  ['setup.py', 'Python'],
+  ['tox.ini', 'Python'],
+  ['cmakelists.txt', 'C/C++'],
+  ['makefile', 'C/C++'],
+  ['meson.build', 'C/C++'],
+  ['pom.xml', 'Java'],
+  ['build.gradle', 'Java/Kotlin'],
+  ['build.gradle.kts', 'Java/Kotlin'],
+  ['settings.gradle', 'Java/Kotlin'],
+  ['settings.gradle.kts', 'Java/Kotlin'],
+  ['gradlew', 'Java/Kotlin'],
+  ['cargo.toml', 'Rust'],
+  ['go.mod', 'Go'],
+  ['composer.json', 'PHP'],
+  ['gemfile', 'Ruby'],
+])
+
+const EXTENSION_LANGUAGES = new Map<string, string>([
+  ['py', 'Python'],
+  ['pyw', 'Python'],
+  ['c', 'C/C++'],
+  ['h', 'C/C++'],
+  ['cc', 'C/C++'],
+  ['cpp', 'C/C++'],
+  ['cxx', 'C/C++'],
+  ['hpp', 'C/C++'],
+  ['java', 'Java'],
+  ['kt', 'Kotlin'],
+  ['kts', 'Kotlin'],
+  ['js', 'JavaScript/TypeScript'],
+  ['jsx', 'JavaScript/TypeScript'],
+  ['mjs', 'JavaScript/TypeScript'],
+  ['cjs', 'JavaScript/TypeScript'],
+  ['ts', 'JavaScript/TypeScript'],
+  ['tsx', 'JavaScript/TypeScript'],
+  ['go', 'Go'],
+  ['rs', 'Rust'],
+  ['cs', '.NET'],
+  ['fs', '.NET'],
+  ['fsx', '.NET'],
+  ['php', 'PHP'],
+  ['rb', 'Ruby'],
 ])
 
 export function isProjectCodeFile(path: string): boolean {
@@ -30,6 +79,7 @@ export function isPathInsideFolder(path: string, folderPath: string): boolean {
 export interface ProjectCodeFolder<T extends { path: string }> {
   path: string
   files: T[]
+  languages: string[]
 }
 
 /**
@@ -46,7 +96,8 @@ export function findProjectCodeFolders<T extends { path: string }>(
   const candidates = new Set<string>()
   for (const file of scoped) {
     const relativeParts = file.path.slice(folder.length + 1).split('/')
-    if (relativeParts.at(-1)?.toLocaleLowerCase() === 'package.json')
+    const fileName = relativeParts.at(-1)?.toLocaleLowerCase() ?? ''
+    if (isCodeRootMarker(fileName))
       candidates.add(joinParts(folder, relativeParts.slice(0, -1)))
     for (let index = 0; index < relativeParts.length - 1; index += 1) {
       if (relativeParts[index].toLocaleLowerCase() !== 'src') continue
@@ -58,10 +109,42 @@ export function findProjectCodeFolders<T extends { path: string }>(
     .filter((candidate, index, sorted) =>
       !sorted.slice(0, index).some((root) =>
         candidate === root || isPathInsideFolder(candidate, root)))
-  return roots.map((path) => ({
-    path,
-    files: scoped.filter((file) => isPathInsideFolder(file.path, path)),
-  })).filter((entry) => entry.files.length > 0)
+  return roots.map((path) => {
+    const rootFiles = scoped.filter((file) => isPathInsideFolder(file.path, path))
+    return {
+      path,
+      files: rootFiles,
+      languages: detectCodeLanguages(rootFiles, path),
+    }
+  }).filter((entry) => entry.files.length > 0)
+}
+
+function isCodeRootMarker(fileName: string): boolean {
+  return LANGUAGE_MARKERS.has(fileName) ||
+    /\.(?:csproj|fsproj|sln)$/i.test(fileName)
+}
+
+function detectCodeLanguages<T extends { path: string }>(
+  files: readonly T[],
+  root: string,
+): string[] {
+  const languages = new Set<string>()
+  for (const file of files) {
+    const name = file.path.split('/').at(-1)?.toLocaleLowerCase() ?? ''
+    if (dirnamePath(file.path) === root) {
+      const markerLanguage = LANGUAGE_MARKERS.get(name)
+      if (markerLanguage) languages.add(markerLanguage)
+      if (/\.(?:csproj|fsproj|sln)$/i.test(name)) languages.add('.NET')
+    }
+    const extension = name.includes('.') ? name.split('.').at(-1) ?? '' : ''
+    const extensionLanguage = EXTENSION_LANGUAGES.get(extension)
+    if (extensionLanguage) languages.add(extensionLanguage)
+  }
+  if (languages.has('Java/Kotlin')) {
+    languages.delete('Java')
+    languages.delete('Kotlin')
+  }
+  return [...languages].sort((left, right) => left.localeCompare(right, 'en'))
 }
 
 function joinParts(root: string, parts: readonly string[]): string {
@@ -70,4 +153,9 @@ function joinParts(root: string, parts: readonly string[]): string {
 
 function pathDepth(path: string): number {
   return path.split('/').filter(Boolean).length
+}
+
+function dirnamePath(path: string): string {
+  const separator = path.lastIndexOf('/')
+  return separator < 0 ? '' : path.slice(0, separator)
 }

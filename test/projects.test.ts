@@ -84,6 +84,7 @@ test('project code folders use the parent of src or package.json as their root',
   const roots = findProjectCodeFolders(files, 'Projects/App')
   assert.deepEqual(roots.map((root) => root.path), ['Projects/App'])
   assert.deepEqual(roots[0].files.map((file) => file.path), files.map((file) => file.path))
+  assert.deepEqual(roots[0].languages, ['JavaScript/TypeScript'])
 
   const splitRoots = findProjectCodeFolders([
     { path: 'Projects/Mixed/frontend/src/main.ts' },
@@ -93,6 +94,25 @@ test('project code folders use the parent of src or package.json as their root',
   assert.deepEqual(splitRoots.map((root) => root.path), [
     'Projects/Mixed/backend',
     'Projects/Mixed/frontend',
+  ])
+})
+
+test('project code folders recognize common language manifests', () => {
+  const roots = findProjectCodeFolders([
+    { path: 'Projects/Mixed/python/requirements.txt' },
+    { path: 'Projects/Mixed/python/app.py' },
+    { path: 'Projects/Mixed/native/CMakeLists.txt' },
+    { path: 'Projects/Mixed/native/main.c' },
+    { path: 'Projects/Mixed/server/pom.xml' },
+    { path: 'Projects/Mixed/server/src/App.java' },
+    { path: 'Projects/Mixed/dotnet/App.csproj' },
+    { path: 'Projects/Mixed/dotnet/Program.cs' },
+  ], 'Projects/Mixed')
+  assert.deepEqual(roots.map((root) => [root.path, root.languages]), [
+    ['Projects/Mixed/dotnet', ['.NET']],
+    ['Projects/Mixed/native', ['C/C++']],
+    ['Projects/Mixed/python', ['Python']],
+    ['Projects/Mixed/server', ['Java']],
   ])
 })
 
