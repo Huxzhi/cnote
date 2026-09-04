@@ -27,6 +27,7 @@ import {
 import type { App } from '../../../../App.ts'
 import { Menu } from '../../../../components/Menu.ts'
 import type { WorkspaceLeaf } from '../../../../workspace/runtime.ts'
+import { linePrefixChange } from './lineFormat.ts'
 import { toggleMarker } from './markdownShortcuts.ts'
 
 export type MarkdownEditorContextMenuSection =
@@ -370,8 +371,6 @@ function toggleMarkdownMarker(view: EditorView, marker: string): void {
   view.focus()
 }
 
-const BLOCK_PREFIX_RE = /^(?:#{1,6}\s+|>\s+|[-+*]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/
-
 function setLinePrefix(view: EditorView, prefix: string): void {
   const changes: Array<{ from: number; to: number; insert: string }> = []
   const visited = new Set<number>()
@@ -382,11 +381,11 @@ function setLinePrefix(view: EditorView, prefix: string): void {
       const line = view.state.doc.line(number)
       if (visited.has(line.from)) continue
       visited.add(line.from)
-      const existing = line.text.match(BLOCK_PREFIX_RE)?.[0] ?? ''
+      const change = linePrefixChange(line.text, prefix)
       changes.push({
-        from: line.from,
-        to: line.from + existing.length,
-        insert: existing === prefix ? '' : prefix,
+        from: line.from + change.from,
+        to: line.from + change.to,
+        insert: change.insert,
       })
     }
   }

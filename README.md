@@ -420,6 +420,8 @@ this.registerEditorContextMenuCommand({
 
 Workspace 公开三类菜单事件：`file-menu` 用于文件树条目，`tab-menu-mode` 用于预览/回忆等 View 模式，`tab-menu` 用于普通标签操作。编辑器内部菜单单独走 Markdown Editor API，避免其他插件直接依赖具体 `MarkdownView` 实现。
 
+Markdown 编辑器右键菜单的“更改格式”只替换每行的块格式标记，保留原有空格或 Tab 缩进。无序列表、有序列表、任务列表、正文、标题和引用之间切换时不会把嵌套层级移到行首；转换已有任务时会完整移除原复选框状态，再写入目标格式。
+
 开发服务器运行时，通用 `Events.trigger()` 会把每一次 Cnote 事件通知输出到浏览器 Console，格式为 `[cnote:event] <来源类> <事件名> listeners=<数量> ...参数`；即使当前没有监听器也会记录，便于追踪事件链。生产构建会移除该行为。这里仅覆盖 Cnote 类型化事件总线，不记录浏览器原生 DOM 事件。
 
 如果插件需要跨设备数据，使用 `loadData/saveData`；Tasks 的过滤方案就保存在 `.cnote/plugins/tasks/data.json`，跟随 Vault 同步。每个方案完整保存完成状态、关键词、路径、标签、多个 `key/value` 属性条件和排序方式，Ribbon 或 `tasks:open` 命令打开的 TaskView 可以直接切换。属性条件的 key/value 和标签直接使用 MetadataCache 的运行时汇总提供浏览器自动补全，文件或路径条件则直接使用 `Vault.fileMap` 中的文件与文件夹条目；路径和标签候选都逐层展示，初始只列顶层，输入父级和 `/` 后才列下一层。多标签补全只替换当前输入项并保留前面的标签。缓存或文件树变化后同步刷新建议，不建立 Tasks 私有索引。如果数据包含 Token、密码、目录句柄或只对本设备有效，应建立按 `vault.cacheKey` 隔离的设备存储。
