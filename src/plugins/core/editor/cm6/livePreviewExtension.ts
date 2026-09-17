@@ -24,6 +24,7 @@ import { bujoHighlight } from './bujoHighlight.ts'
 import type { LinkResolution } from '../../../../metadata/metadataCache.ts'
 import { refreshEmbedPreviews } from './embedExtension.ts'
 import { createTableEditorExtension } from './tableEditorExtension.ts'
+import { webLinkExtension } from './webLinkExtension.ts'
 
 // ── Shared decorations ──────────────────────────────────────────────────────
 
@@ -597,6 +598,7 @@ export function createLivePreviewExtension(
 ) {
   const previewOnly = options.previewOnly === true
   return [
+    webLinkExtension,
     listsField,
     createInlinePreviewPlugin(resolveLink, previewOnly),
     createWikiLinkNavigation(resolveLink, openLink),

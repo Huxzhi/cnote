@@ -15,6 +15,8 @@ pnpm test
 
 开发服务器由 Vite 提供。浏览器需要支持 OPFS；若使用本地文件夹 Vault，还需要支持 File System Access API 的 `showDirectoryPicker`。
 
+Markdown 的 CM6 网页链接扩展会识别 `http://`、`https://`、`www.` 裸网址，以及 `<网址>` 和 `[文字](网址)`，添加链接样式并支持单击在新标签页打开。编辑器、只读预览和反链上下文预览共用此扩展；代码块、行内代码、frontmatter、图片和 Wiki 内部链接不参与网页跳转。仅允许 HTTP/HTTPS 协议，跳转不会改变笔记内容。
+
 ### 离线文件树与应用启动
 
 文件视图统一使用 `Vault`，无需判断本地文件夹或 OPFS：
