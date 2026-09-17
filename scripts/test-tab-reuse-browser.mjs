@@ -18,7 +18,7 @@ try {
   await page.locator('.file-tree__toolbar').waitFor()
   await page.evaluate(async () => {
     const app = window.cnoteApp
-    for (const name of ['a', 'b', 'c', 'd']) await app.vault.write(`${name}.md`, `# Note ${name}\n\nBody ${name}`)
+    for (const name of ['a', 'b', 'c', 'd', 'e', 'f', 'g']) await app.vault.write(`${name}.md`, `# Note ${name}\n\nBody ${name}`)
     const leaf = await app.workspace.openFile('a.md')
     window.firstLeafId = leaf.id
   })
@@ -57,8 +57,23 @@ try {
     retained: window.dirtyView.cm.state.doc.toString().includes('Unsaved C'),
     count: window.cnoteApp.workspace.listLeaves().filter(leaf => leaf.view.type === 'markdown').length,
   })), { pinnedPath: 'b.md', dirtyPath: 'c.md', retained: true, count: 3 })
+  await page.evaluate(async () => {
+    window.otherSplit = window.cnoteApp.workspace.activeLeaf
+    window.reusedSplit = await window.cnoteApp.workspace.openFile('e.md', 'split')
+  })
+  await page.waitForFunction(() => window.reusedSplit.getView()?.cm?.state.doc.toString().includes('Body e'))
+  await page.locator('.file-tree__row[data-path="f.md"]').click()
+  await page.waitForFunction(() => window.reusedSplit.getView()?.cm?.state.doc.toString().includes('Body f'))
+  assert.equal(await page.evaluate(() => window.otherSplit.getViewState().state.path), 'd.md')
+  await page.evaluate(async () => {
+    window.sidebarLeaf = await window.cnoteApp.workspace.openFile('g.md', { region: 'right' })
+  })
+  await page.waitForFunction(() => window.sidebarLeaf.getView()?.cm?.state.doc.toString().includes('Body g'))
+  await page.locator('.file-tree__row[data-path="a.md"]').click()
+  await page.waitForFunction(() => window.sidebarLeaf.getView()?.cm?.state.doc.toString().includes('Body a'))
+  assert.equal(await page.evaluate(() => window.reusedSplit.getViewState().state.path), 'f.md')
   assert.deepEqual(errors, [])
-  console.log('PASS: sidebar clicks reuse clean CM6, reset undo, and retain pinned/unsaved tabs')
+  console.log('PASS: visible splits/sidebars reuse clean CM6, reset undo, and retain pinned/unsaved tabs')
 } finally {
   await browser?.close()
   await server.close()

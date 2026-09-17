@@ -92,6 +92,8 @@ export class Workspace extends Events<WorkspaceEvents> {
   private leaves = new Map<string, WorkspaceLeaf>()
   private activeViewIds = new Set<string>()
   private viewLastActive = new Map<string, number>()
+  private viewLastFocused = new Map<string, number>()
+  private viewFocusSequence = 0
   private viewAccessSequence = 0
   private cachedViewLimit = 8
   private lastActiveTabs: Record<RegionKind, string | null> = {
@@ -372,23 +374,22 @@ export class Workspace extends Events<WorkspaceEvents> {
   }
 
   private getReusableFileLeaf(type: string): WorkspaceLeaf | null {
-    const main = collectLeaves(this.getRegionState('main').root)
-    const preferred = [this.activeLeafId, this.activeTabsOf('main').activeId]
-    const candidates = [...main].sort((a, b) => {
-      const rank = (id: string) => {
-        const index = preferred.indexOf(id)
-        return index < 0 ? preferred.length : index
-      }
-      return rank(a.id) - rank(b.id) ||
-        (this.viewLastActive.get(b.id) ?? 0) - (this.viewLastActive.get(a.id) ?? 0)
-    })
+    const workspace = getActiveWorkspace(this.root)
+    const visibleIds = REGION_KINDS.flatMap(kind =>
+      kind !== 'main' && workspace[kind].collapsed
+        ? [] : collectActiveLeafIds(workspace[kind].root))
+    const candidates = visibleIds.map(id => this.getLeafById(id)!)
+      .sort((a, b) =>
+        Number(b.id === this.activeLeafId) - Number(a.id === this.activeLeafId) ||
+        (this.viewLastFocused.get(b.id) ?? 0) - (this.viewLastFocused.get(a.id) ?? 0))
     for (const candidate of candidates) {
       if (candidate.view.type !== type) continue
       const leaf = this.getOrCreateRuntimeLeaf(candidate.id)!
       if (!leaf.isPinned() && this.isLeafNavigable(leaf) && this.isLeafSaved(leaf)) return leaf
     }
     const placeholder = candidates.find(candidate =>
-      candidate.view.type === PLACEHOLDER_VIEW_TYPE && !candidate.pinned)
+      candidate.view.type === PLACEHOLDER_VIEW_TYPE && !candidate.pinned &&
+      (candidate.id === this.activeLeafId || this.findLeafRegion(candidate.id) === 'main'))
     return placeholder ? this.getOrCreateRuntimeLeaf(placeholder.id) : null
   }
 
@@ -737,6 +738,7 @@ export class Workspace extends Events<WorkspaceEvents> {
     this.destroyInstance(leafId)
     this.leaves.delete(leafId)
     this.ephemeralStates.delete(leafId)
+    this.viewLastFocused.delete(leafId)
     ws[kind].root = result
     const activeChanged = this.activeLeafId === leafId
     if (activeChanged) {
@@ -848,6 +850,8 @@ export class Workspace extends Events<WorkspaceEvents> {
   }
 
   private triggerActiveLeafChange(): void {
+    if (this.activeLeafId)
+      this.viewLastFocused.set(this.activeLeafId, ++this.viewFocusSequence)
     this.trigger('active-leaf-change', this.activeLeaf)
   }
 
@@ -1182,6 +1186,7 @@ export class Workspace extends Events<WorkspaceEvents> {
     this.leaves.clear()
     this.ephemeralStates.clear()
     this.viewLastActive.clear()
+    this.viewLastFocused.clear()
   }
 }
 

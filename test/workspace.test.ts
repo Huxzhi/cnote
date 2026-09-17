@@ -332,7 +332,8 @@ test('file clicks reuse a clean same-type main view even when a sidebar has focu
   assert.equal(pinnedReplacement.getViewState()?.state.path, 'c.canvas')
   ws.registerFileViewType('pdf', 'pdf')
   assert.notEqual((await ws.openFile('other.pdf')).id, clean.id)
-  assert.equal((await ws.openFile('e.canvas')).id, clean.id)
+  assert.notEqual((await ws.openFile('e.canvas')).id, clean.id)
+  assert.equal(clean.getViewState()?.state.path, 'd.canvas')
   assert.notEqual((await ws.openFile('new.canvas', true)).id, clean.id)
 })
 
@@ -350,6 +351,37 @@ test('an in-flight save prevents automatic tab reuse even when dirty is already 
   finish()
   await pending
   assert.equal(view.canReplaceContent(), true)
+})
+
+test('reuse considers all visible splits and sidebars, preferring the last focused file', async () => {
+  const { ws } = makeWs()
+  const first = await ws.openFile('first.md')
+  const second = await ws.openFile('second.md', 'split')
+  const sidebar = await ws.openFile('sidebar.md', { region: 'right' })
+  const tools = ws.createLeaf({ type: 'file-tree', title: 'Files' }, { region: 'left' })
+  ws.setActiveLeaf(first.id)
+  ws.setActiveLeaf(tools)
+  assert.equal((await ws.openFile('replacement.md')).id, first.id)
+  assert.equal(second.getViewState()?.state.path, 'second.md')
+  ws.setActiveLeaf(sidebar.id)
+  ws.setActiveLeaf(tools)
+  assert.equal((await ws.openFile('sidebar-replacement.md')).id, sidebar.id)
+})
+
+test('background tabs and collapsed sidebar pages are never replaced by ordinary file opens', async () => {
+  const { ws } = makeWs()
+  const hidden = await ws.openFile('hidden.md')
+  const foreground = await ws.openFile('foreground.md', true)
+  foreground.setPinned(true)
+  const sidebar = await ws.openFile('collapsed.md', { region: 'right' })
+  ws.setSidebarWidth('right', 0)
+  ws.setActiveLeaf(foreground.id)
+  const next = await ws.openFile('new.md')
+  assert.notEqual(next.id, hidden.id)
+  assert.notEqual(next.id, sidebar.id)
+  assert.notEqual(next.id, foreground.id)
+  assert.equal(hidden.getViewState()?.state.path, 'hidden.md')
+  assert.equal(sidebar.getViewState()?.state.path, 'collapsed.md')
 })
 
 test('registered FileViews expose a normalized view state to embeds', () => {
