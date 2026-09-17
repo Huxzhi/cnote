@@ -1,5 +1,5 @@
 import { syntaxHighlighting } from '@codemirror/language'
-import { Compartment, EditorState, type Extension } from '@codemirror/state'
+import { Compartment, EditorState, type EditorStateConfig, type Extension } from '@codemirror/state'
 import { EditorView, basicSetup } from 'codemirror'
 import { TextFileView } from '../../../components/TextFileView.ts'
 import type { WorkspaceLeaf } from '../../../workspace/runtime.ts'
@@ -203,7 +203,7 @@ export class MarkdownView extends TextFileView {
   protected setViewData(data: string, clear: boolean): void {
     this.messageEl.style.display = 'none'
     if (this.cm && this.renderedMode !== this.getMode()) this.destroyEditor()
-    if (!this.cm) {
+    if (!this.cm || clear) {
       const resolveLink = (target: string) =>
         this.app.metadataCache.resolveLink(target)
       const openLink = async (path: string) => {
@@ -257,13 +257,12 @@ export class MarkdownView extends TextFileView {
       }
 
       if (this.getMode() === 'view') {
-        this.cm = new EditorView({
+        this.installEditorState({
           doc: data,
           extensions: createNestedMarkdownExtensions({
             sourcePath: this.file ?? '',
             embedStack: [],
           }),
-          parent: this.contentEl,
         })
         this.renderedMode = 'view'
         this.invalidateRelatedPages()
@@ -282,7 +281,7 @@ export class MarkdownView extends TextFileView {
         resolveLink,
       }
 
-      this.cm = new EditorView({
+      this.installEditorState({
         doc: data,
         selection: { anchor: data.length },
         extensions: [
@@ -341,7 +340,6 @@ export class MarkdownView extends TextFileView {
             if (!saveSync) this.requestSave()
           }),
         ],
-        parent: this.contentEl,
       })
       this.renderedMode = 'edit'
       this.invalidateRelatedPages()
@@ -350,10 +348,18 @@ export class MarkdownView extends TextFileView {
 
     this.cm.dispatch({
       changes: { from: 0, to: this.cm.state.doc.length, insert: data },
+      annotations: frontmatterSaveSync.of(true),
       selection: { anchor: data.length },
       scrollIntoView: clear,
     })
     this.invalidateRelatedPages()
+  }
+
+  private installEditorState(config: EditorStateConfig): void {
+    const state = EditorState.create(config)
+    if (this.cm) this.cm.setState(state)
+    else this.cm = new EditorView({ state, parent: this.contentEl })
+    this.scrollEl.scrollTop = 0
   }
 
   protected override onFileError(message: string): void {

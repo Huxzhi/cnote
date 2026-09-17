@@ -301,8 +301,10 @@ Workspace 划分为 `left/main/right` 三个 region。每个 region 保存自己
 
 - 先从扩展名注册表选择 View type；
 - 如果任意 Leaf 已经打开同一路径，直接激活该 Leaf，不创建重复标签；
-- 否则优先复用当前未固定且可导航的 Leaf，也可以显式要求新标签、右侧分屏或指定 `WorkspaceLeaf`；
+- 普通点击会在主工作区查找同一 View type、未固定且已保存的可导航 Leaf，优先当前页及当前标签组，其次最近使用的同类型页；文件树、搜索等侧栏获得焦点不影响复用。没有符合条件的页面时复用空白页或新建标签；不同类型、未保存、正在保存或有保存冲突的页面不会被自动替换。也可以显式要求新标签、右侧分屏或指定 `WorkspaceLeaf`；
 - 文件重命名和删除由 FileManager 监听 Vault 事件，分别迁移 state 中的路径或关闭对应 Leaf。
+
+同类型文件切换保留 View 实例和前进/后退历史。Markdown 保留 CM6 EditorView，仅安装新文件的 EditorState，重置撤销历史、选区和滚动位置；加载正文不会触发自动保存，也不会把上一份文件的撤销内容带入下一份文件。未保存或正在保存的编辑器不参与后台 View 缓存淘汰。
 
 创建/关闭 Leaf、切换活动标签、固定、分屏、拖动和侧栏尺寸变化都会立即更新内存布局，并经 `VaultConfigStore` 的 300ms 防抖保存到 `.cnote/workspace.json`。`Workspace.save()` 会先从所有已实例化 View 抓取最新 state，再立即 flush；App 在 `pagehide` 和 `close()` 时调用它。文件内容保存不走这条布局通道。
 

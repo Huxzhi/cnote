@@ -9,7 +9,7 @@ import type { Workspace } from './workspace/workspace.ts'
 /**
  * 文件打开与文件生命周期协调。
  * 打开具有 path 的文件时，FileManager 根据扩展名选择 view type，并优先复用
- * 当前未固定、可导航的 leaf；明确传入 target 时始终在该 leaf 中打开。
+ * 主工作区同类型、未固定且已保存的 leaf；明确传入 target 时在目标 leaf 中打开。
  * 当文件被重命名或删除时，FileManager会自动更新或关闭对应的leaf。
  *
  */

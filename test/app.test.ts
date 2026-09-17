@@ -196,7 +196,7 @@ test('openFile focuses an existing file tab instead of honoring a duplicate targ
   assert.deepEqual(markdownPaths(ws), ['a.md', 'b.md']);
 });
 
-test('openFile routes registered extensions to their view type', async () => {
+test('openFile routes extensions without replacing a different file view type', async () => {
   const { ws, app } = await makeApp();
   const unregister = app.registerFileViewType('png', 'image');
 
@@ -204,7 +204,7 @@ test('openFile routes registered extensions to their view type', async () => {
   ws.openFile('photo.png');
   ws.openFile('note.md');
 
-  assert.equal(ws.listLeaves().filter((l) => l.view.type === 'image').length, 0);
+  assert.equal(ws.listLeaves().filter((l) => l.view.type === 'image').length, 1);
   assert.deepEqual(markdownPaths(ws), ['note.md']);
 
   unregister();

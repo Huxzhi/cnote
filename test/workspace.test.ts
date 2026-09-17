@@ -75,6 +75,7 @@ class TestFileView extends FileView {
 
 class TestEditableFileView extends EditableFileView {
   destroyed = false
+  dirty = false
 
   getViewType(): string {
     return 'canvas'
@@ -83,7 +84,11 @@ class TestEditableFileView extends EditableFileView {
   protected onLoadFile(): void {}
   save(): void {}
   isDirty(): boolean {
-    return false
+    return this.dirty
+  }
+
+  waitForSave(operation: () => Promise<void>): Promise<void> {
+    return this.runWithSaveStatus(operation)
   }
 
   override onClose(): void {
@@ -299,6 +304,53 @@ function makeWs() {
   const storage = new MemoryStorage()
   return { ws: new Workspace(storage), storage }
 }
+
+test('file clicks reuse a clean same-type main view even when a sidebar has focus', async () => {
+  const { ws } = makeWs()
+  ws.attachApp({ vault: { on: () => () => {}, watchFile: () => () => {} } } as never)
+  ws.registerFileViewType('canvas', 'canvas')
+  ws.registerView('canvas', leaf => new TestEditableFileView(leaf))
+  const first = await ws.openFile('a.canvas')
+  const view = ws.getOrCreateViewInstance(first.id) as TestEditableFileView
+  const sidebar = ws.createLeaf({ type: 'file-tree', title: 'Files' }, { region: 'left' })
+  ws.setActiveLeaf(sidebar)
+  const next = await ws.openFile('b.canvas')
+  assert.equal(next.id, first.id)
+  assert.equal(ws.activeLeaf?.id, first.id)
+  assert.equal(ws.getViewOfLeaf(first.id), view)
+  assert.equal(view.destroyed, false)
+  assert.equal(first.canGoBack(), true)
+  first.setPinned(true)
+  const pinnedReplacement = await ws.openFile('c.canvas')
+  assert.notEqual(pinnedReplacement.id, first.id)
+  const dirty = ws.getOrCreateViewInstance(pinnedReplacement.id) as TestEditableFileView
+  dirty.dirty = true
+  ws.setViewCacheLimit(0)
+  const clean = await ws.openFile('d.canvas')
+  assert.notEqual(clean.id, pinnedReplacement.id)
+  assert.equal(dirty.destroyed, false)
+  assert.equal(pinnedReplacement.getViewState()?.state.path, 'c.canvas')
+  ws.registerFileViewType('pdf', 'pdf')
+  assert.notEqual((await ws.openFile('other.pdf')).id, clean.id)
+  assert.equal((await ws.openFile('e.canvas')).id, clean.id)
+  assert.notEqual((await ws.openFile('new.canvas', true)).id, clean.id)
+})
+
+test('an in-flight save prevents automatic tab reuse even when dirty is already clear', async () => {
+  const { ws } = makeWs()
+  ws.attachApp({ vault: { on: () => () => {}, watchFile: () => () => {} } } as never)
+  ws.registerFileViewType('canvas', 'canvas')
+  ws.registerView('canvas', leaf => new TestEditableFileView(leaf))
+  const first = await ws.openFile('saving.canvas')
+  const view = ws.getOrCreateViewInstance(first.id) as TestEditableFileView
+  let finish!: () => void
+  const pending = view.waitForSave(() => new Promise<void>(resolve => { finish = resolve }))
+  assert.equal(view.canReplaceContent(), false)
+  assert.notEqual((await ws.openFile('next.canvas')).id, first.id)
+  finish()
+  await pending
+  assert.equal(view.canReplaceContent(), true)
+})
 
 test('registered FileViews expose a normalized view state to embeds', () => {
   const { ws } = makeWs()

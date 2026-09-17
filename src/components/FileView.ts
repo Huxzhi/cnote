@@ -317,6 +317,11 @@ export abstract class EditableFileView extends FileView {
   abstract save(): void | Promise<void>
   abstract isDirty(): boolean
 
+  /** Automatic navigation must not replace pending writes or conflicted edits. */
+  canReplaceContent(): boolean {
+    return this.savingOperations === 0 && !this.isDirty() && this.getIdleSaveStatus() === 'clean'
+  }
+
   override isEditable(): this is EditableFileView {
     return true
   }

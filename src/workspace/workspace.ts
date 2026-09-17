@@ -338,6 +338,7 @@ export class Workspace extends Events<WorkspaceEvents> {
       newLeaf === false &&
       activeLeaf &&
       !activeLeaf.isPinned() &&
+      this.isLeafSaved(activeLeaf) &&
       this.isLeafNavigable(activeLeaf)
     ) {
       return activeLeaf
@@ -365,6 +366,32 @@ export class Workspace extends Events<WorkspaceEvents> {
     )
   }
 
+  private isLeafSaved(leaf: WorkspaceLeaf): boolean {
+    const view = leaf.getView()
+    return !(view instanceof EditableFileView) || view.canReplaceContent()
+  }
+
+  private getReusableFileLeaf(type: string): WorkspaceLeaf | null {
+    const main = collectLeaves(this.getRegionState('main').root)
+    const preferred = [this.activeLeafId, this.activeTabsOf('main').activeId]
+    const candidates = [...main].sort((a, b) => {
+      const rank = (id: string) => {
+        const index = preferred.indexOf(id)
+        return index < 0 ? preferred.length : index
+      }
+      return rank(a.id) - rank(b.id) ||
+        (this.viewLastActive.get(b.id) ?? 0) - (this.viewLastActive.get(a.id) ?? 0)
+    })
+    for (const candidate of candidates) {
+      if (candidate.view.type !== type) continue
+      const leaf = this.getOrCreateRuntimeLeaf(candidate.id)!
+      if (!leaf.isPinned() && this.isLeafNavigable(leaf) && this.isLeafSaved(leaf)) return leaf
+    }
+    const placeholder = candidates.find(candidate =>
+      candidate.view.type === PLACEHOLDER_VIEW_TYPE && !candidate.pinned)
+    return placeholder ? this.getOrCreateRuntimeLeaf(placeholder.id) : null
+  }
+
   /** 在指定或可复用的 leaf 中打开文件，并统一触发文件打开事件。 */
   async openFile(
     path: string,
@@ -388,13 +415,16 @@ export class Workspace extends Events<WorkspaceEvents> {
       const id = this.createLeaf({ type, title, state: { path } }, target)
       leaf = this.getOrCreateRuntimeLeaf(id)!
     } else {
-      leaf = this.getLeaf(target)
+      leaf = target === false
+        ? this.getReusableFileLeaf(type) ?? this.getLeaf(true)
+        : this.getLeaf(target)
     }
     leaf.navigate({
       type,
       title,
       state: fileStateForLeaf(leaf, type, path),
     })
+    this.setActiveLeaf(leaf.id)
     this.trigger('file-open', path, leaf)
     return leaf
   }
@@ -832,7 +862,8 @@ export class Workspace extends Events<WorkspaceEvents> {
       const instance = this.leaves.get(id)?.view
       instance?.onDeactivate()
       this.activeViewIds.delete(id)
-      if (instance?.getCachePolicy() === 'destroy-on-deactivate') {
+      if (instance?.getCachePolicy() === 'destroy-on-deactivate' &&
+        (!(instance instanceof EditableFileView) || instance.canReplaceContent())) {
         this.destroyInstance(id)
       }
     }
@@ -860,6 +891,7 @@ export class Workspace extends Events<WorkspaceEvents> {
       .filter(([leafId, leaf]) =>
         leaf.view !== null &&
         !this.activeViewIds.has(leafId) &&
+        this.isLeafSaved(leaf) &&
         leaf.view.getCachePolicy() === 'lru',
       )
       .sort(
