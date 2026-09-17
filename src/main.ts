@@ -18,6 +18,7 @@ import type { VaultAdapter } from './vault/adapters/VaultAdapter.ts'
 import { renderVaultGate, type VaultOpenKind } from './vaultGate.ts'
 import './workspace/layout.css'
 import { registerOfflineApp } from './offline.ts'
+import { registerBundledPlugins } from './plugins/discoverPlugins.ts'
 
 const appRoot = document.querySelector<HTMLDivElement>('#app')!
 let activeApp: App | null = null
@@ -38,6 +39,7 @@ async function replaceApp(vault: VaultAdapter, kind: VaultOpenKind): Promise<voi
   exposeApp(app)
   app.on('vault-switch-request', (kind) => void requestVaultSwitch(kind))
   try {
+    registerBundledPlugins(app)
     await app.start({ condition: kind })
   } catch (error) {
     await app.close()

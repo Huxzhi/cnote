@@ -89,7 +89,7 @@ flowchart TD
 2. 本地文件夹 Vault 尝试静默恢复已授权的目录句柄；OPFS Vault 尝试打开上次记录的命名根目录。
 3. 无历史记录、权限需要重新授权或 Vault 已不存在时，显示 Vault Gate。
 4. Vault Gate 将“本地文件”和“OPFS”并列展示，并分别列出历史 Vault。
-5. 用户选择 Vault 后，Vault Gate 把 `local` 或 `opfs` 启动条件连同 Vault 交给 `main.ts`，再通过串行的 App 切换队列创建新 `App`，避免快速切换时出现两个并行 App。
+5. 用户选择 Vault 后，Vault Gate 把 `local` 或 `opfs` 启动条件连同 Vault 交给 `main.ts`，再通过串行的 App 切换队列创建新 `App`，避免快速切换时出现两个并行 App。`main.ts` 调用 `registerBundledPlugins(app)`，让发现的插件入口注册到该 App，然后调用 `app.start()`。
 
 OPFS Vault 的物理位置是：
 
@@ -361,7 +361,7 @@ concept :: definition
 
 ## 插件体系
 
-插件入口位于 `src/plugins/plugins.ts`。每个插件类需要静态 `manifest` 并继承 `Plugin`：
+插件基类和运行管理器位于 `src/plugins/plugins.ts`。每个插件类需要静态 `manifest` 并继承 `Plugin`：
 
 ```ts
 export class ExamplePlugin extends Plugin {
@@ -406,7 +406,22 @@ this.registerEditorContextMenuCommand({
 - 核心插件：每次启动无条件加载，不在设置页显示且不可禁用。
 - 可选插件：由 `.cnote/community-plugins.json` 保存启停状态，默认行为由 `manifest.defaultEnabled` 决定。
 
-当前 `App.createPluginManager()` 的实际注册如下：
+每个插件在自己的目录提供 `plugin.ts`，默认导出注册函数。例如 `src/plugins/example/plugin.ts`：
+
+```ts
+import type { App } from '../../App.ts'
+import { ExamplePlugin } from './example.ts'
+
+export default function register(app: App): void {
+  app.registerPlugin(ExamplePlugin, { order: 100 })
+}
+```
+
+`src/plugins/discoverPlugins.ts` 使用 Vite 的 `import.meta.glob('./**/plugin.ts', { eager: true })` 自动发现这些入口。新增打包内插件只需新增目录和入口，不再修改 `App.ts` 或中央插件列表；发布新插件仍需重新构建应用，这不是任意远端脚本的动态安装机制。
+
+`app.registerPlugin()` 在 `App.start()` 之前登记插件定义，不直接执行 `onload()`。选项包括 `core`（默认 false）、`order`（默认 0，组内升序，同序按 id）和 `conditions`（可选 `['local']` / `['opfs']`，省略时适用两者）。核心插件先加载，可选插件随后加载；依赖编辑器 API 的插件须排在 Markdown Editor 之后。重复 id 或启动后注册会报错。注册表属于各自的 App，切库时新建，不使用全局 App 单例。运行期的启停与清理由 `PluginManager` 继续负责；直接创建 App 的调用方也应在启动前调用入口或自行注册。
+
+当前各插件入口声明的实际注册如下：
 
 | 类型 | 插件 | 主要能力 |
 | --- | --- | --- |

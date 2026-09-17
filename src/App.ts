@@ -6,26 +6,8 @@ import { DragManager } from './drag/DragManager.ts'
 import { Events } from './events.ts'
 import { FileManager } from './fileManager.ts'
 import { MetadataCache } from './metadata/metadataCache.ts'
-import { CalendarPlugin } from './plugins/calendar/calendar.ts'
-import { BacklinksPlugin } from './plugins/core/backlinks/backlinks.ts'
-import { BasesPlugin } from './plugins/core/bases/bases.ts'
-import { CanvasPlugin } from './plugins/core/canvas/canvas.ts'
-import { DailyNotesPlugin } from './plugins/core/daily-notes/dailyNotes.ts'
-import { MarkdownEditorPlugin } from './plugins/core/editor/markdownEditor.ts'
-import { FileExplorerPlugin } from './plugins/core/file-explorer/fileExplorer.ts'
-import { ImageViewerPlugin } from './plugins/core/image-viewer/imageViewerPlugin.ts'
-import { PdfViewerPlugin } from './plugins/core/pdf-viewer/pdfViewerPlugin.ts'
-import { RecallPlugin } from './plugins/core/recall/recall.ts'
-import { SearchPlugin } from './plugins/core/search/search.ts'
-import { SyncPlugin } from './plugins/core/sync/syncPlugin.ts'
-import { TagsPlugin } from './plugins/core/tags/tags.ts'
-import { TemplatesPlugin } from './plugins/core/templates/templates.ts'
-import { ExcalidrawPlugin } from './plugins/excalidraw/excalidrawPlugin.ts'
-import { GlobalGraphPlugin } from './plugins/global-graph/globalGraphPlugin.ts'
-import { PluginManager } from './plugins/plugins.ts'
-import { ProjectPlugin } from './plugins/projects/projectPlugin.ts'
-import { RecentFilesPlugin } from './plugins/recent-files/recentFiles.ts'
-import { TaskPlugin } from './plugins/tasks/taskPlugin.ts'
+import { PluginManager, type PluginClass } from './plugins/plugins.ts'
+import { PluginRegistry, type PluginRegistrationOptions } from './plugins/pluginRegistry.ts'
 import {
   type DeviceSettings,
   readDeviceSettings,
@@ -94,6 +76,8 @@ export class App extends Events<AppEvents> {
   private readonly container: HTMLElement | null
   private pluginData: PluginDataStore | null = null
   private pluginManager: PluginManager | null = null
+  private readonly pluginRegistry = new PluginRegistry()
+  private pluginRegistrationClosed = false
   private configStore: VaultConfigStore | null = null
   private pluginApis = new Map<string, unknown>()
   private unmountWorkspace: (() => void) | null = null
@@ -122,6 +106,7 @@ export class App extends Events<AppEvents> {
     if (this.workspace) throw new Error('App 已经启动')
     if (!options.workspace && !options.condition)
       throw new Error('App.start() 需要 main 提供启动条件')
+    this.pluginRegistrationClosed = true
     this.startCondition = options.condition ?? 'local'
     if (!options.workspace) {
       const isOpfsVault = this.adapter instanceof OpfsVault
@@ -191,6 +176,13 @@ export class App extends Events<AppEvents> {
     // 5. UI 可交互后启动设备侧的持续 metadata 维护。
     this.registerBrowserLifecycle()
     this.restartFileMaintenance()
+  }
+
+  /** Plugin entry points register definitions before start; onload registers runtime features. */
+  registerPlugin(plugin: PluginClass, options: PluginRegistrationOptions = {}): void {
+    if (this.pluginRegistrationClosed)
+      throw new Error('请在 App.start() 之前注册插件')
+    this.pluginRegistry.register(plugin, options)
   }
 
   readPluginData(id: string): Promise<unknown | null> {
@@ -442,32 +434,12 @@ export class App extends Events<AppEvents> {
   private createPluginManager(config: VaultConfigStore): PluginManager {
     const container = this.container
     if (!container) throw new Error('App.start() 需要挂载容器')
+    const { plugins, corePlugins } = this.pluginRegistry.forCondition(this.startCondition)
     const manager = new PluginManager(
       this,
       config,
-      [
-        RecentFilesPlugin,
-        CalendarPlugin,
-        TaskPlugin,
-        ProjectPlugin,
-        GlobalGraphPlugin,
-      ],
-      [
-        MarkdownEditorPlugin,
-        RecallPlugin,
-        BasesPlugin,
-        CanvasPlugin,
-        BacklinksPlugin,
-        FileExplorerPlugin,
-        ImageViewerPlugin,
-        PdfViewerPlugin,
-        SearchPlugin,
-        TagsPlugin,
-        ExcalidrawPlugin,
-        TemplatesPlugin,
-        DailyNotesPlugin,
-        ...(this.startCondition === 'opfs' ? [SyncPlugin] : []),
-      ],
+      plugins,
+      corePlugins,
     )
     const openSettings = () =>
       openSettingsModal(
