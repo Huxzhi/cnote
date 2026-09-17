@@ -39,18 +39,46 @@ class WebDavProvider implements RemoteFileSource {
   }
 
   async listFiles(): Promise<RemoteFileEntry[]> {
-    const response = await this.fetcher(this.root, {
-      method: 'PROPFIND',
-      headers: {
-        ...this.authHeaders(),
-        Depth: 'infinity',
-        'Content-Type': 'application/xml; charset=utf-8',
-      },
-      body: '<?xml version="1.0"?><propfind xmlns="DAV:"><prop><resourcetype/><getcontentlength/><getetag/><getlastmodified/></prop></propfind>',
-    })
-    if (response.status !== 207)
-      throw new Error(`WebDAV 文件列表请求失败（HTTP ${response.status}）`)
-    return parseWebDavListing(await response.text(), this.root)
+    const entries = new Map<string, RemoteFileEntry>()
+    const pending = [this.root]
+    const visited = new Set<string>()
+    while (pending.length) {
+      const directory = pending.shift()!
+      if (visited.has(directory.href)) continue
+      visited.add(directory.href)
+      const response = await this.fetcher(directory, {
+        method: 'PROPFIND',
+        headers: {
+          ...this.authHeaders(),
+          Depth: '1',
+          'Content-Type': 'application/xml; charset=utf-8',
+        },
+        body: '<?xml version="1.0"?><propfind xmlns="DAV:"><prop><resourcetype/><getcontentlength/><getetag/><getlastmodified/></prop></propfind>',
+      })
+      if (response.status !== 207)
+        throw new Error(`WebDAV 文件列表请求失败（HTTP ${response.status}）`)
+      const xml = await response.text()
+      for (const entry of parseWebDavListing(xml, this.root, directory))
+        entries.set(entry.path, entry)
+      const document = new DOMParser().parseFromString(xml, 'application/xml')
+      for (const item of elementsByLocalName(document, 'response')) {
+        const type = firstByLocalName(item, 'resourcetype')
+        const href = textByLocalName(item, 'href')
+        if (!href || !type || !firstByLocalName(type, 'collection')) continue
+        const url = new URL(href, directory)
+        if (url.origin !== this.root.origin) continue
+        const rootPath = decodeURIComponent(this.root.pathname).replace(/\/+$/, '')
+        const path = decodeURIComponent(url.pathname).replace(/\/+$/, '')
+        const current = decodeURIComponent(directory.pathname).replace(/\/+$/, '')
+        if (!path.startsWith(`${rootPath}/`) || !path.startsWith(`${current}/`)) continue
+        if (!isRemoteFilePath(path.slice(rootPath.length + 1))) continue
+        url.pathname = url.pathname.replace(/\/+$/, '') + '/'
+        url.search = ''
+        url.hash = ''
+        pending.push(url)
+      }
+    }
+    return [...entries.values()].sort((a, b) => a.path.localeCompare(b.path))
   }
 
   async readFile(path: string): Promise<Uint8Array> {
@@ -96,7 +124,7 @@ class GitHubProvider implements RemoteFileSource {
     if (!isRecord(value) || !Array.isArray(value.tree))
       throw new Error('GitHub 返回了无效的文件列表')
     if (value.truncated === true)
-      throw new Error('GitHub 文件树过大，无法安全地完成本次同步')
+      return this.listSubtrees(typeof value.sha === 'string' ? value.sha : branch)
     const prefix = rootPath ? `${rootPath}/` : ''
     return value.tree.flatMap((item): RemoteFileEntry[] => {
       if (
@@ -134,11 +162,42 @@ class GitHubProvider implements RemoteFileSource {
         : {}),
     }
   }
+
+  private async listSubtrees(rootRef: string): Promise<RemoteFileEntry[]> {
+    const { owner, repository, rootPath } = this.config
+    const pending = [{ ref: rootRef, path: '' }]
+    const files: RemoteFileEntry[] = []
+    while (pending.length) {
+      const directory = pending.shift()!
+      const response = await this.fetcher(
+        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/git/trees/${encodeURIComponent(directory.ref)}`,
+        { headers: this.headers('application/vnd.github+json') },
+      )
+      if (!response.ok) throw new Error(`GitHub 文件列表请求失败（HTTP ${response.status}）`)
+      const value: unknown = await response.json()
+      if (!isRecord(value) || !Array.isArray(value.tree) || value.truncated === true)
+        throw new Error('GitHub 返回了不完整的子目录，已保留上次同步目录')
+      for (const item of value.tree) {
+        if (!isRecord(item) || typeof item.path !== 'string' || typeof item.sha !== 'string') continue
+        const path = directory.path + item.path
+        if (!isRemoteFilePath(path)) continue
+        if (item.type === 'tree') {
+          if (!rootPath || path === rootPath || rootPath.startsWith(`${path}/`) || path.startsWith(`${rootPath}/`))
+            pending.push({ ref: item.sha, path: `${path}/` })
+        } else if (item.type === 'blob' && (!rootPath || path.startsWith(`${rootPath}/`))) {
+          files.push({ path: rootPath ? path.slice(rootPath.length + 1) : path,
+            size: typeof item.size === 'number' ? item.size : 0, revision: item.sha })
+        }
+      }
+    }
+    return files.sort((a, b) => a.path.localeCompare(b.path))
+  }
 }
 
 function parseWebDavListing(
   xml: string,
   root: URL,
+  directory: URL,
 ): RemoteFileEntry[] {
   const parser = new DOMParser()
   const document = parser.parseFromString(xml, 'application/xml')
@@ -149,7 +208,8 @@ function parseWebDavListing(
   for (const response of elementsByLocalName(document, 'response')) {
     const href = textByLocalName(response, 'href')
     if (!href) continue
-    const url = new URL(href, root)
+    const url = new URL(href, directory)
+    if (url.origin !== root.origin) continue
     const decoded = decodeURIComponent(url.pathname).replace(/\/+$/, '')
     if (decoded === rootPath || !decoded.startsWith(`${rootPath}/`)) continue
     const path = decoded.slice(rootPath.length + 1)

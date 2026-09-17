@@ -56,6 +56,13 @@ export interface VaultCapabilities {
   conditionalWrite?: boolean
 }
 
+export interface VaultFileTreeStatus {
+  /** Whether file bodies can exist only on a remote source. */
+  hasRemoteFiles: boolean
+  refreshFailed: boolean
+  hasSavedRemoteTree: boolean
+}
+
 export type VaultObservedChange =
   | { type: 'create' | 'modify' | 'delete'; path: string }
   | { type: 'rename'; oldPath: string; newPath: string }
@@ -76,6 +83,11 @@ export type VaultTreeEntry = Readonly<ScannedVaultEntry>
 
 /** Raw storage contract implemented by local-folder and OPFS adapters. */
 export abstract class VaultAdapter extends Events<VaultEvents> {
+  getFileTreeStatus(): VaultFileTreeStatus {
+    return { hasRemoteFiles: false, refreshFailed: false, hasSavedRemoteTree: false }
+  }
+
+  async refreshFileTreeSource(): Promise<void> {}
   readonly files = new Map<string, ScannedVaultEntry>()
   readonly watchers = new Map<string, number>()
   abstract readonly cacheKey: string

@@ -109,6 +109,24 @@ export class Vault extends Events<VaultEvents> {
     return this.adapter.capabilities
   }
 
+  getFileTreeStatus() {
+    return this.adapter.getFileTreeStatus()
+  }
+
+  isFileDownloaded(path: string): boolean {
+    const entry = this.getEntry(path)
+    return entry !== null && entry.stat.availability !== 'remote'
+  }
+
+  /** Refresh the remote catalog when supported; always retain a usable local tree. */
+  async refreshFileTree(): Promise<void> {
+    try {
+      await this.adapter.refreshFileTreeSource()
+    } finally {
+      await this.rebuild()
+    }
+  }
+
   get files(): ReadonlyMap<string, ScannedVaultEntry> {
     return this.adapter.files
   }
@@ -507,5 +525,6 @@ function sameFileStat(left: FileStat, right: FileStat): boolean {
   return left.kind === right.kind &&
     left.mtime === right.mtime &&
     left.size === right.size &&
+    left.availability === right.availability &&
     left.sourceRevision === right.sourceRevision
 }

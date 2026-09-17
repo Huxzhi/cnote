@@ -66,6 +66,7 @@ export class SyncPlugin extends Plugin {
       throw new Error('同步插件只支持浏览器 OPFS Vault')
     this.store = new SyncConfigStore(this.app.adapter.cacheKey)
     this.config = await this.store.load()
+    this.configureRemoteSource(this.config)
     this.addSettingTab(new SyncSettingTab(this.app, this))
 
     const download = () => this.downloadWithNotice()
@@ -109,10 +110,21 @@ export class SyncPlugin extends Plugin {
   async updateConfig(config: SyncConfig): Promise<void> {
     const normalized = normalizeSyncConfig(config)
     await this.store?.save(normalized)
-    if (this.app.adapter instanceof OpfsVault)
-      this.app.adapter.setRemoteSource(null)
+    this.configureRemoteSource(normalized)
     this.config = normalized
     this.events.emit('config', normalized)
+  }
+
+  private configureRemoteSource(config: SyncConfig): void {
+    if (!(this.app.adapter instanceof OpfsVault)) return
+    try {
+      validateSyncConfig(config)
+      this.app.adapter.setRemoteSource(config.provider === 'none'
+        ? null : createRemoteProvider(config))
+    } catch {
+      // Settings are saved as the user types; incomplete drafts are not sources.
+      this.app.adapter.setRemoteSource(null)
+    }
   }
 
   download(): Promise<SyncDownloadResult> {

@@ -101,6 +101,19 @@ export class OpfsVault extends VaultAdapter {
   private readonly remoteFiles = new Map<string, RemoteFileEntry>()
   private readonly pendingFiles = new Map<string, PendingFileChange>()
   private remoteProviderId: string | null = null
+  private remoteListingFailed = false
+
+  override getFileTreeStatus() {
+    return {
+      hasRemoteFiles: true,
+      refreshFailed: this.remoteListingFailed,
+      hasSavedRemoteTree: this.remoteFiles.size > 0,
+    }
+  }
+
+  override async refreshFileTreeSource(): Promise<void> {
+    if (this.remoteSource) await this.refreshRemoteFiles()
+  }
 
   constructor(
     rootHandle: FileSystemDirectoryHandle,
@@ -138,22 +151,30 @@ export class OpfsVault extends VaultAdapter {
   async refreshRemoteFiles(): Promise<readonly RemoteFileEntry[]> {
     const source = this.remoteSource
     if (!source) throw new Error('OPFS Vault 尚未配置远程文件源')
-    const entries = await source.listFiles()
-    const next = new Map<string, RemoteFileEntry>()
-    for (const entry of entries) {
-      this.assertPath(entry.path)
-      if (!entry.revision)
-        throw new Error(`远程文件缺少 revision：${entry.path}`)
-      if (next.has(entry.path))
-        throw new Error(`远程文件列表包含重复路径：${entry.path}`)
-      next.set(entry.path, { ...entry })
+    try {
+      const entries = await source.listFiles()
+      const next = new Map<string, RemoteFileEntry>()
+      for (const entry of entries) {
+        this.assertPath(entry.path)
+        if (!entry.revision)
+          throw new Error(`远程文件缺少 revision：${entry.path}`)
+        if (next.has(entry.path))
+          throw new Error(`远程文件列表包含重复路径：${entry.path}`)
+        next.set(entry.path, { ...entry })
+      }
+      if (this.remoteSource !== source) throw new Error('远程文件源已切换，请重新刷新目录')
+      await writeRemoteFileCatalog(this.cacheKey, source.id, entries)
+      this.remoteFiles.clear()
+      for (const [path, entry] of next) this.remoteFiles.set(path, entry)
+      this.remoteProviderId = source.id
+      this.remoteListingFailed = false
+      this.trigger('rescan')
+      return [...this.remoteFiles.values()]
+    } catch (error) {
+      this.remoteListingFailed = true
+      this.trigger('rescan')
+      throw error
     }
-    this.remoteFiles.clear()
-    for (const [path, entry] of next) this.remoteFiles.set(path, entry)
-    this.remoteProviderId = source.id
-    await writeRemoteFileCatalog(this.cacheKey, source.id, entries)
-    this.trigger('rescan')
-    return [...this.remoteFiles.values()]
   }
 
   /** Restores the sparse working tree before a remote provider is available. */
@@ -270,6 +291,7 @@ export class OpfsVault extends VaultAdapter {
                 kind: 'file',
                 mtime: file.lastModified,
                 size: file.size,
+                availability: 'local',
               },
             }
           },
@@ -376,7 +398,7 @@ export class OpfsVault extends VaultAdapter {
       this.remoteFiles.has(path) &&
       !this.isRemoved(path)
     )
-      await this.downloadRemoteFile(path)
+      await this.materializeForRead(path)
     return (await (await this.fileHandle(path)).getFile()).text()
   }
 
@@ -386,7 +408,7 @@ export class OpfsVault extends VaultAdapter {
       this.remoteFiles.has(path) &&
       !this.isRemoved(path)
     )
-      await this.downloadRemoteFile(path)
+      await this.materializeForRead(path)
     const file = await (await this.fileHandle(path)).getFile()
     return new Uint8Array(await file.arrayBuffer())
   }
@@ -397,6 +419,17 @@ export class OpfsVault extends VaultAdapter {
     options?: VaultMutationOptions,
   ): Promise<void> {
     await this.writeContent(path, content, { mutation: mutationOf(options) })
+  }
+
+  private async materializeForRead(path: string): Promise<void> {
+    if (!this.remoteSource || globalThis.navigator?.onLine === false)
+      throw new Error('此文件尚未下载，需要联网')
+    try {
+      await this.downloadRemoteFile(path)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      throw new Error(`此文件尚未下载，需要联网；下载失败：${detail}`, { cause: error })
+    }
   }
 
   async writeBinary(

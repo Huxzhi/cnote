@@ -58,12 +58,15 @@ function icon(node: IconNode): SVGElement {
 // 文件树从 Vault.root 开始沿 children 渲染；视图只持久化展开路径等 UI 状态。
 export class FileTreeView extends ItemView {
   private readonly expandedPaths = new Set<string>()
+  private downloadedOnly = false
   private renderTree: (() => void) | null = null
   private revealTree: ((path: string) => Promise<boolean>) | null = null
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
     const app = this.app
+    const view = this
+    const hasRemoteFiles = app.vault.getFileTreeStatus().hasRemoteFiles
     this.contentEl.className = 'workspace-view-content file-tree'
     const el = this.contentEl
     const dragManager = app.dragManager
@@ -77,7 +80,7 @@ export class FileTreeView extends ItemView {
     const foldersByPath = new Map<string, FolderElements>()
 
     function persistExpandedPaths(): void {
-      leaf.setViewData({ expanded: [...expanded].sort() })
+      leaf.setViewData(view.getState())
     }
 
     function reconcileExpandedPaths(): void {
@@ -107,9 +110,16 @@ export class FileTreeView extends ItemView {
 
     async function refreshAll(force = false): Promise<void> {
       const vault = app.vault
-      if (force) await vault.rebuild()
-      else await vault.whenReady()
-      render()
+      try {
+        errorText = ''
+        if (force) {
+          await vault.refreshFileTree()
+        } else await vault.whenReady()
+      } catch (error) {
+        errorText = `刷新失败，已保留现有目录：${error instanceof Error ? error.message : String(error)}`
+      } finally {
+        render()
+      }
     }
 
     function renderAfterMutation(): void {
@@ -208,6 +218,20 @@ export class FileTreeView extends ItemView {
         btn.addEventListener('click', action.onClick)
         bar.appendChild(btn)
       }
+      if (hasRemoteFiles) {
+        const label = document.createElement('label')
+        label.className = 'file-tree__filter'
+        const input = document.createElement('input')
+        input.type = 'checkbox'
+        input.dataset.downloadedOnly = ''
+        input.addEventListener('change', () => {
+          view.downloadedOnly = input.checked
+          persistExpandedPaths()
+          render()
+        })
+        label.append(input, '只看已下载')
+        bar.append(label)
+      }
       return bar
     }
 
@@ -218,6 +242,11 @@ export class FileTreeView extends ItemView {
         entry = app.vault.getEntry(path)
       }
       if (!entry) return false
+      if (view.downloadedOnly && !app.vault.isFileDownloaded(path)) {
+        view.downloadedOnly = false
+        persistExpandedPaths()
+        render()
+      }
       const expandedSize = expanded.size
       const parents: string[] = []
       let parent = entry.parent
@@ -242,6 +271,18 @@ export class FileTreeView extends ItemView {
       rowsByPath.clear()
       foldersByPath.clear()
       const fragment = document.createDocumentFragment()
+      const filter = toolbarEl.querySelector<HTMLInputElement>('[data-downloaded-only]')
+      if (filter) filter.checked = view.downloadedOnly
+      const treeStatus = app.vault.getFileTreeStatus()
+      if (hasRemoteFiles && (navigator.onLine === false || treeStatus.refreshFailed)) {
+        const status = document.createElement('div')
+        status.className = 'file-tree__offline'
+        status.setAttribute('role', 'status')
+        status.textContent = navigator.onLine === false
+          ? (treeStatus.hasSavedRemoteTree ? '离线，展示上次同步目录' : '离线，仅展示本地文件')
+          : '远端目录刷新失败，展示上次同步目录及本地文件'
+        fragment.append(status)
+      }
       if (errorText) {
         const err = document.createElement('div')
         err.className = 'file-tree__error'
@@ -261,6 +302,7 @@ export class FileTreeView extends ItemView {
       depth: number,
     ): void {
       for (const entry of folder.children) {
+        if (hasRemoteFiles && view.downloadedOnly && !app.vault.isFileDownloaded(entry.path)) continue
         if (
           entry.kind === 'file' &&
           editing?.mode === 'rename' &&
@@ -380,6 +422,12 @@ export class FileTreeView extends ItemView {
       name.className = 'file-tree__name'
       name.textContent = displayFileTreeName(entry)
       row.appendChild(name)
+      if (hasRemoteFiles && entry.kind === 'file') {
+        const status = document.createElement('span')
+        status.className = 'file-tree__availability'
+        status.textContent = app.vault.isFileDownloaded(entry.path) ? '已下载' : '仅远端'
+        row.append(status)
+      }
 
       row.addEventListener('click', () => {
         selectPath(entry.path)
@@ -650,6 +698,13 @@ export class FileTreeView extends ItemView {
     void refreshAll()
 
     this.register(() => stopVaultEvents())
+    this.register(app.vault.on('resolved', scheduleRender))
+    window.addEventListener('online', scheduleRender)
+    window.addEventListener('offline', scheduleRender)
+    this.register(() => {
+      window.removeEventListener('online', scheduleRender)
+      window.removeEventListener('offline', scheduleRender)
+    })
     this.register(unregisterListDrop)
   }
 
@@ -658,6 +713,7 @@ export class FileTreeView extends ItemView {
   }
 
   override setState(state: unknown): void {
+    this.downloadedOnly = isRecord(state) && state.downloadedOnly === true
     this.expandedPaths.clear()
     if (isRecord(state) && Array.isArray(state.expanded)) {
       for (const path of state.expanded.slice(0, 5_000)) {
@@ -670,7 +726,7 @@ export class FileTreeView extends ItemView {
   }
 
   override getState(): unknown {
-    return { expanded: [...this.expandedPaths].sort() }
+    return { expanded: [...this.expandedPaths].sort(), downloadedOnly: this.downloadedOnly }
   }
 
   revealPath(path: string): Promise<boolean> {

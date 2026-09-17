@@ -59,8 +59,9 @@ export abstract class TextFileView extends EditableFileView {
       const snapshot = await vault.readTextSnapshot(file)
       if (this.file !== file) return
       this.applyLoadedSnapshot(file, snapshot)
-    } catch {
-      if (this.file === file) this.onFileError(`文件不存在: ${file}`)
+    } catch (error) {
+      if (this.file === file)
+        this.onFileError(error instanceof Error ? error.message : `无法读取文件: ${file}`)
     }
   }
 

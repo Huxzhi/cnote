@@ -61,6 +61,28 @@ class MemoryRemote implements RemoteFileSource {
   }
 }
 
+test('GitHub truncated trees fall back to complete subtrees and preserve root filtering', async () => {
+  const requests: string[] = []
+  const provider = createRemoteProvider({
+    provider: 'github', owner: 'owner', repository: 'notes', branch: 'main', rootPath: 'vault', token: '',
+  }, async (input) => {
+    const url = String(input)
+    requests.push(url)
+    const tree = url.endsWith('/main')
+      ? [{ path: 'vault', type: 'tree', sha: 'root' }, { path: 'outside', type: 'tree', sha: 'ignored' }]
+      : url.endsWith('/root')
+        ? [{ path: 'A.md', type: 'blob', sha: 'a', size: 3 }, { path: 'nested', type: 'tree', sha: 'child' }]
+        : [{ path: 'B.md', type: 'blob', sha: 'b', size: 4 }]
+    return Response.json({ truncated: url.includes('?recursive=1'), tree })
+  })
+  assert.deepEqual(await provider.listFiles(), [
+    { path: 'A.md', revision: 'a', size: 3 },
+    { path: 'nested/B.md', revision: 'b', size: 4 },
+  ])
+  assert.equal(requests.length, 4)
+  assert.ok(!requests.some(url => url.endsWith('/ignored')))
+})
+
 test('sync download updates changed remote files without deleting local-only files', async () => {
   const vault = new TestOpfsVault({ 'local.md': '# Local' })
   const remote = new MemoryRemote({

@@ -69,8 +69,9 @@ export class ImageView extends FileView {
         img.alt = target
         delete el.dataset.message
         requestLayout()
-      } catch {
-        if (version === loadVersion) showMessage(`无法打开图片: ${target}`)
+      } catch (error) {
+        if (version === loadVersion)
+          showMessage(error instanceof Error ? error.message : `无法打开图片: ${target}`)
       }
     }
 

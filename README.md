@@ -15,6 +15,26 @@ pnpm test
 
 开发服务器由 Vite 提供。浏览器需要支持 OPFS；若使用本地文件夹 Vault，还需要支持 File System Access API 的 `showDirectoryPicker`。
 
+### 离线文件树与应用启动
+
+文件视图统一使用 `Vault`，无需判断本地文件夹或 OPFS：
+
+- `refreshFileTree()`：刷新适配器支持的远端目录，再扫描文件树；远端失败时保留历史目录及本地文件，并向调用方报告错误。
+- `getFileTreeStatus()`：查询远端文件能力、刷新失败状态和是否已有远端目录快照。
+- `isFileDownloaded(path)`：查询当前树节点是否在本地可用；`read()` / `readBinary()` 优先读取本地正文，按需获取远端正文。
+
+OPFS 文件树合并实际文件与 IndexedDB 保存的远端目录，标记“已下载 / 仅远端”，并支持“只看已下载”。没有历史目录时只扫描实际 OPFS 文件。断网不会阻止打开已下载文件；未下载文件显示“此文件尚未下载，需要联网”。文件树的刷新只更新目录，同步插件仍负责下载配置和 metadata 归档。GitHub 递归列表被截断时逐级读取子树；WebDAV 使用 `Depth: 1` 遍历目录，子目录失败不会发布半份目录。
+
+生产构建会生成 `sw.js`，首次联网访问成功缓存完整应用资源后，可以断网刷新或重新打开应用。资源包括动态模块、Worker、CSS 和构建输出的字体；不缓存 Vault 正文、同步凭据或远端 API 响应。需要 HTTPS 或 localhost；开发服务器不注册 Service Worker。新版本等待旧页面全部关闭后激活，避免混用两个版本。清理浏览器站点数据会同时移除离线缓存及 OPFS 文件。
+
+浏览器回归验证（先运行 `pnpm build`，测试环境需安装 Playwright 和 Chrome）：
+
+```bash
+node scripts/test-offline-browser.mjs <playwright/index.mjs路径> <Chrome可执行文件路径>
+```
+
+此测试覆盖 WebDAV 遍历失败、断网刷新和新开页面、下载标记及筛选、OPFS 正文预览和未下载文件提示。
+
 ## 总体架构
 
 ```mermaid

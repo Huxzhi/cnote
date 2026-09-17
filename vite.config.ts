@@ -1,6 +1,8 @@
 import { defineConfig } from 'vite'
+import { offlinePlugin } from './scripts/offlinePlugin.ts'
 
 export default defineConfig({
+  plugins: [offlinePlugin()],
   build: {
     rolldownOptions: {
       output: {
