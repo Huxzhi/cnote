@@ -20,6 +20,11 @@ import {
   type WebDavSyncConfig,
 } from './syncConfig.ts'
 import { SyncConfigStore } from './syncStorage.ts'
+import { SyncRevisionStore } from './syncStorage.ts'
+import { readPendingFileChanges, readPendingArchiveChanges } from '../../../vault/adapters/opfsState.ts'
+import { syncConflictPaths } from './syncSummary.ts'
+import { createBackupZip } from '../../../lib/zipBackup.ts'
+import { EditableFileView } from '../../../components/FileView.ts'
 
 export type SyncState = 'idle' | 'downloading' | 'completed' | 'error'
 
@@ -57,6 +62,67 @@ export class SyncPlugin extends Plugin {
   private store: SyncConfigStore | null = null
   private state: SyncState = 'idle'
   private running: Promise<SyncDownloadResult> | null = null
+
+  watchStatus(callback: () => void): () => void {
+    const stops = [this.events.on('state', callback), this.events.on('config', callback),
+      this.app.vault.on('modify', callback), this.app.vault.on('entry-change', callback)]
+    return () => stops.forEach(stop => stop())
+  }
+
+  async getSummary() {
+    if (!(this.app.adapter instanceof OpfsVault)) throw new Error('仅支持 OPFS Vault')
+    const key = this.app.adapter.cacheKey
+    const [pending, archives, revisions] = await Promise.all([
+      readPendingFileChanges(key), readPendingArchiveChanges(key), new SyncRevisionStore(key).read(),
+    ])
+    let providerId: string | undefined
+    try { if (this.config.provider !== 'none') providerId = createRemoteProvider(this.config).id } catch { /* Incomplete settings. */ }
+    const files = this.app.vault.getFiles()
+    const downloaded = files.filter(file => this.app.vault.isFileDownloaded(file.path)).length
+    return { downloaded, remoteOnly: files.length - downloaded, pending, archives,
+      conflicts: syncConflictPaths(pending, revisions, providerId, archives.map(archive => archive.root)) }
+  }
+
+  async exportDownloaded(): Promise<void> {
+    const vault = this.app.vault
+    if (this.app.workspace.listViewInstances().some(view => view instanceof EditableFileView && (view.isDirty() || !view.canReplaceContent())))
+      throw new Error('请先保存编辑内容并处理保存冲突，再导出备份')
+    const files: { path: string; stat: { size: number } }[] = []
+    const remoteOnly: string[] = []
+    const folders = ['']
+    for (let index = 0; index < folders.length; index++) {
+      for (const entry of await vault.list(folders[index])) {
+        if (entry.kind === 'folder') { folders.push(entry.path); continue }
+        const stat = await vault.stat(entry.path)
+        if (!stat) throw new Error(`文件状态变化，请重试：${entry.path}`)
+        if (stat.availability === 'remote') remoteOnly.push(entry.path)
+        else files.push({ path: entry.path, stat })
+      }
+    }
+    if (files.reduce((sum, file) => sum + file.stat.size, 0) > 256 * 1024 * 1024)
+      throw new Error('已下载内容超过 256 MiB，暂不支持一次性 ZIP 备份')
+    const summary = await this.getSummary()
+    async function* entries() {
+      for (const file of files) {
+        const stat = await vault.stat(file.path)
+        if (!stat || stat.availability === 'remote') throw new Error(`文件状态变化，请重试：${file.path}`)
+        yield { path: `vault/${file.path}`, data: await vault.readBinary(file.path) }
+      }
+      yield { path: 'backup-manifest.json', data: new TextEncoder().encode(JSON.stringify({
+        version: 1, createdAt: new Date().toISOString(), downloadedOnly: true,
+        files: files.map(file => file.path),
+        remoteOnly,
+        pendingChanges: summary.pending, pendingArchives: summary.archives,
+      }, null, 2)) }
+    }
+    const blob = await createBackupZip(entries())
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url; link.download = `cnote-backup-${new Date().toISOString().slice(0, 10)}.zip`
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    new Notice(`已导出 ${files.length} 个已下载文件；仅远端文件列在备份清单中`)
+  }
 
   async onload(): Promise<void> {
     if (
@@ -150,7 +216,7 @@ export class SyncPlugin extends Plugin {
         ? '；远端 .cnote 配置将在下次启动时生效'
         : ''
       new Notice(
-        `同步下载完成：下载 ${result.downloaded}，跳过 ${result.skipped}${conflictText}${restartText}`,
+        `拉取完成：下载 ${result.downloaded}，跳过 ${result.skipped}${conflictText}${restartText}；本地修改未上传`,
       )
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
@@ -198,6 +264,13 @@ export class SyncPlugin extends Plugin {
 
 class SyncSettingTab extends PluginSettingTab {
   private readonly sync: SyncPlugin
+  private stopStatus: (() => void) | undefined
+  private statusTimer: ReturnType<typeof setTimeout> | undefined
+
+  override hide(): void {
+    this.stopStatus?.(); this.stopStatus = undefined
+    clearTimeout(this.statusTimer)
+  }
 
   constructor(app: SyncPlugin['app'], plugin: SyncPlugin) {
     super(app, plugin)
@@ -205,8 +278,49 @@ class SyncSettingTab extends PluginSettingTab {
   }
 
   display(): void {
+    this.hide()
     this.containerEl.replaceChildren()
     const config = this.sync.getConfig()
+    const summaryNotice = new SettingNotice(this.containerEl).setTitle('拉取模式 · 本地修改不会上传').setMessage('正在读取本地状态…')
+    const details = document.createElement('details')
+    const heading = document.createElement('summary')
+    heading.textContent = '冲突与未上传文件'
+    const list = document.createElement('div')
+    details.append(heading, list); this.containerEl.append(details)
+    let request = 0
+    const refresh = async () => {
+      const current = ++request
+      try {
+        const summary = await this.sync.getSummary()
+        if (current !== request || !this.containerEl.contains(summaryNotice.noticeEl)) return
+        summaryNotice.setMessage(`已下载 ${summary.downloaded} · 仅远端 ${summary.remoteOnly} · 未上传修改 ${summary.pending.length} · 未上传 metadata 归档 ${summary.archives.length} · 冲突 ${summary.conflicts.length}`)
+        list.replaceChildren()
+        const conflicts = new Set(summary.conflicts)
+        const paths = new Map(summary.pending.map(change => [change.path, change.operation === 'remove' ? '本地已删除，未上传' : '本地已修改，未上传']))
+        for (const path of conflicts) paths.set(path, '本地与远端冲突，已保留本地')
+        for (const [path, state] of paths) {
+          const row = document.createElement('div')
+          const button = document.createElement('button')
+          button.textContent = path
+          button.disabled = !this.app.vault.getEntry(path)
+          button.onclick = () => { void this.app.workspace.openFile(path).catch(error => new Notice(String(error))) }
+          row.append(button, ` — ${state}`); list.append(row)
+        }
+        if (!paths.size) list.textContent = '没有待处理的文件修改'
+      } catch (error) { if (current === request) summaryNotice.setMessage(`无法读取状态：${String(error)}`) }
+    }
+    this.stopStatus = this.sync.watchStatus(() => {
+      clearTimeout(this.statusTimer)
+      this.statusTimer = setTimeout(() => { void refresh() }, 150)
+    })
+    void refresh()
+    new Setting(this.containerEl).setName('导出已下载内容').setDesc('下载 ZIP 备份（最多 256 MiB）。包含已保存文件和未下载文件清单，不包含设备侧同步凭据；解压后 vault 目录可作为本地 Vault 打开。')
+      .addButton(button => button.setButtonText('导出 ZIP').onClick(async () => {
+        button.setDisabled(true)
+        try { await this.sync.exportDownloaded() }
+        catch (error) { new Notice(`导出失败：${error instanceof Error ? error.message : error}`) }
+        finally { button.setDisabled(false) }
+      }))
     new SettingNotice(this.containerEl)
       .setTitle('设备侧凭据')
       .setMessage(
@@ -235,7 +349,7 @@ class SyncSettingTab extends PluginSettingTab {
     if (config.provider !== 'none') {
       new Setting(this.containerEl)
         .setName('立即下载')
-        .setDesc('获取远程文件列表，并下载新增或远程版本发生变化的文件。')
+        .setDesc('刷新远程目录与缓存；普通文件按需下载，本地修改不会上传。')
         .addButton((button) =>
           button
             .setButtonText('同步下载')
