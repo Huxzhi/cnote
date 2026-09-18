@@ -1525,6 +1525,10 @@ button.calendar-view__day-item:hover {
   overflow: auto;
 }
 
+.base-renderer__pagination { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; padding: 12px; }
+.base-renderer__pagination button { color: var(--color-text); background: var(--color-surface-raised); border: 1px solid var(--color-border); border-radius: 5px; padding: 6px 10px; cursor: pointer; }
+.base-renderer__pagination button:disabled { opacity: .45; cursor: default; }
+
 .base-filter-editor {
   padding: 16px;
   border-bottom: 1px solid var(--color-border-subtle);

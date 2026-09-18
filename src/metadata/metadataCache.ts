@@ -611,6 +611,15 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     return [...this.files.values()].map(publicFile)
   }
 
+  private queryRevision = 0
+
+  getQueryRevision(): number { return this.queryRevision }
+
+  protected override trigger<K extends keyof MetadataCacheEvents>(name: K, ...args: Parameters<MetadataCacheEvents[K]>): void {
+    this.queryRevision++
+    super.trigger(name, ...args)
+  }
+
   /** Runtime-only path revision for render caches; content identity stays private. */
   getRevision(path: string): number {
     return this.revisions.get(path) ?? 0

@@ -78,6 +78,18 @@ const DEFAULT_VIEW: BaseViewConfig = {
   summaries: {},
 }
 
+const rowCaches = new WeakMap<MetadataCache, { revision: number; rows: BaseRow[] }>()
+const nameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
+function baseRows(metadata: MetadataCache): BaseRow[] {
+  const revision = metadata.getQueryRevision?.()
+  const cached = rowCaches.get(metadata)
+  if (revision !== undefined && cached?.revision === revision) return cached.rows
+  const rows = metadata.getFiles().map(file => createRow(file, metadata.get(file.path), metadata, {}))
+  if (revision !== undefined) rowCaches.set(metadata, { revision, rows })
+  return rows
+}
+
 export function parseBaseConfig(source: string): BaseParseResult {
   try {
     const parsed: unknown = source.trim() === '' ? {} : parse(source)
@@ -136,14 +148,12 @@ export function queryBase(
 ): BaseQueryResult {
   const view = config.views[viewIndex] ?? config.views[0] ?? DEFAULT_VIEW
   try {
-    let rows = metadata.getFiles().map((file) =>
-      createRow(
-        file,
-        metadata.get(file.path),
-        metadata,
-        config.formulas,
-      ),
-    )
+    let rows = baseRows(metadata)
+    if (Object.keys(config.formulas).length) rows = rows.map(base => {
+      const row = { ...base, formula: {} }
+      installFormulas(row, config.formulas)
+      return row
+    })
     rows = rows.filter(
       (row) =>
         evaluateFilter(config.filters, row) &&
@@ -169,16 +179,16 @@ export function queryBase(
       rows.sort((left, right) => compareRows(left, right, sorts))
     } else {
       rows.sort((left, right) =>
-        left.file.name.localeCompare(right.file.name, undefined, {
-          numeric: true,
-          sensitivity: 'base',
-        }),
+        nameCollator.compare(left.file.name, right.file.name),
       )
     }
 
     const total = rows.length
     const summaries = summarizeRows(rows, view.summaries)
     if (view.limit !== undefined) rows = rows.slice(0, view.limit)
+    for (const property of view.order.filter(property => property.startsWith('formula.'))) {
+      for (const row of rows) getBaseProperty(row, property)
+    }
     return { rows, total, view, summaries, error: null }
   } catch (error) {
     return {
@@ -314,21 +324,31 @@ function createRow(
       size: file.size,
       tags,
       links: markdown?.links.map((link) => link.target) ?? [],
-      backlinks: [
-        ...metadata.getBacklinksForFile(file.path).sources.keys(),
-      ],
+      get backlinks() { return [...metadata.getBacklinksForFile(file.path).sources.keys()] },
     },
     note: markdown?.frontmatter ?? {},
     formula: {},
   }
-  for (const [name, expression] of Object.entries(formulas)) {
-    try {
-      row.formula[name] = evaluateExpression(expression, row)
-    } catch {
-      row.formula[name] = null
-    }
-  }
+  installFormulas(row, formulas)
   return row
+}
+
+function installFormulas(row: BaseRow, formulas: Record<string, string>): void {
+  const evaluating = new Set<string>()
+  for (const [name, expression] of Object.entries(formulas)) {
+    Object.defineProperty(row.formula, name, {
+      enumerable: true, configurable: true,
+      get: () => {
+        if (evaluating.has(name)) throw new Error(`公式循环引用：${name}`)
+        evaluating.add(name)
+        try {
+          const value = evaluateExpression(expression, row)
+          Object.defineProperty(row.formula, name, { value, enumerable: true, configurable: true })
+          return value
+        } finally { evaluating.delete(name) }
+      },
+    })
+  }
 }
 
 function evaluateFilter(
@@ -587,10 +607,7 @@ function compareBaseValues(left: unknown, right: unknown): number {
   const leftDate = comparableDate(left)
   const rightDate = comparableDate(right)
   if (leftDate !== null && rightDate !== null) return leftDate - rightDate
-  return displayBaseValue(left).localeCompare(displayBaseValue(right), undefined, {
-    numeric: true,
-    sensitivity: 'base',
-  })
+  return nameCollator.compare(displayBaseValue(left), displayBaseValue(right))
 }
 
 function findTopLevelArithmetic(

@@ -48,6 +48,9 @@ export function renderBase(
   const config = parsed.config
   let viewIndex = findViewIndex(config, options.viewName)
   let search = ''
+  let pageIndex = 0
+  let searchTimer: ReturnType<typeof setTimeout> | undefined
+  let refreshPending = false
 
   const toolbar = document.createElement('div')
   toolbar.className = 'base-renderer__toolbar'
@@ -150,15 +153,34 @@ export function renderBase(
       body.appendChild(createMessage('没有符合条件的文件'))
       return
     }
-    if (result.view.type === 'table') {
-      body.appendChild(createTable(result, config, options.openFile))
-      return
+    const pageSize = 100
+    const pages = Math.max(1, Math.ceil(result.rows.length / pageSize))
+    pageIndex = Math.min(pageIndex, pages - 1)
+    const drawPage = () => {
+      body.replaceChildren()
+      const visible = { ...result, rows: result.rows.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize) }
+      body.appendChild(result.view.type === 'table'
+        ? createTable(visible, config, options.openFile) : createList(visible, config, options.openFile))
+      if (pages > 1) {
+        const pager = document.createElement('div')
+        pager.className = 'base-renderer__pagination'
+        const previous = document.createElement('button')
+        previous.textContent = '上一页'; previous.disabled = pageIndex === 0
+        const next = document.createElement('button')
+        next.textContent = '下一页'; next.disabled = pageIndex === pages - 1
+        const label = document.createElement('span')
+        label.textContent = `第 ${pageIndex + 1} / ${pages} 页 · 每页 ${pageSize} 条`
+        previous.onclick = () => { pageIndex--; drawPage() }
+        next.onclick = () => { pageIndex++; drawPage() }
+        pager.append(previous, label, next); body.append(pager)
+      }
     }
-    body.appendChild(createList(result, config, options.openFile))
+    drawPage()
   }
 
   viewSelect.addEventListener('change', () => {
     viewIndex = Number(viewSelect.value)
+    pageIndex = 0
     const view = config.views[viewIndex]
     if (view) options.onViewChange?.(view.name)
     const mounted = mountedBases.get(container)
@@ -167,18 +189,26 @@ export function renderBase(
   })
   searchInput.addEventListener('input', () => {
     search = searchInput.value
-    renderRows()
+    pageIndex = 0
+    clearTimeout(searchTimer)
+    searchTimer = setTimeout(() => { if (container.contains(searchInput)) renderRows() }, 120)
   })
   renderRows()
   mountedBases.set(container, {
     source: options.source, path: options.sourcePath,
     editable: Boolean(options.onSourceChange), viewName: options.viewName,
     refresh: () => {
-      const top = body.scrollTop
-      const left = body.scrollLeft
-      renderRows()
-      body.scrollTop = top
-      body.scrollLeft = left
+      if (refreshPending) return
+      refreshPending = true
+      requestAnimationFrame(() => {
+        refreshPending = false
+        if (!container.contains(body)) return
+        const top = body.scrollTop
+        const left = body.scrollLeft
+        renderRows()
+        body.scrollTop = top
+        body.scrollLeft = left
+      })
     },
   })
 }

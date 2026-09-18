@@ -122,6 +122,23 @@ try {
   })
   assert.equal(saved.original, 'Remote edit')
   assert.match(saved.copy, /Local edit/)
+  await page.evaluate(async () => {
+    const {renderBase} = await import('/src/plugins/core/bases/baseRenderer.ts')
+    const container = document.createElement('div')
+    container.id = 'large-base-test'
+    document.body.append(container)
+    renderBase(container, {source:'views: [{type: table, name: All, order: [file.name]}]', openFile:()=>{}, metadata:{
+      getFiles:()=>Array.from({length:250},(_,i)=>({path:'Note'+i+'.md',stem:'Note'+i,extension:'.md',mtime:1,size:1})),
+      get:()=>null, getBacklinksForFile:()=>({sources:new Map()})
+    }})
+  })
+  assert.equal(await page.locator('#large-base-test tbody tr').count(), 100)
+  await page.locator('#large-base-test').getByRole('button',{name:'下一页'}).click()
+  await page.locator('#large-base-test').getByRole('button',{name:'下一页'}).click()
+  assert.equal(await page.locator('#large-base-test tbody tr').count(), 50)
+  await page.locator('#large-base-test').getByLabel('搜索 Base').fill('Note249')
+  await page.waitForFunction(()=>document.querySelectorAll('#large-base-test tbody tr').length===1)
+  await page.locator('#large-base-test').evaluate(el=>el.remove())
   assert.deepEqual(errors, [])
   console.log('PASS: global/view nested filters, apply/save, cancel, embedded editing and undo')
 } finally { await browser?.close(); await server.close() }
