@@ -25,6 +25,7 @@ import type { LinkResolution } from '../../../../metadata/metadataCache.ts'
 import { refreshEmbedPreviews } from './embedExtension.ts'
 import { createTableEditorExtension } from './tableEditorExtension.ts'
 import { webLinkExtension } from './webLinkExtension.ts'
+import { TASK_STATUSES } from '../../../../lib/taskStatus.ts'
 
 // ── Shared decorations ──────────────────────────────────────────────────────
 
@@ -69,18 +70,22 @@ function wikiLinkTargetAt(state: EditorState, position: number): string | null {
 // ── Widgets ──────────────────────────────────────────────────────────────────
 
 class CheckboxWidget extends WidgetType {
-  readonly checked: boolean
+  readonly status: string
   readonly interactive: boolean
 
-  constructor(checked: boolean, interactive = true) {
+  constructor(status: string, interactive = true) {
     super()
-    this.checked = checked
+    this.status = status
     this.interactive = interactive
+  }
+
+  get checked(): boolean {
+    return this.status.toLowerCase() === 'x'
   }
 
   eq(other: CheckboxWidget) {
     return (
-      other.checked === this.checked &&
+      other.status === this.status &&
       other.interactive === this.interactive
     )
   }
@@ -91,19 +96,34 @@ class CheckboxWidget extends WidgetType {
   }
 
   toDOM(view: EditorView) {
+    const wrapper = document.createElement('span')
+    wrapper.className = 'cm-task-control'
+    wrapper.dataset.status = this.status
+    const label = TASK_STATUSES.find(item => item.marker === this.status.toLowerCase())?.label ?? `任务 [${this.status}]`
+    wrapper.title = label
     const el = document.createElement('input')
     el.type = 'checkbox'
     el.checked = this.checked
     el.className = 'cm-task-checkbox'
+    el.setAttribute('aria-label', label)
+    wrapper.appendChild(el)
+    if (!this.checked && this.status !== ' ') {
+      wrapper.classList.add('cm-task-control--special')
+      const symbol = document.createElement('span')
+      symbol.className = 'cm-task-status-symbol'
+      symbol.textContent = this.status
+      symbol.setAttribute('aria-hidden', 'true')
+      wrapper.appendChild(symbol)
+    }
     if (!this.interactive) {
       el.disabled = true
-      return el
+      return wrapper
     }
     el.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return
       e.preventDefault()
       // Derive the marker position live from the DOM. A stored position goes
-      // stale: CheckboxWidget.eq() compares only `checked`, so CM6 reuses this
+      // stale: CheckboxWidget.eq() compares status, so CM6 reuses this
       // DOM (and its listener) after edits shift the task, leaving a captured
       // position pointing at the wrong line.
       const markerFrom = view.posAtDOM(el)
@@ -128,7 +148,7 @@ class CheckboxWidget extends WidgetType {
       }
       view.dispatch({ changes })
     })
-    return el
+    return wrapper
   }
 }
 
@@ -364,34 +384,27 @@ function buildInlineDecos(
           }
 
           case 'ListMark': {
-            if (selOverlaps) return
             const mark = state.doc.sliceString(node.from, node.to)
-            if (mark !== '-' && mark !== '*' && mark !== '+') break
-            // If this list item is a task ("- [ ]"), hide the mark + space so the
-            // checkbox widget (from TaskMarker) becomes the leading element.
-            const rest = state.doc.sliceString(node.to, node.to + 4)
-            if (/^ \[[ xX]\]/.test(rest)) {
-              builder.add(node.from, node.to + 1, hide)
-            } else {
-              builder.add(
-                node.from,
-                node.to,
-                Decoration.replace({ widget: new BulletWidget() }),
-              )
+            const line = state.doc.lineAt(node.to)
+            const rest = state.doc.sliceString(node.to, line.to)
+            const task = /^(\s+)\[([ xX/<>-])\]/.exec(rest)
+            if (task) {
+              const markerFrom = node.to + task[1].length
+              const markerTo = markerFrom + 3
+              if (!previewOnly && sel.from <= markerTo && sel.to >= node.from) return
+              if (mark === '-' || mark === '*' || mark === '+')
+                builder.add(node.from, markerFrom, hide)
+              builder.add(markerFrom, markerTo, Decoration.replace({
+                widget: new CheckboxWidget(task[2], !previewOnly),
+              }))
+              break
             }
-            break
-          }
-
-          case 'TaskMarker': {
             if (selOverlaps) return
-            const text = state.doc.sliceString(node.from, node.to)
-            const checked = text === '[x]' || text === '[X]'
+            if (mark !== '-' && mark !== '*' && mark !== '+') break
             builder.add(
               node.from,
               node.to,
-              Decoration.replace({
-                widget: new CheckboxWidget(checked, !previewOnly),
-              }),
+              Decoration.replace({ widget: new BulletWidget() }),
             )
             break
           }

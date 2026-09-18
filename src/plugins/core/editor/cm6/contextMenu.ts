@@ -99,7 +99,14 @@ interface ContextMenuOptions {
 export function createMarkdownEditorContextMenu(
   options: ContextMenuOptions,
 ) {
-  return EditorView.domEventHandlers({
+  let taskRange: { from: number; to: number; text: string; invalid: boolean } | null = null
+  return [EditorView.updateListener.of(update => {
+    if (!taskRange || !update.docChanged) return
+    taskRange.from = update.changes.mapPos(taskRange.from, 1)
+    taskRange.to = update.changes.mapPos(taskRange.to, -1)
+    taskRange.invalid ||= taskRange.from > taskRange.to ||
+      update.state.sliceDoc(taskRange.from, taskRange.to) !== taskRange.text
+  }), EditorView.domEventHandlers({
     contextmenu(event, view) {
       const target = event.target as Element | null
       const taskCheckbox = target?.closest('input.cm-task-checkbox')
@@ -112,7 +119,7 @@ export function createMarkdownEditorContextMenu(
         y: event.clientY,
       }) ?? view.state.selection.main.head
       const selected = view.state.selection.main
-      if (position < selected.from || position > selected.to) {
+      if (!taskCheckbox && (position < selected.from || position > selected.to)) {
         view.dispatch({ selection: { anchor: position } })
       }
       const selection = view.state.selection.main
@@ -128,16 +135,20 @@ export function createMarkdownEditorContextMenu(
           text: view.state.sliceDoc(selection.from, selection.to),
         },
       }
-      showContextMenu(event, context, options.registry.list())
+      const line = view.state.doc.lineAt(position)
+      taskRange = { from: line.from, to: line.to, text: line.text, invalid: false }
+      showContextMenu(event, context, options.registry.list(), taskRange, options.sourcePath)
       return true
     },
-  })
+  })]
 }
 
 function showContextMenu(
   event: MouseEvent,
   context: MarkdownEditorContextMenuContext,
   registered: readonly MarkdownEditorContextMenuCommand[],
+  taskRange: { from: number; to: number; text: string; invalid: boolean },
+  sourcePath: () => string | undefined,
 ): void {
   const menu = new Menu()
   const commands = [...defaultCommands(), ...registered]
@@ -158,13 +169,15 @@ function showContextMenu(
           .onClick(() => {
             try {
               const view = context.view
-              if (view.state.readOnly || view.state.doc !== doc) throw new Error('笔记已变化，请重新右键选择任务状态')
+              if (view.state.readOnly || taskRange.invalid || sourcePath() !== context.sourcePath)
+                throw new Error('任务已变化，请重新右键选择任务状态')
               if (status.marker === task.status || (task.checked && status.marker === 'x')) return
-              const updated = changeTaskStatus(doc.toString(), {
-                line: task.line, status: task.status, text: task.visual || task.text, sourceText: task.text,
+              const currentLine = view.state.doc.lineAt(taskRange.from)
+              const updated = changeTaskStatus(view.state.doc.toString(), {
+                line: currentLine.number - 1, status: task.status, text: task.visual || task.text, sourceText: task.text,
               }, status.marker)
               view.dispatch({
-                changes: { from: line.from, to: line.to, insert: updated.split('\n')[line.number - 1] },
+                changes: { from: currentLine.from, to: currentLine.to, insert: updated.split('\n')[currentLine.number - 1] },
                 annotations: isolateHistory.of('full'),
                 userEvent: 'input.task-status',
               })

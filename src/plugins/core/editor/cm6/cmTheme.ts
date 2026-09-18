@@ -46,6 +46,18 @@ export const darkTheme = EditorView.theme(
       marginRight: '4px',
       accentColor: 'var(--color-accent)',
     },
+    '.cm-task-control': { position: 'relative', display: 'inline-block' },
+    '.cm-task-control--special .cm-task-checkbox': {
+      appearance: 'none', width: '13px', height: '13px',
+      border: '1px solid currentColor', borderRadius: '3px',
+      color: 'var(--color-accent)', background: 'transparent',
+    },
+    '.cm-task-status-symbol': {
+      position: 'absolute', inset: '0 4px 0 3px', display: 'flex',
+      alignItems: 'center', justifyContent: 'center', pointerEvents: 'none',
+      fontSize: '12px', fontWeight: '700', color: 'var(--color-accent)',
+    },
+    '.cm-task-control[data-status="-"]': { opacity: '0.55' },
     '.cm-wikilink--resolved, .cm-wikilink--resolved *': {
       color: 'var(--color-accent) !important',
       cursor: 'pointer',
