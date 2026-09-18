@@ -1462,16 +1462,19 @@ button.calendar-view__day-item:hover {
 }
 
 .base-renderer {
+  container-type: inline-size;
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: 8px;
   background: var(--color-surface);
   color: var(--color-text);
-  font: 13px/1.4 system-ui, sans-serif;
+  font: 13px/1.5 var(--font-interface, system-ui, sans-serif);
+  white-space: normal;
 }
 
 .base-renderer__toolbar {
+  flex-wrap: wrap;
   min-height: 38px;
   display: flex;
   align-items: center;
@@ -1523,30 +1526,39 @@ button.calendar-view__day-item:hover {
 }
 
 .base-filter-editor {
-  padding: 12px;
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-surface);
+  padding: 16px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-surface-raised);
 }
 
 .base-filter-editor p {
   color: var(--color-text-muted);
-  margin: 8px 0;
+  margin: 10px 0 14px;
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .base-filter-editor__node {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px;
-  margin: 6px 0;
-  border: 1px solid var(--color-border);
-  border-radius: 5px;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  margin: 0;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 8px;
   min-width: 0;
+  box-sizing: border-box;
+  background: var(--color-surface);
 }
 
-.base-filter-editor__node > .base-filter-editor__node { flex-basis: 100%; }
-.base-filter-editor input { width: 140px; min-width: 0; flex: 1; }
-.base-filter-editor input[aria-label="过滤表达式"] { min-width: 180px; }
+.base-filter-editor__group { border-inline-start: 3px solid color-mix(in srgb, var(--color-accent) 45%, var(--color-border)); }
+.base-filter-editor__node > .base-filter-editor__node { flex: 1 1 100%; }
+.base-filter-editor input { width: 140px; min-width: 0; flex: 1 1 120px; }
+.base-filter-editor input[aria-label="过滤表达式"] {
+  flex-basis: 240px;
+  font-family: var(--font-monospace, ui-monospace, monospace);
+}
 .base-filter-editor input,
 .base-filter-editor select,
 .base-filter-editor button,
@@ -1555,14 +1567,82 @@ button.calendar-view__day-item:hover {
   color: var(--color-text);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: 4px;
-  padding: 5px 8px;
+  border-radius: 6px;
+  padding: 6px 10px;
   max-width: 100%;
+  min-height: 34px;
+  box-sizing: border-box;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 .base-filter-editor button,
-.base-renderer__toolbar > button { cursor: pointer; }
-.base-filter-editor__actions { display: flex; gap: 8px; margin-top: 10px; }
+.base-renderer__toolbar > button { cursor: pointer; font-weight: 500; }
+.base-filter-editor button:hover,
+.base-renderer__toolbar > button:hover { background: var(--color-surface-hover); }
+.base-filter-editor :is(input, select):hover { border-color: var(--color-text-faint, var(--color-text-muted)); }
+.base-filter-editor :is(input, select, button):focus-visible,
+.base-renderer__toolbar :is(input, select, button):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.base-filter-editor select option,
+.base-renderer__view-select option { color: var(--color-text); background: var(--color-surface); }
+.base-filter-editor .base-filter-editor__primary {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-contrast);
+}
+.base-filter-editor .base-filter-editor__primary:hover {
+  background: color-mix(in srgb, var(--color-accent) 85%, var(--color-text));
+}
+.base-filter-editor .base-filter-editor__remove {
+  margin-inline-start: auto;
+  border-color: transparent;
+  color: var(--color-text-muted);
+  background: transparent;
+}
+.base-filter-editor .base-filter-editor__remove:hover {
+  color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger) 10%, var(--color-surface));
+}
+.base-filter-editor .base-filter-editor__add {
+  color: var(--color-accent);
+  border-style: dashed;
+  background: transparent;
+}
+.base-renderer__toolbar > button[aria-expanded="true"] {
+  color: var(--color-accent);
+  border-color: color-mix(in srgb, var(--color-accent) 40%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 10%, var(--color-surface));
+}
+.base-filter-editor__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+.base-filter-editor [role="alert"]:not(:empty) {
+  padding: 10px;
+  margin-top: 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-danger) 8%, var(--color-surface));
+}
 .base-filter-editor [hidden] { display: none; }
+
+@container (max-width: 520px) {
+  .base-filter-editor { padding: 10px; }
+  .base-filter-editor__node { padding: 8px; gap: 6px; }
+  .base-filter-editor__condition > input { flex-basis: 100%; width: 100%; }
+  .base-filter-editor__condition > select { flex: 1 1 80px; min-width: 0; }
+  .base-renderer__toolbar .base-renderer__search { width: 100%; flex: 1 1 100%; margin: 0; }
+  .base-renderer__view-select { max-width: 100%; flex: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .base-filter-editor :is(input, select, button),
+  .base-renderer__toolbar > button { transition: none; }
+}
 
 .base-renderer__message {
   padding: 18px;

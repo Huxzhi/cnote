@@ -85,6 +85,7 @@ export function createBaseFilterEditor(options: {
     const row = document.createElement('div')
     row.className = 'base-filter-editor__node'
     if (typeof filter !== 'string') {
+      row.classList.add('base-filter-editor__group')
       const kind = Object.keys(filter)[0] as Group
       const children = Object.values(filter)[0] as BaseFilter[]
       const mode = select('条件组合', [['and', '全部满足（AND）'], ['or', '任一满足（OR）'], ['not', '全部排除（NOT）']], kind)
@@ -103,6 +104,7 @@ export function createBaseFilterEditor(options: {
       return row
     }
     // Unrecognized expressions stay intact instead of being approximated or discarded.
+    row.classList.add('base-filter-editor__condition')
     const parsed = parseSimpleCondition(filter)
     const input = document.createElement('input')
     input.setAttribute('aria-label', '过滤表达式')
@@ -176,6 +178,9 @@ export function parseSimpleCondition(expression: string): { property: string; op
 function button(label: string, action: () => void): HTMLButtonElement {
   const element = document.createElement('button')
   element.type = 'button'; element.textContent = label; element.onclick = action
+  element.className = label === '应用过滤' ? 'base-filter-editor__primary'
+    : label.startsWith('删除') ? 'base-filter-editor__remove'
+    : label.startsWith('添加') ? 'base-filter-editor__add' : 'base-filter-editor__secondary'
   return element
 }
 function select(label: string, choices: string[][], value: string): HTMLSelectElement {
