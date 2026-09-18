@@ -42,20 +42,25 @@ export const darkTheme = EditorView.theme(
     },
     '.cm-task-checkbox': {
       cursor: 'pointer',
-      verticalAlign: 'middle',
-      marginRight: '4px',
+      display: 'block',
+      boxSizing: 'border-box',
+      width: '100%', height: '100%', margin: '0', padding: '0',
       accentColor: 'var(--color-accent)',
     },
-    '.cm-task-control': { position: 'relative', display: 'inline-block' },
+    '.cm-task-control': {
+      position: 'relative', display: 'inline-block',
+      width: '1em', height: '1em', marginRight: '4px',
+      verticalAlign: '-0.125em', lineHeight: '1',
+    },
     '.cm-task-control--special .cm-task-checkbox': {
-      appearance: 'none', width: '13px', height: '13px',
+      appearance: 'none',
       border: '1px solid currentColor', borderRadius: '3px',
       color: 'var(--color-accent)', background: 'transparent',
     },
     '.cm-task-status-symbol': {
-      position: 'absolute', inset: '0 4px 0 3px', display: 'flex',
+      position: 'absolute', inset: '0', display: 'flex',
       alignItems: 'center', justifyContent: 'center', pointerEvents: 'none',
-      fontSize: '12px', fontWeight: '700', color: 'var(--color-accent)',
+      fontSize: '0.85em', lineHeight: '1', fontWeight: '700', color: 'var(--color-accent)',
     },
     '.cm-task-control[data-status="-"]': { opacity: '0.55' },
     '.cm-wikilink--resolved, .cm-wikilink--resolved *': {
