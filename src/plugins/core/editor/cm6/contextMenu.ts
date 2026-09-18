@@ -1,5 +1,6 @@
 import { EditorSelection } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
+import { isolateHistory } from '@codemirror/commands'
 import {
   Bold,
   CheckSquare,
@@ -26,6 +27,9 @@ import {
 } from 'lucide'
 import type { App } from '../../../../App.ts'
 import { Menu } from '../../../../components/Menu.ts'
+import { Notice } from '../../../../components/Notice.ts'
+import { listsField } from '../../../../lib/cm6/listsField.ts'
+import { TASK_STATUSES, changeTaskStatus } from '../../../../lib/taskStatus.ts'
 import type { WorkspaceLeaf } from '../../../../workspace/runtime.ts'
 import { linePrefixChange } from './lineFormat.ts'
 import { toggleMarker } from './markdownShortcuts.ts'
@@ -140,6 +144,36 @@ function showContextMenu(
   const format = commandsForSection(commands, 'format')
   const clipboard = commandsForSection(commands, 'clipboard')
   const root = commandsForSection(commands, 'root')
+
+  const doc = context.view.state.doc
+  const line = doc.lineAt(context.position)
+  const task = context.view.state.field(listsField, false)?.find(item =>
+    item.kind === 'task' && item.line === line.number - 1)
+  if (task && !context.view.state.readOnly) {
+    menu.addItem(item => item.setTitle('任务状态').setIcon(CheckSquare).setSubmenu(submenu => {
+      for (const status of TASK_STATUSES) {
+        submenu.addItem(item => item.setTitle(status.label)
+          .setChecked(status.marker === (task.checked ? 'x' : task.status))
+          .onClick(() => {
+            try {
+              const view = context.view
+              if (view.state.readOnly || view.state.doc !== doc) throw new Error('笔记已变化，请重新右键选择任务状态')
+              if (status.marker === task.status || (task.checked && status.marker === 'x')) return
+              const updated = changeTaskStatus(doc.toString(), {
+                line: task.line, status: task.status, text: task.visual || task.text, sourceText: task.text,
+              }, status.marker)
+              view.dispatch({
+                changes: { from: line.from, to: line.to, insert: updated.split('\n')[line.number - 1] },
+                annotations: isolateHistory.of('full'),
+                userEvent: 'input.task-status',
+              })
+              view.focus()
+            } catch (error) { new Notice(error instanceof Error ? error.message : String(error)) }
+          }))
+      }
+    }))
+    menu.addSeparator()
+  }
 
   if (insert.length > 0) {
     menu.addItem((item) => item

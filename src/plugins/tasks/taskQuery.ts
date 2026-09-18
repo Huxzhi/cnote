@@ -1,5 +1,5 @@
 import type { CachedMetadata } from '../../metadata/metadataCache.ts'
-import { isOpenTask } from './taskStatus.ts'
+import { isOpenTask } from '../../lib/taskStatus.ts'
 import {
   dateFromFilePrefix,
   normalizeDateKey,

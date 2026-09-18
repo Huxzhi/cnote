@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseMarkdown } from '../src/lib/cm6/parseMetadataMarkdown.ts'
 import { collectTasks, filterTasks } from '../src/plugins/tasks/taskQuery.ts'
-import { changeTaskStatus } from '../src/plugins/tasks/taskStatus.ts'
+import { changeTaskStatus } from '../src/lib/taskStatus.ts'
 import { defaultTaskFilter, parseTaskPluginData } from '../src/plugins/tasks/taskData.ts'
 
 function tasks(source: string) { return collectTasks([{path:'tasks.md',lists:parseMarkdown(source).lists}]) }

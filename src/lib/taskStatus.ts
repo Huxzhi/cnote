@@ -1,6 +1,12 @@
-import { parseMarkdown } from '../../lib/cm6/parseMetadataMarkdown.ts'
-import { completionLineEdit, todayISO } from '../../lib/cm6/listsField.ts'
-import type { TaskRecord } from './taskQuery.ts'
+import { parseMarkdown } from './cm6/parseMetadataMarkdown.ts'
+import { completionLineEdit, todayISO } from './cm6/listsField.ts'
+
+interface TaskStatusTarget {
+  line: number
+  status: string | null
+  text: string
+  sourceText?: string
+}
 
 export const TASK_STATUSES = [
   { marker: ' ', label: '待办 [ ]' },
@@ -11,7 +17,7 @@ export const TASK_STATUSES = [
   { marker: '<', label: '已迁移 [<]' },
 ] as const
 
-export function changeTaskStatus(source: string, task: TaskRecord, marker: string, today = todayISO()): string {
+export function changeTaskStatus(source: string, task: TaskStatusTarget, marker: string, today = todayISO()): string {
   if (!TASK_STATUSES.some(status => status.marker === marker)) throw new Error('不支持的任务状态')
   const current = parseMarkdown(source).lists.find(item => item.line === task.line && item.kind === 'task')
   if (!current || current.status !== task.status || (current.visual || current.text) !== task.text ||
@@ -33,6 +39,6 @@ export function changeTaskStatus(source: string, task: TaskRecord, marker: strin
   return lines.join('\n')
 }
 
-export function isOpenTask(task: Pick<TaskRecord, 'checked' | 'status'>): boolean {
+export function isOpenTask(task: { checked: boolean; status: string | null }): boolean {
   return !task.checked && task.status !== '-' && task.status !== '<'
 }
