@@ -1,4 +1,8 @@
 import { ItemView } from '../../components/ItemView.ts'
+import { Menu } from '../../components/Menu.ts'
+import { Notice } from '../../components/Notice.ts'
+import { EditableFileView } from '../../components/FileView.ts'
+import { TASK_STATUSES, changeTaskStatus, isOpenTask } from './taskStatus.ts'
 import { basename } from '../../vault/adapters/VaultAdapter.ts'
 import type { WorkspaceLeaf } from '../../workspace/runtime.ts'
 import type { TaskFilterPreset, TaskPluginData } from './taskData.ts'
@@ -151,6 +155,10 @@ export class TaskView extends ItemView {
       selectControl('完成状态', filter.completion, [
         ['open', '未完成'],
         ['completed', '已完成'],
+        ['in-progress', '进行中 [/]'],
+        ['cancelled', '已取消 [-]'],
+        ['deferred', '已延迟 [>]'],
+        ['migrated', '已迁移 [<]'],
         ['all', '全部'],
       ], (completion) => this.patchFilter(preset.id, {
         completion: completion as TaskFilter['completion'],
@@ -330,9 +338,11 @@ export class TaskView extends ItemView {
     const tasks = filterTasks(allTasks, preset.filter)
     const paged = paginateTasks(tasks, this.page, TASK_PAGE_SIZE)
     this.page = paged.page
-    const open = tasks.filter((task) => !task.checked).length
-    const completed = tasks.length - open
-    this.summaryEl.textContent = `${tasks.length} 项 · ${open} 项未完成 · ${completed} 项已完成${
+    const open = tasks.filter(isOpenTask).length
+    const completed = tasks.filter(task => task.checked).length
+    const cancelled = tasks.filter(task => task.status === '-').length
+    const migrated = tasks.filter(task => task.status === '<').length
+    this.summaryEl.textContent = `${tasks.length} 项 · ${open} 项未完成 · ${completed} 项已完成 · ${cancelled} 项已取消 · ${migrated} 项已迁移${
       paged.pageCount > 1 ? ` · 当前 ${paged.first}–${paged.last}` : ''
     }`
     this.resultsEl.replaceChildren()
@@ -378,9 +388,31 @@ export class TaskView extends ItemView {
     button.type = 'button'
     button.className = 'task-view__task'
     button.classList.toggle('task-view__task--completed', task.checked)
+    button.classList.toggle('task-view__task--cancelled', task.status === '-')
+    button.classList.toggle('task-view__task--migrated', task.status === '<')
     button.title = `${task.path}:${task.line + 1}`
     button.addEventListener('click', () => {
       void this.app.workspace.openFile(task.path)
+    })
+    const showMenu = (position: { x: number; y: number }) => {
+      const menu = new Menu()
+      for (const status of TASK_STATUSES) {
+        menu.addItem(item => item.setTitle(status.label)
+          .setChecked(status.marker === (task.checked ? 'x' : task.status))
+          .onClick(() => this.setTaskStatus(task, status.marker)))
+      }
+      menu.showAtPosition(position)
+    }
+    button.addEventListener('contextmenu', event => {
+      event.preventDefault(); event.stopPropagation()
+      const rect = button.getBoundingClientRect()
+      showMenu({ x: event.clientX || rect.left, y: event.clientY || rect.bottom })
+    })
+    button.addEventListener('keydown', event => {
+      if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+      event.preventDefault()
+      const rect = button.getBoundingClientRect()
+      showMenu({ x: rect.left, y: rect.bottom })
     })
 
     const checkbox = document.createElement('span')
@@ -403,7 +435,10 @@ export class TaskView extends ItemView {
     const details = document.createElement('span')
     details.className = 'task-view__task-details'
     const due = fieldValue(task.fields, 'due')
-    if (due) details.appendChild(chip(`截止 ${due}`, due < todayKey() && !task.checked))
+    if (due) details.appendChild(chip(`截止 ${due}`, due < todayKey() && isOpenTask(task)))
+    if (task.status && ![' ', 'x', 'X'].includes(task.status)) {
+      details.appendChild(chip(TASK_STATUSES.find(status => status.marker === task.status)?.label ?? `[${task.status}]`))
+    }
     for (const tag of task.tags) details.appendChild(chip(`#${tag}`))
     for (const [key, value] of Object.entries(task.fields)) {
       if (key.toLocaleLowerCase() === 'due') continue
@@ -412,6 +447,25 @@ export class TaskView extends ItemView {
     button.append(checkbox, body)
     if (details.childElementCount > 0) button.appendChild(details)
     return button
+  }
+
+  private async setTaskStatus(task: TaskRecord, marker: string): Promise<void> {
+    if (task.status === marker || (task.checked && marker === 'x')) return
+    const assertSaved = () => {
+      if (this.app.workspace.listViewInstances().some(view => view instanceof EditableFileView && view.file === task.path && !view.canReplaceContent()))
+        throw new Error('源笔记有未保存内容或保存冲突，请先保存后再修改任务状态')
+    }
+    try {
+      assertSaved()
+      const snapshot = await this.app.vault.readTextSnapshot(task.path)
+      const content = changeTaskStatus(snapshot.content, task, marker)
+      assertSaved()
+      const hash = await this.app.vault.writeText(task.path, content, { expectedContentHash: snapshot.contentHash })
+      await this.app.metadataCache.acceptFileContent(task.path, content, hash)
+      this.renderResults()
+    } catch (error) {
+      new Notice(error instanceof Error ? error.message : String(error))
+    }
   }
 }
 
@@ -463,6 +517,7 @@ function selectControl(
   const title = document.createElement('span')
   title.textContent = labelText
   const select = document.createElement('select')
+  select.setAttribute('aria-label', labelText)
   for (const [optionValue, optionText] of options) {
     const option = document.createElement('option')
     option.value = optionValue

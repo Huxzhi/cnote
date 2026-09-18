@@ -1,10 +1,11 @@
 import type { CachedMetadata } from '../../metadata/metadataCache.ts'
+import { isOpenTask } from './taskStatus.ts'
 import {
   dateFromFilePrefix,
   normalizeDateKey,
 } from '../../metadata/fileDate.ts'
 
-export type TaskCompletionFilter = 'open' | 'completed' | 'all'
+export type TaskCompletionFilter = 'open' | 'completed' | 'all' | 'cancelled' | 'deferred' | 'migrated' | 'in-progress'
 export type TaskSort =
   | 'due'
   | 'due-desc'
@@ -31,6 +32,7 @@ export interface TaskRecord {
   path: string
   line: number
   text: string
+  sourceText?: string
   checked: boolean
   status: string | null
   heading: string | null
@@ -88,6 +90,7 @@ export function collectTasks(
           path: file.path,
           line: item.line,
           text: item.visual || item.text,
+          sourceText: item.text,
           checked: item.checked,
           status: item.status,
           heading: item.heading,
@@ -128,8 +131,12 @@ export function filterTasks(
 
   return tasks
     .filter((task) => {
-      if (filter.completion === 'open' && task.checked) return false
+      if (filter.completion === 'open' && !isOpenTask(task)) return false
       if (filter.completion === 'completed' && !task.checked) return false
+      if (filter.completion === 'cancelled' && task.status !== '-') return false
+      if (filter.completion === 'deferred' && task.status !== '>') return false
+      if (filter.completion === 'migrated' && task.status !== '<') return false
+      if (filter.completion === 'in-progress' && task.status !== '/') return false
       if (path && !normalize(task.path).includes(path)) return false
       if (query && !taskSearchText(task).includes(query)) return false
       const taskTags = task.tags.map(normalizeTag)

@@ -115,7 +115,8 @@ function parseProperty(value: unknown): TaskPropertyFilter | null {
 }
 
 function isCompletion(value: unknown): value is TaskCompletionFilter {
-  return value === 'open' || value === 'completed' || value === 'all'
+  return value === 'open' || value === 'completed' || value === 'all' ||
+    value === 'cancelled' || value === 'deferred' || value === 'migrated' || value === 'in-progress'
 }
 
 function isSort(value: unknown): value is TaskSort {

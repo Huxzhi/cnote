@@ -204,6 +204,12 @@
   text-decoration: line-through;
 }
 
+.task-view__task--cancelled .task-view__task-text {
+  text-decoration: line-through;
+  color: var(--color-text-muted);
+}
+.task-view__task--migrated .task-view__task-text { color: var(--color-text-muted); }
+
 .task-view__task-details {
   display: flex;
   flex-wrap: wrap;
