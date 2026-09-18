@@ -55,6 +55,11 @@ class BaseWidget extends WidgetType {
   toDOM(view: EditorView): HTMLElement {
     const wrapper = document.createElement('div')
     wrapper.className = 'cm-base-widget'
+    this.updateDOM(wrapper, view)
+    return wrapper
+  }
+
+  updateDOM(wrapper: HTMLElement, view: EditorView): boolean {
     renderBase(wrapper, {
       source: this.source,
       metadata: this.options.metadata,
@@ -80,7 +85,7 @@ class BaseWidget extends WidgetType {
         })
       },
     })
-    return wrapper
+    return true
   }
 
   ignoreEvent(): boolean {

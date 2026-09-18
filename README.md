@@ -573,3 +573,7 @@ pnpm test
 存储与同步改动还应重点覆盖：不同 `cacheKey` 的设备数据隔离、OPFS 重名、目录权限变化、首次同名冲突、本地/远程同时修改、非法远程路径、`.cnote` 优先下载以及 MetadataCache HEAD 发布顺序。
 
 Workspace 或插件改动应优先运行相邻测试，例如 `workspace.test.ts`、`fileTree.test.ts`、`embedExtension.test.ts`、`tableEditor.test.ts`、`recall.test.ts` 和 `plugins.test.ts`。涉及 View state 时同时验证刷新恢复、标签打开去重、嵌入销毁和 JSON 序列化；涉及 Markdown 保存时同时验证 frontmatter 格式化、MetadataCache 快速提交和 `Ctrl/Cmd+S`。
+
+### 编辑草稿与保存冲突
+
+Base 的 metadata 刷新只更新查询结果，保留可视化条件草稿、搜索内容和编辑焦点，独立文件与内嵌代码块均适用。文本文件发生保存冲突时，可通过「处理保存冲突」对照当前编辑和磁盘内容；「保存副本并重新加载」先写入唯一命名的冲突副本，再加载原文件。放弃编辑需勾选确认，且会再次检查磁盘版本，防止覆盖或丢弃对照后发生的新修改。

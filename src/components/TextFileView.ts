@@ -1,5 +1,6 @@
 import { Notice } from './Notice.ts'
 import { EditableFileView } from './FileView.ts'
+import { Modal } from './Modal.ts'
 import {
   VaultWriteConflictError,
   type VaultTextSnapshot,
@@ -19,6 +20,7 @@ export abstract class TextFileView extends EditableFileView {
   private externalConflict = false
   private externalCheckVersion = 0
   private writingFile = false
+  private conflictButton: HTMLButtonElement | null = null
 
   protected abstract getViewData(): string
   protected abstract setViewData(data: string, clear: boolean): void
@@ -130,6 +132,7 @@ export abstract class TextFileView extends EditableFileView {
       )
       this.baseContentHash = contentHash
       this.externalConflict = false
+      this.updateConflictAction()
       // 保存期间可能继续输入；仅在内容没有继续变化时标记为干净。
       if (version === this.changeVersion) {
         this.dirty = false
@@ -145,6 +148,7 @@ export abstract class TextFileView extends EditableFileView {
     } catch (error) {
       if (error instanceof VaultWriteConflictError) {
         this.externalConflict = true
+        this.updateConflictAction()
         this.notifySaveStateChanged()
         this.app.workspace.setStatusBar('right', '文件保存冲突')
         this.showSaveError(
@@ -168,6 +172,7 @@ export abstract class TextFileView extends EditableFileView {
     this.setViewData(snapshot.content, true)
     this.baseContentHash = snapshot.contentHash
     this.externalConflict = false
+    this.updateConflictAction()
     this.dirty = false
     this.notifySaveStateChanged()
     // The exact file contents and save baseline are usable immediately.
@@ -204,6 +209,7 @@ export abstract class TextFileView extends EditableFileView {
         return
       }
       this.externalConflict = true
+      this.updateConflictAction()
       this.notifySaveStateChanged()
       this.app.workspace.setStatusBar('right', '检测到文件外部修改')
       this.showSaveError(
@@ -219,6 +225,99 @@ export abstract class TextFileView extends EditableFileView {
     if (this.saveTimer === null) return
     clearTimeout(this.saveTimer)
     this.saveTimer = null
+  }
+
+  private updateConflictAction(): void {
+    if (!this.conflictButton && this.externalConflict) {
+      this.conflictButton = document.createElement('button')
+      this.conflictButton.className = 'file-conflict-action'
+      this.conflictButton.textContent = '处理保存冲突'
+      this.conflictButton.onclick = () => { void this.openConflictResolution() }
+      this.containerEl.prepend(this.conflictButton)
+    }
+    if (this.conflictButton) this.conflictButton.hidden = !this.externalConflict
+  }
+
+  private async openConflictResolution(): Promise<void> {
+    const file = this.file
+    if (!file) return
+    try {
+      const snapshot = await this.app.vault.readTextSnapshot(file)
+      if (this.file !== file) return
+      const local = this.getViewData()
+      const version = this.changeVersion
+      const modal = new Modal(this.containerEl.ownerDocument.body)
+      modal.contentEl.classList.add('file-conflict-dialog')
+      modal.contentEl.setAttribute('role', 'dialog')
+      modal.contentEl.setAttribute('aria-label', '处理保存冲突')
+      const title = document.createElement('h2')
+      title.textContent = '处理保存冲突'
+      const description = document.createElement('p')
+      description.textContent = `${file}：可以保留编辑副本，或确认放弃编辑并重新加载。原文件不会被覆盖。`
+      const columns = document.createElement('div')
+      columns.className = 'file-conflict-dialog__columns'
+      for (const [name, text] of [['当前编辑', local], ['磁盘版本', snapshot.content]]) {
+        const label = document.createElement('label')
+        label.textContent = name
+        const area = document.createElement('textarea')
+        area.readOnly = true; area.value = text; area.setAttribute('aria-label', name)
+        label.append(area); columns.append(label)
+      }
+      const confirmation = document.createElement('label')
+      const checkbox = document.createElement('input')
+      checkbox.type = 'checkbox'
+      confirmation.append(checkbox, '我确认放弃当前编辑，使用磁盘版本')
+      const error = document.createElement('p')
+      error.setAttribute('role', 'alert')
+      const actions = document.createElement('div')
+      actions.className = 'file-conflict-dialog__actions'
+      const unchanged = () => {
+        if (this.file !== file || this.changeVersion !== version || this.getViewData() !== local)
+          throw new Error('编辑内容已变化，请关闭后重新打开冲突处理。')
+      }
+      const action = (name: string, task: () => Promise<void>) => {
+        const button = document.createElement('button')
+        button.textContent = name
+        button.onclick = async () => {
+          const buttons = [...actions.querySelectorAll('button')]
+          buttons.forEach(button => { button.disabled = true })
+          try { await task() } catch (cause) {
+            error.textContent = cause instanceof Error ? cause.message : String(cause)
+          } finally { buttons.forEach(button => { button.disabled = false }); reload.disabled = !checkbox.checked }
+        }
+        actions.append(button)
+        return button
+      }
+      action('保存副本并重新加载', async () => {
+        unchanged()
+        const slash = file.lastIndexOf('/') + 1
+        const dot = file.indexOf('.', slash)
+        const split = dot < 0 ? file.length : dot
+        const copy = `${file.slice(0, split)}.conflict-${crypto.randomUUID()}${file.slice(split)}`
+        await this.app.vault.write(copy, local)
+        new Notice(`编辑副本已保存：${copy}`)
+        const latest = await this.app.vault.readTextSnapshot(file)
+        unchanged()
+        this.applyLoadedSnapshot(file, latest)
+        modal.close()
+      })
+      const reload = action('放弃编辑并重新加载', async () => {
+        if (!checkbox.checked) return
+        unchanged()
+        const latest = await this.app.vault.readTextSnapshot(file)
+        unchanged()
+        if (latest.contentHash !== snapshot.contentHash) throw new Error('磁盘版本已再次变化，请重新打开并核对内容。')
+        this.applyLoadedSnapshot(file, latest)
+        modal.close()
+      })
+      reload.disabled = true
+      checkbox.onchange = () => { reload.disabled = !checkbox.checked }
+      action('取消', async () => modal.close())
+      modal.contentEl.append(title, description, columns, confirmation, error, actions)
+      modal.open()
+    } catch (error) {
+      this.showSaveError(error instanceof Error ? error.message : String(error))
+    }
   }
 
   private showSaveError(message: string): void {

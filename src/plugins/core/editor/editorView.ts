@@ -160,7 +160,7 @@ export class MarkdownView extends TextFileView {
   }
 
   protected override beforeSave(file: string): void {
-    if (this.cm) applyManagedFrontmatter(this.cm, file)
+    if (this.cm?.state.field(frontmatterStateField, false)) applyManagedFrontmatter(this.cm, file)
   }
 
   protected override acceptLoadedContent(
@@ -179,7 +179,7 @@ export class MarkdownView extends TextFileView {
     content: string,
     expectedContentHash: string,
   ): Promise<string> {
-    if (!this.cm || this.cm.state.doc.toString() !== content)
+    if (!this.cm || !this.cm.state.field(frontmatterStateField, false) || this.cm.state.doc.toString() !== content)
       return super.writeFile(file, content, expectedContentHash)
     const parsed = parseFromState(this.cm.state)
     return this.app.metadataCache.writeEditorFile(file, content, {

@@ -22,10 +22,21 @@ export interface BaseRendererOptions {
   onSourceChange?: (source: string, viewName?: string) => void
 }
 
+const mountedBases = new WeakMap<HTMLElement, {
+  source: string; path?: string; editable: boolean; viewName?: string; refresh: () => void
+}>()
+
 export function renderBase(
   container: HTMLElement,
   options: BaseRendererOptions,
 ): void {
+  const mounted = mountedBases.get(container)
+  if (mounted && mounted.source === options.source && mounted.path === options.sourcePath &&
+    mounted.editable === Boolean(options.onSourceChange) && mounted.viewName === options.viewName) {
+    mounted.refresh()
+    return
+  }
+  mountedBases.delete(container)
   container.replaceChildren()
   container.classList.add('base-renderer')
   const parsed = parseBaseConfig(options.source)
@@ -150,6 +161,8 @@ export function renderBase(
     viewIndex = Number(viewSelect.value)
     const view = config.views[viewIndex]
     if (view) options.onViewChange?.(view.name)
+    const mounted = mountedBases.get(container)
+    if (mounted && view) mounted.viewName = view.name
     renderRows()
   })
   searchInput.addEventListener('input', () => {
@@ -157,6 +170,17 @@ export function renderBase(
     renderRows()
   })
   renderRows()
+  mountedBases.set(container, {
+    source: options.source, path: options.sourcePath,
+    editable: Boolean(options.onSourceChange), viewName: options.viewName,
+    refresh: () => {
+      const top = body.scrollTop
+      const left = body.scrollLeft
+      renderRows()
+      body.scrollTop = top
+      body.scrollLeft = left
+    },
+  })
 }
 
 function createList(

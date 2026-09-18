@@ -33,6 +33,13 @@ try {
   await page.getByRole('button', { name: '过滤条件', exact: true }).click()
   await page.getByRole('button', { name: '添加条件', exact: true }).click()
   await page.getByRole('textbox', { name: '条件值', exact: true }).fill('book')
+  await page.evaluate(() => {
+    window.draftInput = document.querySelector('[aria-label="条件值"]')
+    window.cnoteApp.metadataCache.trigger('changed', 'background.md')
+    window.cnoteApp.metadataCache.trigger('resolved')
+  })
+  assert.equal(await page.evaluate(() => document.querySelector('[aria-label="条件值"]') === window.draftInput), true)
+  assert.equal(await page.getByLabel('条件值', { exact: true }).inputValue(), 'book')
   await page.getByRole('button', { name: '添加条件组', exact: true }).click()
   await page.getByRole('textbox', { name: '条件值', exact: true }).last().fill('project')
   await page.getByRole('combobox', { name: '过滤范围' }).selectOption('0')
@@ -70,6 +77,13 @@ try {
   await page.getByRole('button', { name: '过滤条件', exact: true }).click()
   await page.getByRole('button', { name: '添加条件', exact: true }).click()
   await page.getByRole('textbox', { name: '条件值', exact: true }).fill('embedded')
+  await page.evaluate(() => {
+    window.draftInput = document.querySelector('[aria-label="条件值"]')
+    window.cnoteApp.metadataCache.trigger('changed', 'background.md')
+    window.cnoteApp.metadataCache.trigger('resolved')
+  })
+  await page.waitForTimeout(150)
+  assert.equal(await page.evaluate(() => document.querySelector('[aria-label="条件值"]') === window.draftInput), true)
   await page.getByRole('button', { name: '应用过滤' }).click()
   await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf.getView().cm.state.doc.toString().includes('embedded'))
   await page.evaluate(() => window.cnoteApp.workspace.activeLeaf.getView().cm.focus())
@@ -80,6 +94,34 @@ try {
     view.setState({ ...view.getState(), mode: 'view' })
   })
   assert.equal(await page.getByRole('button', { name: '过滤条件', exact: true }).count(), 0)
+  await page.evaluate(async () => {
+    const app = window.cnoteApp
+    await app.vault.write('conflict.md', 'Original')
+    const leaf = await app.workspace.openFile('conflict.md')
+    const view = leaf.getView()
+    view.setState({...view.getState(), mode:'edit'})
+  })
+  await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf.getView().cm?.state.doc.toString() === 'Original')
+  await page.evaluate(async () => {
+    const app = window.cnoteApp
+    const view = app.workspace.activeLeaf.getView()
+    view.cm.dispatch({changes:{from:0,to:view.cm.state.doc.length,insert:'Local edit'}})
+    await app.vault.write('conflict.md', 'Remote edit')
+    await view.save()
+  })
+  await page.getByRole('button', {name:'处理保存冲突',exact:true}).click()
+  assert.match(await page.getByLabel('当前编辑', {exact:true}).inputValue(), /Local edit/)
+  assert.equal(await page.getByLabel('磁盘版本', {exact:true}).inputValue(), 'Remote edit')
+  assert.equal(await page.getByRole('button', {name:'放弃编辑并重新加载',exact:true}).isDisabled(), true)
+  await page.getByRole('button', {name:'保存副本并重新加载',exact:true}).click()
+  await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf.getView().cm.state.doc.toString() === 'Remote edit')
+  const saved = await page.evaluate(async () => {
+    const app = window.cnoteApp
+    const copy = app.vault.getFiles().find(file => file.path.startsWith('conflict.conflict-'))
+    return {original: await app.vault.read('conflict.md'), copy: copy && await app.vault.read(copy.path)}
+  })
+  assert.equal(saved.original, 'Remote edit')
+  assert.match(saved.copy, /Local edit/)
   assert.deepEqual(errors, [])
   console.log('PASS: global/view nested filters, apply/save, cancel, embedded editing and undo')
 } finally { await browser?.close(); await server.close() }
