@@ -1,15 +1,45 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <title>cnote</title>
+  <title>cnote — Liquid Glass</title>
   <defs>
-    <linearGradient id="cover" x1="8" y1="4" x2="56" y2="64" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#8B7CF8"/>
-      <stop offset="1" stop-color="#5746C5"/>
+    <linearGradient id="cover" x1="7" y1="2" x2="56" y2="64" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#A49DFF"/><stop offset=".46" stop-color="#7360DC"/><stop offset="1" stop-color="#352776"/>
     </linearGradient>
+    <radialGradient id="light" cx="0" cy="0" r="1" gradientTransform="translate(8 8) rotate(42) scale(57 40)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E7F9FF" stop-opacity=".78"/><stop offset="1" stop-color="#D8CEFF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="refraction" cx="0" cy="0" r="1" gradientTransform="translate(53 53) rotate(-136) scale(49 24)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#A6E6FF" stop-opacity=".85"/><stop offset=".48" stop-color="#AE9EFF" stop-opacity=".4"/><stop offset="1" stop-color="#A89CFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass" x1="18" y1="12" x2="47" y2="55" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF" stop-opacity=".64"/><stop offset=".44" stop-color="#F0F1FF" stop-opacity=".15"/><stop offset="1" stop-color="#DBE9FF" stop-opacity=".36"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="17" y1="11" x2="46" y2="54" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF" stop-opacity=".96"/><stop offset=".44" stop-color="#FFF" stop-opacity=".22"/><stop offset="1" stop-color="#E0F6FF" stop-opacity=".85"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="36" y1="11" x2="43" y2="27" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF" stop-opacity=".85"/><stop offset="1" stop-color="#CDD4FF" stop-opacity=".25"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="24" y1="27" x2="38" y2="47" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF"/><stop offset="1" stop-color="#E3EDFF"/>
+    </linearGradient>
+    <filter id="shadow" x="0" y="0" width="64" height="64" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="3" stdDeviation="2.5" flood-color="#28174E" flood-opacity=".32"/>
+    </filter>
+    <filter id="etch" x="12" y="20" width="34" height="34" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="1" stdDeviation=".65" flood-color="#332267" flood-opacity=".4"/>
+    </filter>
   </defs>
-  <rect width="64" height="64" rx="15" fill="url(#cover)"/>
-  <path d="M20 11h16l13 13v24a5 5 0 0 1-5 5H20a5 5 0 0 1-5-5V16a5 5 0 0 1 5-5Z" fill="#FAF9FF"/>
-  <path d="M36 11v9a4 4 0 0 0 4 4h9L36 11Z" fill="#D6CFFF"/>
-  <path d="M37 30a10 10 0 1 0 0 14" stroke="#6855D4" stroke-width="4.5" stroke-linecap="round"/>
-  <circle cx="37" cy="30" r="3.3" fill="#6855D4"/>
-  <circle cx="37" cy="44" r="3.3" fill="#6855D4"/>
+  <rect x=".5" y=".5" width="63" height="63" rx="15" fill="url(#cover)"/>
+  <rect x=".5" y=".5" width="63" height="63" rx="15" fill="url(#light)"/>
+  <rect x=".5" y=".5" width="63" height="63" rx="15" fill="url(#refraction)"/>
+  <rect x="1" y="1" width="62" height="62" rx="14.5" stroke="url(#edge)" stroke-opacity=".65"/>
+  <path d="M20 11h16l13 13v24a5 5 0 0 1-5 5H20a5 5 0 0 1-5-5V16a5 5 0 0 1 5-5Z" fill="url(#glass)" stroke="url(#edge)" stroke-width="1.1" filter="url(#shadow)"/>
+  <path d="M36 11v9a4 4 0 0 0 4 4h9L36 11Z" fill="url(#fold)"/>
+  <path d="M36 12v8a4 4 0 0 0 4 4h8" stroke="#FFF" stroke-opacity=".6" stroke-width=".8"/>
+  <path d="M19 47v1a2 2 0 0 0 2 2h22" stroke="#D6F5FF" stroke-opacity=".45" stroke-linecap="round"/>
+  <g filter="url(#etch)">
+    <path d="M37 30a10 10 0 1 0 0 14" stroke="url(#ink)" stroke-width="4.5" stroke-linecap="round"/>
+    <circle cx="37" cy="30" r="3.3" fill="url(#ink)"/>
+    <circle cx="37" cy="44" r="3.3" fill="url(#ink)"/>
+  </g>
 </svg>

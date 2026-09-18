@@ -1,6 +1,6 @@
 # Cnote
 
-项目图标采用紫色圆角底、折角笔记和带连接点的字母 C。矢量源文件为 `public/favicon.svg`，同时提供 32px 浏览器图标及 180px Apple Touch 图标。
+项目图标采用液态玻璃风格：紫色渐变圆角底、半透明折角笔记、边缘高光和带连接点的白色字母 C。矢量源文件为 `public/favicon.svg`，同时提供 32px 浏览器图标及 180px Apple Touch 图标。
 
 Cnote 是一个运行在浏览器中的 Vault 笔记应用。文件可以来自用户授权的本地文件夹，也可以位于浏览器的 OPFS。`main.ts` 先取得一个 `VaultAdapter`，再为它创建一个 `App`；`App.start()` 在内部创建唯一的 `Vault`、MetadataCache、Workspace、命令、设置和插件运行环境。
 
