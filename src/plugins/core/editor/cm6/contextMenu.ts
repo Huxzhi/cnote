@@ -102,11 +102,12 @@ export function createMarkdownEditorContextMenu(
   return EditorView.domEventHandlers({
     contextmenu(event, view) {
       const target = event.target as Element | null
-      if (target?.closest('input, textarea, select')) return false
+      const taskCheckbox = target?.closest('input.cm-task-checkbox')
+      if (!taskCheckbox && target?.closest('input, textarea, select')) return false
       const nestedEditor = target?.closest<HTMLElement>('[contenteditable="true"]')
       if (nestedEditor && !nestedEditor.classList.contains('cm-content'))
         return false
-      const position = view.posAtCoords({
+      const position = taskCheckbox ? view.posAtDOM(taskCheckbox) : view.posAtCoords({
         x: event.clientX,
         y: event.clientY,
       }) ?? view.state.selection.main.head

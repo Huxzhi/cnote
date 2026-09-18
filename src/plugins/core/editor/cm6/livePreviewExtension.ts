@@ -85,6 +85,11 @@ class CheckboxWidget extends WidgetType {
     )
   }
 
+  ignoreEvent(event: Event): boolean {
+    // Let the editor's shared context menu handle right-clicks on the widget.
+    return event.type !== 'contextmenu'
+  }
+
   toDOM(view: EditorView) {
     const el = document.createElement('input')
     el.type = 'checkbox'
@@ -95,6 +100,7 @@ class CheckboxWidget extends WidgetType {
       return el
     }
     el.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return
       e.preventDefault()
       // Derive the marker position live from the DOM. A stored position goes
       // stale: CheckboxWidget.eq() compares only `checked`, so CM6 reuses this
