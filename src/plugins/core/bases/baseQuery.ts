@@ -5,6 +5,7 @@ import type {
   MetadataCache,
 } from '../../../metadata/metadataCache.ts'
 import { dirname } from '../../../vault/adapters/VaultAdapter.ts'
+import { compileBaseExpression, type Expression } from './baseExpression.ts'
 
 export type BaseFilter =
   | string
@@ -60,6 +61,7 @@ export interface BaseRow {
   }
   note: Record<string, unknown>
   formula: Record<string, unknown>
+  context?: BaseRow
 }
 
 export interface BaseQueryResult {
@@ -145,12 +147,19 @@ export function queryBase(
   metadata: MetadataCache,
   viewIndex = 0,
   search = '',
+  sourcePath?: string,
 ): BaseQueryResult {
   const view = config.views[viewIndex] ?? config.views[0] ?? DEFAULT_VIEW
   try {
+    validateFilter(config.filters)
+    validateFilter(view.filters)
+    for (const [name, expression] of Object.entries(config.formulas)) {
+      try { compileBaseExpression(expression) } catch (error) { throw new Error(`公式 ${name}：${error instanceof Error ? error.message : error}`) }
+    }
     let rows = baseRows(metadata)
-    if (Object.keys(config.formulas).length) rows = rows.map(base => {
-      const row = { ...base, formula: {} }
+    const context = rows.find(row => row.file.path === sourcePath)
+    if (sourcePath || Object.keys(config.formulas).length) rows = rows.map(base => {
+      const row = { ...base, formula: {}, context }
       installFormulas(row, config.formulas)
       return row
     })
@@ -203,6 +212,7 @@ export function queryBase(
 
 export function getBaseProperty(row: BaseRow, property: string): unknown {
   const key = property.trim()
+  if (key.includes('[') || key.startsWith('this.')) return evaluateExpression(key, row)
   if (key === 'file') return row.file
   if (key === 'note') return row.note
   if (key === 'formula') return row.formula
@@ -284,8 +294,10 @@ function parseSort(value: unknown): BaseSort | undefined {
 }
 
 function parseFilter(value: unknown): BaseFilter | undefined {
-  if (typeof value === 'string') return value
-  if (!isRecord(value)) return undefined
+  if (value === undefined) return undefined
+  if (typeof value === 'string' && value.trim()) return value
+  if (!isRecord(value)) throw new Error('filters 必须是非空表达式或 and / or / not 条件组')
+  if (Object.keys(value).length !== 1) throw new Error('每个过滤条件组只能包含 and、or、not 中的一项')
   for (const operator of ['and', 'or', 'not'] as const) {
     const children = value[operator]
     if (!Array.isArray(children)) continue
@@ -296,7 +308,7 @@ function parseFilter(value: unknown): BaseFilter | undefined {
       }),
     } as BaseFilter
   }
-  return undefined
+  throw new Error('过滤条件组必须使用 and、or 或 not 列表')
 }
 
 function createRow(
@@ -365,214 +377,117 @@ function evaluateFilter(
   return !filter.not.some((child) => evaluateFilter(child, row))
 }
 
-function evaluateExpression(expression: string, row: BaseRow): unknown {
-  const source = stripOuterParentheses(expression.trim())
-  const orParts = splitTopLevel(source, '||')
-  if (orParts.length > 1)
-    return orParts.some((part) => Boolean(evaluateExpression(part, row)))
-  const andParts = splitTopLevel(source, '&&')
-  if (andParts.length > 1)
-    return andParts.every((part) => Boolean(evaluateExpression(part, row)))
-  if (source.startsWith('!'))
-    return !Boolean(evaluateExpression(source.slice(1), row))
-
-  const comparison = findTopLevelOperator(source, [
-    '==',
-    '!=',
-    '>=',
-    '<=',
-    '>',
-    '<',
-  ])
-  if (comparison) {
-    const left = evaluateValue(source.slice(0, comparison.index), row)
-    const right = evaluateValue(
-      source.slice(comparison.index + comparison.operator.length),
-      row,
-    )
-    return compareValues(left, right, comparison.operator)
-  }
-  return evaluateValue(source, row)
-}
-
-function evaluateValue(source: string, row: BaseRow): unknown {
-  const value = stripOuterParentheses(source.trim())
-  if (
-    (value.startsWith('"') && value.endsWith('"')) ||
-    (value.startsWith("'") && value.endsWith("'"))
-  ) return unquote(value)
-  if (value === 'true') return true
-  if (value === 'false') return false
-  if (value === 'null') return null
-  if (/^-?\d+(?:\.\d+)?$/.test(value)) return Number(value)
-  if (value === 'now()') return Date.now()
-  if (value === 'today()') {
-    const date = new Date()
-    date.setHours(0, 0, 0, 0)
-    return date.getTime()
-  }
-
-  const arithmetic = findTopLevelArithmetic(value)
-  if (arithmetic) {
-    const left = evaluateValue(value.slice(0, arithmetic.index), row)
-    const right = evaluateValue(value.slice(arithmetic.index + 1), row)
-    return applyArithmetic(left, right, arithmetic.operator)
-  }
-
-  const call = parseCall(value)
-  if (call) {
-    const target = getBaseProperty(row, call.target)
-    const args = splitArguments(call.arguments).map((argument) =>
-      evaluateValue(argument, row),
-    )
-    switch (call.method) {
-      case 'hasTag': {
-        const tag = normalizeTag(String(args[0] ?? ''))
-        return row.file.tags.includes(tag)
-      }
-      case 'inFolder': {
-        const folder = String(args[0] ?? '').replace(/\/+$/, '')
-        return (
-          row.file.folder === folder ||
-          row.file.folder.startsWith(`${folder}/`)
-        )
-      }
-      case 'hasLink':
-        return row.file.links.includes(String(args[0] ?? ''))
-      case 'contains':
-        return Array.isArray(target)
-          ? target.some((item) => equalValues(item, args[0]))
-          : String(target ?? '').includes(String(args[0] ?? ''))
-      case 'containsAny':
-        return Array.isArray(target) &&
-          args.some((argument) =>
-            target.some((item) => equalValues(item, argument)),
-          )
-      case 'startsWith':
-        return String(target ?? '').startsWith(String(args[0] ?? ''))
-      case 'endsWith':
-        return String(target ?? '').endsWith(String(args[0] ?? ''))
-      case 'isEmpty':
-        return (
-          target === null ||
-          target === undefined ||
-          target === '' ||
-          (Array.isArray(target) && target.length === 0)
-        )
-      default:
-        throw new Error(`暂不支持 Base 函数: ${call.method}`)
-    }
-  }
-  return getBaseProperty(row, value)
-}
-
-function parseCall(
-  value: string,
-): { target: string; method: string; arguments: string } | null {
-  const match = /^(.+)\.([A-Za-z]\w*)\((.*)\)$/.exec(value)
-  if (!match) return null
-  return { target: match[1].trim(), method: match[2], arguments: match[3] }
-}
-
-function splitArguments(value: string): string[] {
-  if (!value.trim()) return []
-  return splitTopLevel(value, ',')
-}
-
-function splitTopLevel(value: string, separator: string): string[] {
-  const parts: string[] = []
-  let quote = ''
-  let depth = 0
-  let start = 0
-  for (let index = 0; index <= value.length - separator.length; index++) {
-    const char = value[index]
-    if (quote) {
-      if (char === quote && value[index - 1] !== '\\') quote = ''
-      continue
-    }
-    if (char === '"' || char === "'") {
-      quote = char
-      continue
-    }
-    if (char === '(' || char === '[') depth++
-    else if (char === ')' || char === ']') depth--
-    if (depth === 0 && value.startsWith(separator, index)) {
-      parts.push(value.slice(start, index).trim())
-      start = index + separator.length
-      index += separator.length - 1
-    }
-  }
-  if (parts.length === 0) return [value]
-  parts.push(value.slice(start).trim())
-  return parts
-}
-
-function findTopLevelOperator(
-  value: string,
-  operators: string[],
-): { index: number; operator: string } | null {
-  let quote = ''
-  let depth = 0
-  for (let index = 0; index < value.length; index++) {
-    const char = value[index]
-    if (quote) {
-      if (char === quote && value[index - 1] !== '\\') quote = ''
-      continue
-    }
-    if (char === '"' || char === "'") {
-      quote = char
-      continue
-    }
-    if (char === '(' || char === '[') depth++
-    else if (char === ')' || char === ']') depth--
-    if (depth !== 0) continue
-    const operator = operators.find((candidate) =>
-      value.startsWith(candidate, index),
-    )
-    if (operator) return { index, operator }
-  }
-  return null
-}
-
-function stripOuterParentheses(value: string): string {
-  let result = value
-  while (
-    result.startsWith('(') &&
-    result.endsWith(')') &&
-    matchingClosingParenthesis(result, 0) === result.length - 1
-  ) result = result.slice(1, -1).trim()
-  return result
-}
-
-function matchingClosingParenthesis(value: string, start: number): number {
-  let depth = 0
-  let quote = ''
-  for (let index = start; index < value.length; index++) {
-    const char = value[index]
-    if (quote) {
-      if (char === quote && value[index - 1] !== '\\') quote = ''
-      continue
-    }
-    if (char === '"' || char === "'") quote = char
-    else if (char === '(') depth++
-    else if (char === ')' && --depth === 0) return index
-  }
-  return -1
-}
-
-function unquote(value: string): string {
-  const inner = value.slice(1, -1)
-  return inner.replace(/\\(["'\\])/g, '$1')
-}
-
 function compareValues(left: unknown, right: unknown, operator: string): boolean {
   if (operator === '==') return equalValues(left, right)
   if (operator === '!=') return !equalValues(left, right)
+  if (left == null || right == null || left === '' || right === '') return false
   const comparison = compareBaseValues(left, right)
   if (operator === '>') return comparison > 0
   if (operator === '<') return comparison < 0
   if (operator === '>=') return comparison >= 0
   return comparison <= 0
+}
+
+function validateFilter(filter: BaseFilter | undefined): void {
+  if (filter === undefined) return
+  if (typeof filter === 'string') {
+    try { compileBaseExpression(filter) }
+    catch (error) { throw new Error(`过滤条件 ${filter}：${error instanceof Error ? error.message : error}`) }
+  } else Object.values(filter)[0].forEach(validateFilter)
+}
+
+function evaluateExpression(source: string, row: BaseRow): unknown {
+  try { return evaluateNode(compileBaseExpression(source), row) }
+  catch (error) { throw new Error(`${source}：${error instanceof Error ? error.message : error}`) }
+}
+
+function evaluateNode(node: Expression, row: BaseRow): unknown {
+  const evaluate = (value: Expression) => evaluateNode(value, row)
+  switch (node.kind) {
+    case 'literal': return node.value
+    case 'name':
+      if (node.name === 'file') return row.file
+      if (node.name === 'note') return row.note
+      if (node.name === 'formula') return row.formula
+      if (node.name === 'this') {
+        if (!row.context) throw new Error('当前 Base 缺少 this 上下文文件')
+        return { ...row.context.note, file: row.context.file, note: row.context.note }
+      }
+      return Object.hasOwn(row.note, node.name) ? row.note[node.name] : undefined
+    case 'member': {
+      const target = evaluate(node.target)
+      const key = String(evaluate(node.key))
+      if (target === row.file && !Object.hasOwn(row.file, key)) throw new Error(`不支持的文件属性：file.${key}`)
+      if (Array.isArray(target) && key === 'length') return target.length
+      return target !== null && typeof target === 'object' && Object.hasOwn(target, key)
+        ? (target as Record<string, unknown>)[key] : undefined
+    }
+    case 'unary': {
+      const value = evaluate(node.value)
+      if (node.op === '!') return !value
+      if (typeof value !== 'number') throw new Error('正负号只支持数字')
+      return node.op === '-' ? -value : value
+    }
+    case 'binary': {
+      const left = evaluate(node.left)
+      if (node.op === '&&') return Boolean(left) && Boolean(evaluate(node.right))
+      if (node.op === '||') return Boolean(left) || Boolean(evaluate(node.right))
+      const right = evaluate(node.right)
+      if (['==', '!=', '>', '<', '>=', '<='].includes(node.op)) return compareValues(left, right, node.op)
+      if (node.op === '+' || node.op === '-') return applyArithmetic(left, right, node.op)
+      if (typeof left !== 'number' || typeof right !== 'number') throw new Error('乘除和取余只支持数字')
+      if (right === 0 && node.op !== '*') throw new Error('不能除以零')
+      return node.op === '*' ? left * right : node.op === '/' ? left / right : left % right
+    }
+    case 'call': {
+      if (node.target.kind === 'name') {
+        const name = node.target.name
+        if (name === 'if') {
+          if (node.args.length !== 3) throw new Error('if() 需要三个参数')
+          return evaluate(node.args[evaluate(node.args[0]) ? 1 : 2])
+        }
+        const args = node.args.map(evaluate)
+        if (name === 'now') return Date.now()
+        if (name === 'today') { const date = new Date(); date.setHours(0, 0, 0, 0); return date.getTime() }
+        if (name === 'list') return args
+        if (name === 'date') {
+          const date = comparableDate(args[0])
+          if (date === null) throw new Error('date() 需要有效日期')
+          return date
+        }
+      }
+      if (node.target.kind !== 'member') throw new Error('不支持的函数')
+      const target = evaluate(node.target.target)
+      const method = String(evaluate(node.target.key))
+      const args = node.args.map(evaluate)
+      switch (method) {
+        case 'hasTag':
+        case 'inFolder':
+        case 'hasLink': {
+          if (target !== row.file && target !== row.context?.file) throw new Error(`${method}() 只能用于 file`)
+          const file = target as BaseRow['file']
+          if (method === 'hasTag') return file.tags.includes(normalizeTag(String(args[0] ?? '')))
+          if (method === 'hasLink') return file.links.includes(String(args[0] ?? ''))
+          const folder = String(args[0] ?? '').replace(/\/+$/, '')
+          return file.folder === folder || file.folder.startsWith(`${folder}/`)
+        }
+        case 'contains': return Array.isArray(target) ? target.some(item => equalValues(item, args[0])) : String(target ?? '').includes(String(args[0] ?? ''))
+        case 'containsAny': return Array.isArray(target) && args.some(arg => target.some(item => equalValues(item, arg)))
+        case 'startsWith': return String(target ?? '').startsWith(String(args[0] ?? ''))
+        case 'endsWith': return String(target ?? '').endsWith(String(args[0] ?? ''))
+        case 'isEmpty': return target == null || target === '' || (Array.isArray(target) && target.length === 0)
+        case 'lower': return String(target ?? '').toLowerCase()
+        case 'upper': return String(target ?? '').toUpperCase()
+        case 'toString': return displayBaseValue(target)
+        case 'date': {
+          const stamp = comparableDate(target)
+          if (stamp === null) throw new Error('date() 需要有效日期')
+          const date = new Date(stamp); date.setHours(0, 0, 0, 0); return date.getTime()
+        }
+      }
+      throw new Error(`暂不支持 Base 函数：${method}`)
+    }
+  }
 }
 
 function equalValues(left: unknown, right: unknown): boolean {
@@ -608,31 +523,6 @@ function compareBaseValues(left: unknown, right: unknown): number {
   const rightDate = comparableDate(right)
   if (leftDate !== null && rightDate !== null) return leftDate - rightDate
   return nameCollator.compare(displayBaseValue(left), displayBaseValue(right))
-}
-
-function findTopLevelArithmetic(
-  value: string,
-): { index: number; operator: '+' | '-' } | null {
-  let quote = ''
-  let depth = 0
-  for (let index = value.length - 1; index > 0; index--) {
-    const char = value[index]
-    if (quote) {
-      if (char === quote && value[index - 1] !== '\\') quote = ''
-      continue
-    }
-    if (char === '"' || char === "'") {
-      quote = char
-      continue
-    }
-    if (char === ')' || char === ']') depth++
-    else if (char === '(' || char === '[') depth--
-    if (depth !== 0 || (char !== '+' && char !== '-')) continue
-    const previous = value[index - 1]
-    if (previous === 'e' || previous === 'E') continue
-    return { index, operator: char }
-  }
-  return null
 }
 
 function applyArithmetic(

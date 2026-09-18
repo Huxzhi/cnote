@@ -125,7 +125,7 @@ export function renderBase(
           const source = writeBaseFilters(options.source, global, local, viewIndex)
           const parsed = parseBaseConfig(source)
           if (!parsed.config) throw new Error(parsed.error ?? '过滤条件无效')
-          const result = queryBase(parsed.config, options.metadata, viewIndex)
+          const result = queryBase(parsed.config, options.metadata, viewIndex, '', options.sourcePath)
           if (result.error) throw new Error(result.error)
           options.onSourceChange!(source, config.views[viewIndex].name)
         },
@@ -140,7 +140,7 @@ export function renderBase(
 
   const renderRows = () => {
     body.replaceChildren()
-    const result = queryBase(config, options.metadata, viewIndex, search)
+    const result = queryBase(config, options.metadata, viewIndex, search, options.sourcePath)
     countEl.textContent =
       result.rows.length === result.total
         ? `${result.total} 条结果`
