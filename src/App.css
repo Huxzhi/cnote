@@ -1522,6 +1522,48 @@ button.calendar-view__day-item:hover {
   overflow: auto;
 }
 
+.base-filter-editor {
+  padding: 12px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.base-filter-editor p {
+  color: var(--color-text-muted);
+  margin: 8px 0;
+}
+
+.base-filter-editor__node {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px;
+  margin: 6px 0;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  min-width: 0;
+}
+
+.base-filter-editor__node > .base-filter-editor__node { flex-basis: 100%; }
+.base-filter-editor input { width: 140px; min-width: 0; flex: 1; }
+.base-filter-editor input[aria-label="过滤表达式"] { min-width: 180px; }
+.base-filter-editor input,
+.base-filter-editor select,
+.base-filter-editor button,
+.base-renderer__toolbar > button {
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  padding: 5px 8px;
+  max-width: 100%;
+}
+.base-filter-editor button,
+.base-renderer__toolbar > button { cursor: pointer; }
+.base-filter-editor__actions { display: flex; gap: 8px; margin-top: 10px; }
+.base-filter-editor [hidden] { display: none; }
+
 .base-renderer__message {
   padding: 18px;
   color: var(--color-text-muted);

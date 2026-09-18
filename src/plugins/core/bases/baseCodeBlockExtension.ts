@@ -45,7 +45,7 @@ class BaseWidget extends WidgetType {
     )
   }
 
-  toDOM(): HTMLElement {
+  toDOM(view: EditorView): HTMLElement {
     const wrapper = document.createElement('div')
     wrapper.className = 'cm-base-widget'
     renderBase(wrapper, {
@@ -53,12 +53,25 @@ class BaseWidget extends WidgetType {
       metadata: this.options.metadata,
       openFile: this.options.openFile,
       sourcePath: this.options.sourcePath(),
+      onSourceChange: this.options.previewOnly || view.state.readOnly ? undefined : (source) => {
+        if (view.state.readOnly) return
+        const position = view.posAtDOM(wrapper)
+        let range: { from: number; to: number } | undefined
+        syntaxTree(view.state).iterate({ enter: node => {
+          if (node.name !== 'FencedCode' || position < node.from || position > node.to) return
+          const from = view.state.doc.lineAt(node.from).to + 1
+          const to = view.state.doc.lineAt(node.to).from
+          if (view.state.doc.sliceString(from, to) === this.source) range = { from, to }
+        } })
+        if (!range) throw new Error('代码块已变化，请重新打开过滤条件')
+        view.dispatch({ changes: { ...range, insert: source.endsWith('\n') ? source : `${source}\n` }, userEvent: 'input' })
+      },
     })
     return wrapper
   }
 
   ignoreEvent(): boolean {
-    return false
+    return true
   }
 }
 

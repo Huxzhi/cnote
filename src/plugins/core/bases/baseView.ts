@@ -87,6 +87,7 @@ export class BaseView extends TextFileView {
 
   protected override onViewStateChanged(): void {
     this.updateSourceVisibility()
+    this.render()
   }
 
   private render(): void {
@@ -99,6 +100,12 @@ export class BaseView extends TextFileView {
       },
       sourcePath: this.file,
       viewName: this.viewName,
+      onSourceChange: this.getMode() === 'view' ? undefined : (source) => {
+        this.source = source
+        this.sourceEl.value = source
+        this.requestSave()
+        this.render()
+      },
       onViewChange: (name) => {
         this.viewName = name
         this.persistViewState()

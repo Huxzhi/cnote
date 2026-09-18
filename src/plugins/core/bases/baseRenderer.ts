@@ -1,4 +1,5 @@
 import type { MetadataCache } from '../../../metadata/metadataCache.ts'
+import { createBaseFilterEditor, writeBaseFilters } from './baseFilterEditor.ts'
 import {
   displayBaseValue,
   displayPropertyName,
@@ -17,6 +18,7 @@ export interface BaseRendererOptions {
   sourcePath?: string
   viewName?: string
   onViewChange?: (name: string) => void
+  onSourceChange?: (source: string) => void
 }
 
 export function renderBase(
@@ -63,6 +65,45 @@ export function renderBase(
   const body = document.createElement('div')
   body.className = 'base-renderer__body'
   container.append(toolbar, body)
+
+  if (options.onSourceChange) {
+    const filterButton = document.createElement('button')
+    filterButton.type = 'button'
+    filterButton.textContent = '过滤条件'
+    filterButton.setAttribute('aria-expanded', 'false')
+    toolbar.insertBefore(filterButton, searchInput)
+    let editor: HTMLElement | undefined
+    const close = () => {
+      editor?.remove(); editor = undefined
+      filterButton.setAttribute('aria-expanded', 'false')
+      viewSelect.disabled = false
+    }
+    filterButton.onclick = () => {
+      if (editor) { close(); return }
+      const properties = new Set(['file.name', 'file.ext', 'file.folder', 'file.path', 'file.tags', 'file.mtime', 'file.size', 'file', 'note.type'])
+      for (const file of options.metadata.getFiles()) {
+        for (const key of Object.keys(options.metadata.get(file.path)?.frontmatter ?? {})) properties.add(`note.${key}`)
+      }
+      editor = createBaseFilterEditor({
+        global: config.filters,
+        local: config.views[viewIndex]?.filters,
+        properties: [...properties],
+        apply: (global, local) => {
+          const source = writeBaseFilters(options.source, global, local, viewIndex)
+          const parsed = parseBaseConfig(source)
+          if (!parsed.config) throw new Error(parsed.error ?? '过滤条件无效')
+          const result = queryBase(parsed.config, options.metadata, viewIndex)
+          if (result.error) throw new Error(result.error)
+          options.onViewChange?.(config.views[viewIndex].name)
+          options.onSourceChange!(source)
+        },
+        cancel: close,
+      })
+      viewSelect.disabled = true
+      filterButton.setAttribute('aria-expanded', 'true')
+      container.insertBefore(editor, body)
+    }
+  }
 
   const renderRows = () => {
     body.replaceChildren()
