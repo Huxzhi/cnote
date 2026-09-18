@@ -1,5 +1,6 @@
 import type { MetadataCache } from '../../../metadata/metadataCache.ts'
 import { createBaseFilterEditor, writeBaseFilters } from './baseFilterEditor.ts'
+import { appendBaseView, createBaseViewEditor } from './baseViewEditor.ts'
 import {
   displayBaseValue,
   displayPropertyName,
@@ -18,7 +19,7 @@ export interface BaseRendererOptions {
   sourcePath?: string
   viewName?: string
   onViewChange?: (name: string) => void
-  onSourceChange?: (source: string) => void
+  onSourceChange?: (source: string, viewName?: string) => void
 }
 
 export function renderBase(
@@ -72,11 +73,29 @@ export function renderBase(
     filterButton.textContent = '过滤条件'
     filterButton.setAttribute('aria-expanded', 'false')
     toolbar.insertBefore(filterButton, searchInput)
+    const addButton = document.createElement('button')
+    addButton.type = 'button'
+    addButton.textContent = '添加视图'
+    addButton.setAttribute('aria-expanded', 'false')
+    toolbar.insertBefore(addButton, filterButton)
     let editor: HTMLElement | undefined
     const close = () => {
       editor?.remove(); editor = undefined
       filterButton.setAttribute('aria-expanded', 'false')
+      addButton.setAttribute('aria-expanded', 'false')
+      addButton.disabled = filterButton.disabled = false
       viewSelect.disabled = false
+    }
+    addButton.onclick = () => {
+      if (editor) { close(); return }
+      editor = createBaseViewEditor(config.views.map(view => view.name), (name, type) => {
+        const source = appendBaseView(options.source, name, type)
+        options.onSourceChange!(source, name.trim())
+      }, close)
+      viewSelect.disabled = filterButton.disabled = true
+      addButton.setAttribute('aria-expanded', 'true')
+      container.insertBefore(editor, body)
+      editor.querySelector('input')?.focus()
     }
     filterButton.onclick = () => {
       if (editor) { close(); return }
@@ -94,12 +113,12 @@ export function renderBase(
           if (!parsed.config) throw new Error(parsed.error ?? '过滤条件无效')
           const result = queryBase(parsed.config, options.metadata, viewIndex)
           if (result.error) throw new Error(result.error)
-          options.onViewChange?.(config.views[viewIndex].name)
-          options.onSourceChange!(source)
+          options.onSourceChange!(source, config.views[viewIndex].name)
         },
         cancel: close,
       })
       viewSelect.disabled = true
+      addButton.disabled = true
       filterButton.setAttribute('aria-expanded', 'true')
       container.insertBefore(editor, body)
     }

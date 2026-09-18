@@ -1630,6 +1630,16 @@ button.calendar-view__day-item:hover {
 }
 .base-filter-editor [hidden] { display: none; }
 
+.base-view-editor__fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 12px;
+}
+.base-view-editor__fields label { display: grid; gap: 6px; flex: 1 1 140px; min-width: 0; }
+.base-view-editor__fields :is(input, select) { width: 100%; }
+.base-renderer__toolbar > button:disabled { opacity: 0.45; cursor: default; }
+
 @container (max-width: 520px) {
   .base-filter-editor { padding: 10px; }
   .base-filter-editor__node { padding: 8px; gap: 6px; }

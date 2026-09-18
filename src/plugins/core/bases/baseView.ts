@@ -100,11 +100,13 @@ export class BaseView extends TextFileView {
       },
       sourcePath: this.file,
       viewName: this.viewName,
-      onSourceChange: this.getMode() === 'view' ? undefined : (source) => {
+      onSourceChange: this.getMode() === 'view' ? undefined : (source, viewName) => {
+        if (viewName) this.viewName = viewName
         this.source = source
         this.sourceEl.value = source
         this.requestSave()
         this.render()
+        this.persistViewState()
       },
       onViewChange: (name) => {
         this.viewName = name
