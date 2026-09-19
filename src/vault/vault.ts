@@ -80,6 +80,8 @@ export class Vault extends Events<VaultEvents> {
   readonly root: VaultRootNode
   private adapterUnsubscribers: Array<() => void> = []
   private treeQueue: Promise<void> = Promise.resolve()
+  private rebuildPending: Promise<void> | null = null
+  private rebuildRequested = false
   private backgroundScanning = true
   private excludePatterns: string[] = [...DEFAULT_FILE_EXCLUDE_PATTERNS]
   private pathFilter = createVaultPathFilter(this.excludePatterns)
@@ -191,12 +193,21 @@ export class Vault extends Events<VaultEvents> {
   }
 
   async whenSettled(): Promise<void> {
-    await this.treeQueue
+    let pending: Promise<void>
+    do { pending = this.treeQueue; await pending } while (pending !== this.treeQueue)
   }
 
   rebuild(): Promise<void> {
     if (!this.initialized || this.disposed) return Promise.resolve()
-    const rebuild = this.treeQueue.then(() => this.readFileTree())
+    this.rebuildRequested = true
+    if (this.rebuildPending) return this.rebuildPending
+    const rebuild = this.treeQueue.then(async () => {
+      do {
+        this.rebuildRequested = false
+        await this.readFileTree()
+      } while (this.rebuildRequested && !this.disposed)
+    }).finally(() => { this.rebuildPending = null })
+    this.rebuildPending = rebuild
     this.treeQueue = rebuild.catch((error) => {
       console.error('Vault file tree refresh failed:', error)
     })
@@ -283,7 +294,7 @@ export class Vault extends Events<VaultEvents> {
       }
       await this.adapter.write(path, content, options)
     })
-    if (this.initialized) await this.rebuild()
+    if (this.initialized) await this.refreshChangedFile(path)
   }
 
   async writeText(
@@ -302,7 +313,7 @@ export class Vault extends Events<VaultEvents> {
     options?: VaultMutationOptions,
   ): Promise<void> {
     await this.adapter.writeBinary(path, content, options)
-    if (this.initialized) await this.rebuild()
+    if (this.initialized) await this.refreshChangedFile(path)
   }
 
   stat(path: string): Promise<FileStat | null> {
@@ -321,7 +332,7 @@ export class Vault extends Events<VaultEvents> {
 
   async mkdir(path: string, options?: VaultMutationOptions): Promise<void> {
     await this.adapter.mkdir(path, options)
-    if (this.initialized) await this.rebuild()
+    if (this.initialized && this.isPathVisible(path)) await this.rebuild()
   }
 
   async rename(
@@ -354,17 +365,42 @@ export class Vault extends Events<VaultEvents> {
 
   async remove(path: string, options?: VaultMutationOptions): Promise<void> {
     await this.adapter.remove(path, options)
-    if (this.initialized) await this.rebuild()
+    if (this.initialized && this.isPathVisible(path)) await this.rebuild()
   }
 
   private handleChange(
     type: 'create' | 'modify' | 'delete',
     path: string,
   ): void {
+    if (!this.isPathVisible(path)) return
     if (this.isRenameChangeEcho(type, path)) return
-    const rebuild = this.rebuild()
+    const rebuild = type === 'modify' ? this.refreshChangedFile(path) : this.rebuild()
     if (!this.disposed && this.isPathVisible(path)) this.trigger(type, path)
     void rebuild.catch(() => {})
+  }
+
+  /** Content writes retain tree nodes and only stat the affected file. */
+  private refreshChangedFile(path: string): Promise<void> {
+    if (!this.initialized || this.disposed || !this.isPathVisible(path)) return Promise.resolve()
+    const previous = this.fileMap.get(path)
+    if (!previous || previous.kind !== 'file') return this.rebuild()
+    const refresh = this.treeQueue.then(async () => {
+      const stat = await this.adapter.stat(path)
+      if (this.disposed) return
+      const current = this.fileMap.get(path)
+      if (!stat || stat.kind !== 'file' || !current || current.kind !== 'file') {
+        // Structural changes need reconciliation; don't wait on our own queue.
+        void this.rebuild().catch(() => {})
+        return
+      }
+      if (!sameFileStat(current.stat, stat)) {
+        Object.assign(current, { stat })
+        this.adapter.files.set(path, { name: current.name, path, kind: 'file', stat })
+        this.trigger('entry-change', [path])
+      }
+    })
+    this.treeQueue = refresh.catch(error => console.error('File stat refresh failed:', error))
+    return refresh
   }
 
   private handleRename(oldPath: string, newPath: string): void {
@@ -431,6 +467,7 @@ export class Vault extends Events<VaultEvents> {
   }
 
   private async readFileTree(): Promise<void> {
+    if (this.disposed) return
     const batches = this.adapter.scanAll
       ? await this.adapter.scanAll({
           concurrency: SCAN_CONCURRENCY,

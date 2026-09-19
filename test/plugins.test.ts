@@ -30,6 +30,7 @@ import {
   PLUGINS_STORAGE_KEY,
 } from '../src/plugins/plugins.ts'
 import { View } from '../src/components/View.ts'
+import { Component } from '../src/components/Component.ts'
 import { Workspace } from '../src/workspace/workspace.ts'
 
 globalThis.document ??= {
@@ -50,6 +51,72 @@ class MemoryStorage {
     this.store.set(key, value)
   }
 }
+
+test('concurrent enable is shared and disable cancels pending initialization', async () => {
+  const { app } = await makeApp()
+  let release
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let loads = 0, cleanups = 0
+  class Slow extends Plugin {
+    static manifest = { id: 'slow', name: 'Slow', description: '' }
+    async onload() { loads++; this.register(() => cleanups++); await gate }
+  }
+  const manager = new PluginManager(app, new MemoryStorage(), [Slow])
+  const first = manager.enable('slow'), second = manager.enable('slow')
+  await Promise.resolve()
+  const stop = manager.disable('slow')
+  release()
+  await Promise.all([first, second, stop])
+  assert.equal(loads, 1)
+  assert.equal(cleanups, 1)
+  assert.equal(manager.isEnabled('slow'), false)
+  await manager.enable('slow')
+  assert.equal(loads, 2)
+  await manager.disposeAll()
+  assert.equal(cleanups, 2)
+  await app.close()
+})
+
+test('cleanup errors do not prevent remaining cleanup or repeat it', () => {
+  const component = new Component()
+  const calls: number[] = []
+  component.register(() => calls.push(1))
+  component.register(() => { calls.push(2); throw new Error('expected cleanup failure') })
+  component.register(() => calls.push(3))
+  component.unload()
+  component.unload()
+  assert.deepEqual(calls, [3, 2, 1])
+})
+
+test('dispose waits for pending initialization and cleans active plugins in reverse order', async () => {
+  const { app } = await makeApp()
+  let release
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const cleaned: string[] = []
+  class First extends Plugin {
+    static manifest = { id: 'first', name: 'First', description: '' }
+    onload() { this.register(() => cleaned.push('first')) }
+  }
+  class Second extends Plugin {
+    static manifest = { id: 'second', name: 'Second', description: '' }
+    onload() { this.register(() => cleaned.push('second')) }
+    onunload() { throw new Error('expected onunload failure') }
+  }
+  class Pending extends Plugin {
+    static manifest = { id: 'pending', name: 'Pending', description: '' }
+    async onload() { await gate; this.register(() => cleaned.push('pending')) }
+  }
+  const manager = new PluginManager(app, new MemoryStorage(), [First, Second, Pending])
+  await manager.enable('first'); await manager.enable('second')
+  const load = manager.enable('pending')
+  const stop = manager.disposeAll()
+  release()
+  await Promise.all([load, stop])
+  assert.deepEqual(cleaned, ['pending', 'second', 'first'])
+  await manager.enable('first')
+  assert.equal(manager.isEnabled('first'), false)
+  await app.close()
+})
 
 async function makeApp(vault = new TestOpfsVault()) {
   const ws = new Workspace(new MemoryStorage())
@@ -79,7 +146,7 @@ test('loadInitial enables by default; disabled state persists across managers', 
   assert.equal(m1.isEnabled('p1'), true)
   assert.deepEqual(m1.list(), [{ manifest: P.manifest, enabled: true }])
 
-  m1.disable('p1')
+  await m1.disable('p1')
   assert.equal(unloads, 1)
   assert.equal(JSON.parse(storage.getItem(PLUGINS_STORAGE_KEY)).p1, false)
 
@@ -110,13 +177,13 @@ test('enable is idempotent; disable cleans registered views and event subscripti
   const leafId = ws.createLeaf({ type: 'pv', title: 'v' })
   assert.ok(ws.getOrCreateViewInstance(leafId))
 
-  m.disable('p')
+  await m.disable('p')
   assert.equal(ws.getOrCreateViewInstance(leafId), null) // 视图已注销
   const before = layoutEvents
   ws.toggleSidebar('left')
   assert.equal(layoutEvents, before) // 订阅已清理
 
-  m.disable('p') // 幂等
+  await m.disable('p') // 幂等
   await assert.rejects(m.enable('ghost')) // 未知 id 抛错
 })
 
@@ -188,7 +255,7 @@ test('sync core plugin exposes device configuration and download action', async 
     'bottom',
   )
 
-  manager.disposeAll()
+  await manager.disposeAll()
   assert.equal(app.getPluginApi('sync'), null)
   assert.equal(ws.getRibbonActions().some((action) => action.id === 'sync'), false)
 })
@@ -253,7 +320,7 @@ test('disposeAll unloads active plugins without touching persisted enabled-state
   const m = new PluginManager(app, storage, [], [Core])
   await m.loadInitial()
   assert.equal(m.isEnabled('c'), true)
-  m.disposeAll()
+  await m.disposeAll()
   assert.equal(unloads, 1)
   assert.equal(m.isEnabled('c'), false)
   assert.equal(storage.getItem(PLUGINS_STORAGE_KEY), null) // disposeAll 不写存储
@@ -363,7 +430,7 @@ test('backlinks core plugin registers one default right sidebar view', async () 
   assert.equal(leaves.length, 1)
   assert.equal(leaves[0].region, 'right')
 
-  manager.disposeAll()
+  await manager.disposeAll()
 })
 
 test('tags plugin builds nested tag counts and registers a right sidebar view', async () => {
@@ -418,7 +485,7 @@ test('tags plugin builds nested tag counts and registers a right sidebar view', 
     () => editor.registerExtension('tags:inline-tags', () => []),
     /already registered/,
   )
-  manager.disposeAll()
+  await manager.disposeAll()
 })
 
 test('Recall registers a CM6 extension and toggles Markdown leaf state', async () => {
@@ -471,7 +538,7 @@ test('Recall registers a CM6 extension and toggles Markdown leaf state', async (
   }, leafId)
   assert.deepEqual(modeMenuTitles, ['回忆模式'])
 
-  manager.disposeAll()
+  await manager.disposeAll()
 })
 
 test('Bases and Canvas are independent file-view plugins', async () => {
@@ -522,7 +589,7 @@ test('Bases and Canvas are independent file-view plugins', async () => {
   })
   assert.deepEqual(fileMenuTitles, ['新建 Base', '新建 Canvas'])
 
-  manager.disposeAll()
+  await manager.disposeAll()
   assert.equal(ws.getFileViewType('Projects.base'), 'markdown')
   assert.equal(ws.getFileViewType('Board.canvas'), 'markdown')
 
@@ -589,7 +656,7 @@ test('global graph is optional and opens its page from the ribbon', async () => 
     ws.listLeaves().some((leaf) => leaf.view.type === 'global-graph'),
     true,
   )
-  manager.disposeAll()
+  await manager.disposeAll()
 })
 
 test('search plugin searches paths and content without retaining file bodies', async () => {

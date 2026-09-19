@@ -1,6 +1,7 @@
 import { Download, Settings } from 'lucide'
 import { CommandManager } from './commands.ts'
 import { EditableFileView } from './components/FileView.ts'
+import { Notice } from './components/Notice.ts'
 import { openCommandPalette } from './components/CommandPalette.ts'
 import { DragManager } from './drag/DragManager.ts'
 import { Events } from './events.ts'
@@ -152,6 +153,7 @@ export class App extends Events<AppEvents> {
     this.metadataCache = await MetadataCache.create(this.vault, {
       archivePath: this.config.metadataCachePath,
     })
+    this.disposers.push(this.metadataCache.on('export-status', message => { new Notice(message) }))
 
     // 3. 创建并绑定本次 Vault 独占的 Workspace 服务。
     this.container.innerHTML = ''
@@ -345,7 +347,10 @@ export class App extends Events<AppEvents> {
   }
 
   close(): Promise<void> {
-    this.closePromise ??= this.closeApp()
+    this.closePromise ??= this.closeApp().catch(error => {
+      this.closePromise = null
+      throw error
+    })
     return this.closePromise
   }
 
@@ -569,19 +574,16 @@ export class App extends Events<AppEvents> {
   }
 
   private async closeApp(): Promise<void> {
-    this.stopBrowserLifecycle?.()
-    this.stopBrowserLifecycle = null
-    this.stopFileMaintenance()
     const views = this.workspace?.listViewInstances() ?? []
     await Promise.all(
       views
         .filter(
           (view): view is EditableFileView => view instanceof EditableFileView,
         )
-        .map((view) => view.save()),
+        .map((view) => view.prepareClose()),
     )
     await this.flushAppState()
-    this.pluginManager?.disposeAll()
+    await this.pluginManager?.disposeAll()
     this.pluginManager = null
     this.configStore = null
     this.disposeServices()
@@ -594,7 +596,9 @@ export class App extends Events<AppEvents> {
     this.stopFileMaintenance()
     this.stopVaultWatching?.()
     this.stopVaultWatching = null
-    this.disposers.splice(0).forEach((dispose) => dispose())
+    for (const dispose of this.disposers.splice(0).reverse()) {
+      try { dispose() } catch (error) { console.error('App subscription cleanup failed:', error) }
+    }
     this.unmountWorkspace?.()
     this.unmountWorkspace = null
     if (this.workspace) {
@@ -620,6 +624,7 @@ export class App extends Events<AppEvents> {
         })
       : Promise.resolve()
     await Promise.all([workspaceSave, metadataSave])
+    await this.configStore?.flush()
   }
 
   private async loadBackgroundImages(): Promise<void> {

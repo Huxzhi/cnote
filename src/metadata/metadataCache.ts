@@ -1,4 +1,3 @@
-import { Notice } from '../components/Notice.ts'
 import { Events } from '../events.ts'
 import type { FileStat } from '../vault/adapters/VaultAdapter.ts'
 import {
@@ -88,6 +87,7 @@ export type LinkResolution =
   | { kind: 'missing' }
 
 export type MetadataCacheEvents = {
+  'export-status': (message: string) => void
   changed: (path: string) => void
   deleted: (path: string) => void
   resolved: () => void
@@ -298,19 +298,19 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   }
 
   /**
-   * User-initiated cache export. Coalesces repeated clicks and owns its UI
-   * feedback so callers do not need App-level export state.
+   * User-initiated cache export. Coalesces repeated clicks and publishes status;
+   * the application decides how to present it.
    */
   exportCache(): Promise<void> {
     if (this.cacheExportPromise) return this.cacheExportPromise
     const pending = this.save()
       .then(({ generation }) => {
-        new Notice(`Metadata Cache 已导出到 .cnote（第 ${generation} 代）`)
+        this.trigger('export-status', `Metadata Cache 已导出到 .cnote（第 ${generation} 代）`)
       })
       .catch((error) => {
         const detail = error instanceof Error ? error.message : String(error)
         console.error('Metadata cache export failed:', error)
-        new Notice(`Metadata Cache 导出失败：${detail}`)
+        this.trigger('export-status', `Metadata Cache 导出失败：${detail}`)
       })
       .finally(() => {
         if (this.cacheExportPromise === pending) this.cacheExportPromise = null

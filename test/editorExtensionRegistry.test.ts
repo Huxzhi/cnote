@@ -188,7 +188,7 @@ test('Plugin registration helper unregisters CM6 extensions on disable', async (
     /already registered/,
   )
 
-  manager.disable('feature')
+  await manager.disable('feature')
   const unregister = editor.registerExtension('feature:sample', () => [])
   unregister()
   const unregisterMenu = editor.registerContextMenuCommand({
@@ -197,5 +197,5 @@ test('Plugin registration helper unregisters CM6 extensions on disable', async (
     run() {},
   })
   unregisterMenu()
-  manager.disposeAll()
+  await manager.disposeAll()
 })

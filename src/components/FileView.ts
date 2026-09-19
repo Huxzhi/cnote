@@ -317,6 +317,13 @@ export abstract class EditableFileView extends FileView {
   abstract save(): void | Promise<void>
   abstract isDirty(): boolean
 
+  /** A resolved save is not sufficient: some views report errors in their UI. */
+  async prepareClose(): Promise<void> {
+    await this.save()
+    if (!this.canReplaceContent())
+      throw new Error('笔记尚未保存或存在冲突，请处理后再关闭')
+  }
+
   /** Automatic navigation must not replace pending writes or conflicted edits. */
   canReplaceContent(): boolean {
     return this.savingOperations === 0 && !this.isDirty() && this.getIdleSaveStatus() === 'clean'

@@ -7,6 +7,28 @@ import {
 import { VaultAdapter } from '../src/vault/adapters/VaultAdapter.ts'
 import { TestOpfsVault } from './support/opfs.ts'
 
+test('content saves retain tree nodes without rescanning the vault', async () => {
+  const adapter = new TestOpfsVault({ 'notes/a.md': 'old', 'b.md': 'unchanged' })
+  const vault = new Vault(adapter)
+  await vault.initialize()
+  const node = vault.getEntry('notes/a.md')
+  let scans = 0
+  const scan = adapter.scanAll.bind(adapter)
+  adapter.scanAll = async options => { scans++; return scan(options) }
+  await vault.write('notes/a.md', 'updated text')
+  await vault.whenSettled()
+  assert.equal(scans, 0)
+  assert.equal(vault.getEntry('notes/a.md'), node)
+  assert.equal(node?.stat.size, 12)
+  await vault.mkdir('.cnote/internal-test')
+  await vault.write('.cnote/internal-test/settings.json', '{}')
+  await vault.whenSettled()
+  assert.equal(scans, 0)
+  await Promise.all([vault.rebuild(), vault.rebuild(), vault.rebuild()])
+  assert.equal(scans, 1)
+  vault.dispose()
+})
+
 test('Vault builds one canonical node graph from adapter files', async () => {
   const adapter = new TestOpfsVault({
     'notes/a.md': '# A',

@@ -6,7 +6,7 @@ import type {
   TagReference,
   WikiLinkInfo,
 } from '../../metadata/types.ts'
-import { inlineTagsField } from '../../plugins/core/tags/cm6/inlineTagsField.ts'
+import { inlineTagsField } from './inlineTagsField.ts'
 import { listsField } from './listsField.ts'
 import { outLinksField } from './outLinksField.ts'
 import { wikiEmbedParser, wikiLinkParser } from './wikiLinkParser.ts'

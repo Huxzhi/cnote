@@ -9,6 +9,8 @@ export class Component {
 
   unload(): void {
     const toRun = this.disposers.splice(0).reverse()
-    for (const dispose of toRun) dispose()
+    for (const dispose of toRun) {
+      try { dispose() } catch (error) { console.error('Component cleanup failed:', error) }
+    }
   }
 }

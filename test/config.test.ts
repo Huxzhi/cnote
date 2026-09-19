@@ -4,6 +4,31 @@ import { TestOpfsVault } from './support/opfs.ts';
 import { VaultConfigStore } from '../src/vault/config.ts';
 import { readVaultSettings } from '../src/settings/vaultSettings.ts';
 
+test('flush drains edits made during an in-flight write before resolving', async () => {
+  const vault = new TestOpfsVault();
+  const store = new VaultConfigStore(vault);
+  await store.initialize();
+  const write = vault.write.bind(vault);
+  let release, started;
+  const gate = new Promise<void>(resolve => { release = resolve });
+  const began = new Promise<void>(resolve => { started = resolve });
+  let pause = true;
+  vault.write = async (path, content, options) => {
+    if (path.endsWith('/workspace.json') && pause) { pause = false; started(); await gate }
+    await write(path, content, options);
+  };
+  store.setItem('cnote:workspace', '{"version":1}');
+  const pending = store.flush();
+  await began;
+  store.setItem('cnote:workspace', '{"version":2}');
+  store.setItem('cnote:appearance', '{"theme":"light"}');
+  const concurrent = store.flush();
+  release();
+  await Promise.all([pending, concurrent]);
+  assert.equal(JSON.parse(await vault.read('.cnote/workspace.json')).version, 2);
+  assert.equal(JSON.parse(await vault.read('.cnote/appearance.json')).theme, 'light');
+});
+
 test('initialize prepares .cnote and loads its configuration snapshot', async () => {
   const vault = new TestOpfsVault({ '.cnote/workspace.json': '{"a":1}' });
   const store = new VaultConfigStore(vault);

@@ -7,6 +7,7 @@ import {
 import type { Menu } from '../components/Menu.ts'
 import type { ViewCachePolicy, ViewState } from '../components/View.ts'
 import { View } from '../components/View.ts'
+import { Notice } from '../components/Notice.ts'
 import { Events } from '../events.ts'
 import { basename, type VaultEntry } from '../vault/adapters/VaultAdapter.ts'
 import {
@@ -231,6 +232,7 @@ export class Workspace extends Events<WorkspaceEvents> {
 
   /** 注销视图类型：销毁该类型的所有实例，对应 leaf 退回占位；未注册则静默 */
   unregisterView(type: string): void {
+    if (this.deferUnsafeViews(() => this.unregisterView(type), this.listViewInstances().filter(view => view.leaf.getViewState()?.type === type))) return
     if (!this.factories.delete(type)) return
     this.viewIcons.delete(type)
     this.trigger('file-view-registry-change')
@@ -303,6 +305,8 @@ export class Workspace extends Events<WorkspaceEvents> {
     const leaf = this.leaves.get(leafId)
     const instance = leaf?.view
     if (!instance) return
+    if (instance instanceof EditableFileView && !instance.canReplaceContent())
+      throw new Error('不能销毁尚未保存或存在冲突的笔记')
     if (snapshot) this.snapshotViewState(leafId)
     if (this.activeViewIds.delete(leafId)) instance.onDeactivate()
     instance.destroy()
@@ -729,6 +733,8 @@ export class Workspace extends Events<WorkspaceEvents> {
   }
 
   closeLeaf(leafId: string): void {
+    const view = this.leaves.get(leafId)?.view
+    if (view && this.deferUnsafeViews(() => this.closeLeaf(leafId), [view])) return
     const kind = this.findLeafRegion(leafId)
     if (!kind) return
     const ws = getActiveWorkspace(this.root)
@@ -780,6 +786,8 @@ export class Workspace extends Events<WorkspaceEvents> {
     if (!kind) return
     const previous = this.getLeafById(leafId)
     if (!previous) return
+    const view = this.leaves.get(leafId)?.view
+    if (view && this.deferUnsafeViews(() => this.updateLeafView(leafId, patch), [view])) return
     const ws = getActiveWorkspace(this.root)
     if (patch.type !== undefined && patch.type !== previous.view.type) {
       // 新类型的 state 已由调用方给出，不能用旧 View 的快照覆盖。
@@ -1151,6 +1159,7 @@ export class Workspace extends Events<WorkspaceEvents> {
 
   switchWorkspace(name: string): void {
     if (name === this.root.active) return
+    if (this.deferUnsafeViews(() => this.switchWorkspace(name))) return
     this.destroyAllInstances()
     this.root = activateWorkspaceState(this.root, name)
     this.lastActiveTabs = { left: null, main: null, right: null }
@@ -1160,6 +1169,7 @@ export class Workspace extends Events<WorkspaceEvents> {
   }
 
   addWorkspace(name: string): void {
+    if (this.deferUnsafeViews(() => this.addWorkspace(name))) return
     this.destroyAllInstances()
     this.root = addWorkspaceState(this.root, name)
     this.lastActiveTabs = { left: null, main: null, right: null }
@@ -1170,6 +1180,7 @@ export class Workspace extends Events<WorkspaceEvents> {
 
   deleteWorkspace(name: string): void {
     const wasActive = this.root.active === name
+    if (wasActive && this.deferUnsafeViews(() => this.deleteWorkspace(name))) return
     if (wasActive) this.destroyAllInstances()
     this.root = removeWorkspaceState(this.root, name)
     if (wasActive) {
@@ -1187,6 +1198,15 @@ export class Workspace extends Events<WorkspaceEvents> {
     this.ephemeralStates.clear()
     this.viewLastActive.clear()
     this.viewLastFocused.clear()
+  }
+
+  private deferUnsafeViews(action: () => void, views = this.listViewInstances()): boolean {
+    const pending = views.filter((view): view is EditableFileView =>
+      view instanceof EditableFileView && !view.canReplaceContent())
+    if (!pending.length) return false
+    void Promise.all(pending.map(view => view.prepareClose()))
+      .then(action).catch(error => new Notice(error instanceof Error ? error.message : String(error)))
+    return true
   }
 }
 

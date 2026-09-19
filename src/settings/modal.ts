@@ -603,9 +603,13 @@ export class SettingsModal extends Modal {
         .setName(manifest.name)
         .setDesc(manifest.description)
         .addToggle((toggle) =>
-          toggle.setValue(enabled).onChange((value) => {
-            if (value) void this.manager.enable(manifest.id)
-            else this.manager.disable(manifest.id)
+          toggle.setValue(enabled).onChange(async (value) => {
+            try {
+              if (value) await this.manager.enable(manifest.id)
+              else await this.manager.disable(manifest.id)
+            } catch (error) {
+              new SettingNotice(this.contentEl_).setMessage(String(error))
+            } finally { toggle.setValue(this.manager.isEnabled(manifest.id)) }
           }),
         )
     }

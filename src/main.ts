@@ -2,6 +2,7 @@ import '@excalidraw/excalidraw/index.css'
 import './App.css'
 import { App } from './App.ts'
 import './components/Notice.css'
+import { Notice } from './components/Notice.ts'
 import './plugins/core/canvas/canvas.css'
 import './plugins/core/tags/tags.css'
 import './plugins/excalidraw/excalidraw.css'
@@ -59,7 +60,10 @@ function queueApp(vault: VaultAdapter, kind: VaultOpenKind): Promise<void> {
 }
 
 async function requestVaultSwitch(_kind: 'local' | 'opfs'): Promise<void> {
-  await activeApp?.close()
+  try { await activeApp?.close() } catch (error) {
+    new Notice(error instanceof Error ? error.message : String(error))
+    return
+  }
   activeApp = null
   exposeApp(null)
   showVaultGate()

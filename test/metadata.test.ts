@@ -274,7 +274,7 @@ test('App close exports metadata for the next App instance', async () => {
 
   const first = await loadMetadataCache(vault);
   assert.equal(vault.markdownReads, 2);
-  first.manager.disposeAll();
+  await first.manager.disposeAll();
   await first.app.close();
 
   vault.markdownReads = 0;

@@ -162,17 +162,19 @@ export class VaultConfigStore implements StorageLike, PluginDataStore {
     }
     if (this.flushPromise) return this.flushPromise
     const flush = (async () => {
-      for (const name of [...this.dirty]) {
-        const value = this.snapshot.get(name) ?? ''
-        let serialized = value
-        try {
-          serialized = JSON.stringify(JSON.parse(value), null, 2)
-        } catch {
-          // StorageLike can contain non-JSON values; preserve them verbatim.
+      while (this.dirty.size > 0) {
+        for (const name of [...this.dirty]) {
+          const value = this.snapshot.get(name) ?? ''
+          let serialized = value
+          try {
+            serialized = JSON.stringify(JSON.parse(value), null, 2)
+          } catch {
+            // StorageLike can contain non-JSON values; preserve them verbatim.
+          }
+          await this.vault.write(`${this.dir}/${name}.json`, serialized)
+          // 写入期间发生的新修改留给下一轮。
+          if (this.snapshot.get(name) === value) this.dirty.delete(name)
         }
-        await this.vault.write(`${this.dir}/${name}.json`, serialized)
-        // 写入期间发生的新修改留给下一轮。
-        if (this.snapshot.get(name) === value) this.dirty.delete(name)
       }
     })()
     this.flushPromise = flush
@@ -181,6 +183,7 @@ export class VaultConfigStore implements StorageLike, PluginDataStore {
     } finally {
       if (this.flushPromise === flush) this.flushPromise = null
       if (this.dirty.size > 0) this.schedule()
+      else if (this.timer !== null) { clearTimeout(this.timer); this.timer = null }
     }
   }
 
@@ -208,7 +211,7 @@ export class VaultConfigStore implements StorageLike, PluginDataStore {
     if (this.timer !== null) return
     this.timer = setTimeout(() => {
       this.timer = null
-      void this.flush()
+      void this.flush().catch(error => console.error('Vault configuration save failed:', error))
     }, FLUSH_DELAY)
   }
 }

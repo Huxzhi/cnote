@@ -2,6 +2,7 @@ import type { IconNode } from 'lucide'
 import type { App } from '../App.ts'
 import type { Command } from '../commands.ts'
 import { Component } from '../components/Component.ts'
+import { EditableFileView } from '../components/FileView.ts'
 import { Events } from '../events.ts'
 import type { SettingTab } from '../settings/index.ts'
 import type {
@@ -132,6 +133,9 @@ export class PluginManager extends Events<{ change: () => void }> {
   private plugins: PluginClass[]
   private corePlugins: PluginClass[]
   private active = new Map<string, Plugin>()
+  private loading = new Map<string, { promise: Promise<void>; cancelled: boolean }>()
+  private stopping = new Map<string, Promise<void>>()
+  private disposed = false
   private stored: Record<string, boolean>
 
   // corePlugins 始终加载、不进设置列表、不可禁用（如编辑器、文件树）；
@@ -203,38 +207,77 @@ export class PluginManager extends Events<{ change: () => void }> {
   // 初始加载 persist=false，不覆盖已存储的默认值。
   private async load(cls: PluginClass, persist: boolean): Promise<void> {
     const id = cls.manifest.id
+    if (this.disposed) return
+    const stopping = this.stopping.get(id)
+    if (stopping) { await stopping; return this.load(cls, persist) }
+    const loading = this.loading.get(id)
+    if (loading) return loading.promise
     if (this.active.has(id)) return
-    const plugin = new cls(this.app)
-    try {
-      await plugin.onload()
-    } catch (err) {
-      plugin.unload() // 回滚 onload 中已注册的部分
-      if (persist) this.persist(id, false)
-      console.error(`插件 "${id}" 启用失败:`, err)
+    const entry = { promise: Promise.resolve(), cancelled: false }
+    this.loading.set(id, entry)
+    entry.promise = Promise.resolve().then(async () => {
+      const plugin = new cls(this.app)
+      try {
+        await plugin.onload()
+      } catch (err) {
+        this.cleanup(plugin)
+        if (persist) this.persist(id, false)
+        console.error(`插件 "${id}" 启用失败:`, err)
+        this.trigger('change')
+        return
+      }
+      if (entry.cancelled || this.disposed) { this.cleanup(plugin); return }
+      this.active.set(id, plugin)
+      if (persist) this.persist(id, true)
       this.trigger('change')
-      return
-    }
-    this.active.set(id, plugin)
-    if (persist) this.persist(id, true)
-    this.trigger('change')
+    }).finally(() => { if (this.loading.get(id) === entry) this.loading.delete(id) })
+    return entry.promise
   }
 
-  disable(id: string): void {
-    const plugin = this.active.get(id)
-    if (!plugin) return
-    plugin.onunload?.()
-    plugin.unload()
-    this.active.delete(id)
-    this.persist(id, false)
-    this.trigger('change')
+  disable(id: string): Promise<void> {
+    const previous = this.stopping.get(id)
+    if (previous) return previous
+    const loading = this.loading.get(id)
+    if (loading) loading.cancelled = true
+    const pending = Promise.resolve().then(async () => {
+      await loading?.promise
+      const plugin = this.active.get(id)
+      if (plugin) {
+        await this.prepareViews()
+        this.cleanup(plugin)
+        this.active.delete(id)
+      }
+      this.persist(id, false)
+      this.trigger('change')
+    }).finally(() => this.stopping.delete(id))
+    this.stopping.set(id, pending)
+    return pending
+  }
+
+  private async prepareViews(): Promise<void> {
+    const views = this.app.workspace?.listViewInstances() ?? []
+    for (const view of views)
+      if (view instanceof EditableFileView) await view.prepareClose()
+    if (views.some(view => view instanceof EditableFileView && !view.canReplaceContent()))
+      throw new Error('保存期间笔记再次变化，请保存后重试')
+  }
+
+  private cleanup(plugin: Plugin): void {
+    try { plugin.onunload?.() } catch (error) { console.error('Plugin cleanup failed:', error) }
+    try { plugin.unload() } catch (error) { console.error('Plugin registration cleanup failed:', error) }
   }
 
   /** 卸载所有已激活插件（切库时用），不改动持久化的启停状态 */
-  disposeAll(): void {
-    for (const id of [...this.active.keys()]) {
+  async disposeAll(): Promise<void> {
+    await this.prepareViews()
+    this.disposed = true
+    for (const entry of this.loading.values()) entry.cancelled = true
+    await Promise.allSettled([...this.loading.values()].map(entry => entry.promise))
+    await Promise.allSettled(this.stopping.values())
+    try { await this.prepareViews() } catch (error) { this.disposed = false; throw error }
+    for (const id of [...this.active.keys()].reverse()) {
       const plugin = this.active.get(id)!
-      plugin.onunload?.()
-      plugin.unload()
+      this.cleanup(plugin)
       this.active.delete(id)
     }
     this.trigger('change')
