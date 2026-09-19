@@ -192,6 +192,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private metadataWorker: MetadataWorker | null = null
   private disposed = false
   private initializationComplete = false
+  private initializationError: unknown = null
+  private readonly readyWaiters = new Set<{ resolve: () => void; reject: (error: unknown) => void }>()
   /** True after the first full scan and its derived indexes are complete. */
   get initialized(): boolean { return this.initializationComplete }
   private resolutionPending = false
@@ -251,6 +253,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (this.disposed) return
     this.disposed = true
     this.initializationComplete = false
+    this.rejectReadyWaiters(new Error('MetadataCache 已关闭'))
     this.scanVersion++
     this.updateGeneration++
     if (this.autoExportTimer !== null) clearTimeout(this.autoExportTimer)
@@ -278,13 +281,17 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     return this.updateQueue
   }
 
-  /** Wait for the first complete scan, starting one if needed. */
-  async whenReady(): Promise<void> {
-    if (this.disposed) throw new Error('MetadataCache 已关闭')
-    if (!this.initialized) await this.rebuild()
-    await this.whenSettled()
-    if (this.disposed) throw new Error('MetadataCache 已关闭')
-    if (!this.initialized) throw new Error('MetadataCache 初始化未完成')
+  /** Only waits for first initialization; App owns starting the scan. */
+  whenReady(): Promise<void> {
+    if (this.disposed) return Promise.reject(new Error('MetadataCache 已关闭'))
+    if (this.initialized) return Promise.resolve()
+    if (this.initializationError) return Promise.reject(this.initializationError)
+    return new Promise((resolve, reject) => this.readyWaiters.add({ resolve, reject }))
+  }
+
+  private rejectReadyWaiters(error: unknown): void {
+    for (const waiter of this.readyWaiters) waiter.reject(error)
+    this.readyWaiters.clear()
   }
 
   /** Includes Vault events and foreground edits queued while waiting. */
@@ -407,6 +414,10 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   /** Stops publishing the remainder of an in-progress full metadata pass. */
   cancelRebuild(): void {
     this.scanVersion++
+    if (!this.initialized) {
+      this.initializationError = new Error('MetadataCache 初始化已取消')
+      this.rejectReadyWaiters(this.initializationError)
+    }
   }
 
   /** Revalidates and caches one file without scanning the rest of the Vault. */
@@ -500,6 +511,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (this.disposed) return Promise.resolve()
     if (options.preferWorker) this.preferWorkerForNextRebuild = true
     if (this.rebuildPromise) return this.rebuildPromise
+    if (!this.initialized) this.initializationError = null
     const pending = this.enqueueUpdate(async () => {
       const preferWorker = this.preferWorkerForNextRebuild
       this.preferWorkerForNextRebuild = false
@@ -970,11 +982,19 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
         await task()
       })
       .catch((error) => {
+        if (!this.initialized) {
+          this.initializationError = error
+          this.rejectReadyWaiters(error)
+        }
         console.error('Metadata cache update failed:', error)
       })
       .then(() => {
         if (!this.disposed && pending === this.updateQueue && this.resolutionPending) {
           this.resolutionPending = false
+          if (this.initialized) {
+            for (const waiter of this.readyWaiters) waiter.resolve()
+            this.readyWaiters.clear()
+          }
           this.trigger('resolved')
         }
       })

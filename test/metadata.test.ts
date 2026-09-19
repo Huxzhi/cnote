@@ -36,7 +36,18 @@ test('initialized gates plugin data until the complete first index is published'
     assert.deepEqual(context.metadata.getTags(),['alpha','beta']);
     publications++;
   });
-  await cache.whenReady();
+  let ready = false;
+  let scans = 0;
+  const rebuild = cache.rebuild.bind(cache);
+  cache.rebuild = options => { scans++; return rebuild(options); };
+  const waiting = cache.whenReady().then(()=>{ ready = true; });
+  await Promise.resolve();
+  assert.equal(ready,false);
+  assert.equal(cache.initialized,false);
+  assert.equal(scans,0);
+  await cache.rebuild();
+  await waiting;
+  assert.equal(scans,1);
   assert.equal(cache.initialized,true);
   assert.equal(changes,0);
   assert.equal(publications,1);
@@ -45,6 +56,24 @@ test('initialized gates plugin data until the complete first index is published'
   plugin.unload();
   cache.dispose();
   assert.equal(cache.initialized,false);
+  vault.dispose();
+});
+
+test('pending readiness rejects on disposal or cancellation and permits an explicit retry', async () => {
+  const vault = new Vault(new TestOpfsVault());
+  await vault.initialize();
+  const cache = await MetadataCache.create(vault);
+  const cancelled = assert.rejects(cache.whenReady(), /已取消/);
+  cache.cancelRebuild();
+  await cancelled;
+  await assert.rejects(cache.whenReady(), /已取消/);
+  await cache.rebuild();
+  await cache.whenReady();
+  cache.dispose();
+  const another = await MetadataCache.create(vault);
+  const closed = assert.rejects(another.whenReady(), /已关闭/);
+  another.dispose();
+  await closed;
   vault.dispose();
 });
 

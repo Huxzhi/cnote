@@ -134,6 +134,7 @@ export class App extends Events<AppEvents> {
       )
       this.fileManager.setVault(this.vault)
       this.stopVaultWatching = this.vault.startWatching()
+      void this.metadataCache.rebuild()
       return
     }
     if (!this.container) throw new Error('App.start() 需要挂载容器')
@@ -168,6 +169,9 @@ export class App extends Events<AppEvents> {
     // 4. 插件加载完成后再挂载工作区，避免用户看到半初始化界面。
     const manager = this.createPluginManager(config)
     this.pluginManager = manager
+    // Start independently of plugin activation: a plugin may await whenReady().
+    // This first scan also runs when periodic background scanning is disabled.
+    void this.metadataCache.rebuild()
     await manager.refreshExternal()
     await manager.loadInitial()
     this.unmountWorkspace = mountWorkspace(

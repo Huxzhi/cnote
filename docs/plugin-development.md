@@ -41,7 +41,7 @@ TypeScript 必须预先打包；运行时不编译 TS、不解析 npm 包，也�
 
 ## 依赖和生命周期
 
-Metadata SDK 提供 `whenReady()`、`whenSettled()`、`onChanged(path)`、`onDeleted(path)`、`onResolve(path)` 和 `onResolved()`（均需 metadata.read）。单文件内容插件用 onChanged；双链和聚合视图使用 onResolved，避免读到尚未更新的链接或逐文件重复渲染。onResolve 通知的是出链来源文件，不能仅靠“来源路径等于当前文件”来判断反链是否变化。whenReady 等待首次完整扫描；whenSettled 仅等待当前更新稳定，不主动重新扫描。不要在索引更新内部等待其自身队列；事件回调保持同步，后续异步任务自行处理错误与卸载信号。
+Metadata SDK 提供 `whenReady()`、`whenSettled()`、`onChanged(path)`、`onDeleted(path)`、`onResolve(path)` 和 `onResolved()`（均需 metadata.read）。单文件内容插件用 onChanged；双链和聚合视图使用 onResolved，避免读到尚未更新的链接或逐文件重复渲染。onResolve 通知的是出链来源文件，不能仅靠“来源路径等于当前文件”来判断反链是否变化。whenReady 只等待首次完整扫描，初始化由 App 统一启动，不发起扫描或等待后续更新；whenSettled 仅等待当前更新稳定，不主动重新扫描。不要在索引更新内部等待其自身队列；事件回调保持同步，后续异步任务自行处理错误与卸载信号。
 
 `dependencies` / `optionalDependencies` 是 `{ "plugin-id": "^1.0.0" }`。目前仅支持完整版本、`^` 和 `*`，不支持预发布版本或复杂范围表达式。必需依赖先加载；缺失、版本不符、循环依赖阻止启用。停用被依赖插件前必须先停用使用者。外部必需依赖也需要设备授权，应先在设置中信任并启用依赖。
 
