@@ -17,6 +17,7 @@ import { frontmatterStateField } from '../../../lib/cm6/frontmatterState.ts'
 import { headingsField } from '../../../lib/cm6/headingsField.ts'
 import { createLivePreviewExtension } from './cm6/livePreviewExtension.ts'
 import { outLinksField } from '../../../lib/cm6/outLinksField.ts'
+import { inlineTagsField } from '../../../lib/cm6/inlineTagsField.ts'
 import {
   editorMarkdownSyntaxExtension,
   parseFromState,
@@ -295,6 +296,7 @@ export class MarkdownView extends TextFileView {
             frontmatterField,
             headingsField,
             outLinksField,
+            inlineTagsField,
             createLivePreviewExtension(
               resolveLink,
               openLink,

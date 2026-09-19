@@ -8,6 +8,11 @@ import {
 
 export class RecallPlugin extends Plugin {
   static manifest = {
+    version: '1.0.0', apiVersion: 1, execution: 'host',
+    permissions: ["metadata.read","vault.read","ui.views","ui.commands","editor.extension"],
+    vaultPaths: ['**'],
+    dependencies: { 'markdown-editor': '^1.0.0' },
+
     id: 'recall',
     name: 'Recall',
     description: '将双冒号概念卡和 Markdown 高亮转换为可翻转的回忆卡片。',

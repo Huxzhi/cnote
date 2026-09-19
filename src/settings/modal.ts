@@ -598,6 +598,12 @@ export class SettingsModal extends Modal {
       .setMessage(
         '插件状态和插件配置保存在当前 Vault 的 .cnote 目录，更改会立即生效。',
       )
+    new Setting(this.contentEl_).setName('动态插件').setDesc('从 .cnote/plugins 读取 manifest.json、main.js 和可选 styles.css。仅支持可信宿主代码，拥有应用级访问能力；权限声明不是安全沙箱。')
+      .addButton(button => button.setButtonText('扫描插件目录').onClick(async () => {
+        try { await this.manager.refreshExternal(); this.renderActiveSection() }
+        catch (error) { new SettingNotice(this.contentEl_).setMessage(String(error)) }
+      }))
+    for (const error of this.manager.externalErrors) new SettingNotice(this.contentEl_).setMessage(error)
     for (const { manifest, enabled } of this.manager.list()) {
       new Setting(this.contentEl_)
         .setName(manifest.name)
@@ -605,13 +611,25 @@ export class SettingsModal extends Modal {
         .addToggle((toggle) =>
           toggle.setValue(enabled).onChange(async (value) => {
             try {
-              if (value) await this.manager.enable(manifest.id)
+              if (value) {
+                if (this.manager.isExternal(manifest.id)) {
+                  const details = JSON.stringify({ permissions: manifest.permissions, vaultPaths: manifest.vaultPaths, networkOrigins: manifest.networkOrigins, dependencies: manifest.dependencies }, null, 2)
+                  if (!window.confirm(`信任并启用 ${manifest.name} ${manifest.version}？\n此插件在应用页面执行，可访问 Vault 和浏览器数据。下列声明不是沙箱限制。仅信任你了解的代码。\n${details}`)) return
+                  await this.manager.approveExternal(manifest.id)
+                }
+                await this.manager.enable(manifest.id)
+              }
               else await this.manager.disable(manifest.id)
             } catch (error) {
               new SettingNotice(this.contentEl_).setMessage(String(error))
             } finally { toggle.setValue(this.manager.isEnabled(manifest.id)) }
           }),
         )
+      if (this.manager.isExternal(manifest.id)) new Setting(this.contentEl_).setName(`${manifest.name} · 本机授权`)
+        .addButton(button => button.setButtonText('停用并撤销信任').onClick(async () => {
+          try { await this.manager.revokeExternal(manifest.id); this.renderActiveSection() }
+          catch (error) { new SettingNotice(this.contentEl_).setMessage(String(error)) }
+        }))
     }
   }
 

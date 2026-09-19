@@ -1,5 +1,6 @@
 import type { AppStartCondition } from '../App.ts'
 import type { PluginClass } from './plugins.ts'
+import { validateContract } from './manifest.ts'
 
 export interface PluginRegistrationOptions {
   /** Core plugins load first and cannot be disabled in settings. */
@@ -22,6 +23,7 @@ export class PluginRegistry {
   private readonly definitions = new Map<string, Registration>()
 
   register(plugin: PluginClass, options: PluginRegistrationOptions = {}): void {
+    validateContract(plugin.manifest)
     const id = plugin.manifest.id
     if (!id || id.trim() !== id) throw new Error('插件 id 不能为空或包含首尾空白')
     if (this.definitions.has(id)) throw new Error(`插件 "${id}" 已注册`)

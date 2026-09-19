@@ -62,6 +62,12 @@ export class TagsView extends ItemView {
 
 export class TagsPlugin extends Plugin {
   static manifest = {
+    version: '1.0.0', apiVersion: 1, execution: 'host',
+    permissions: ["metadata.read","vault.read","ui.views","ui.commands","editor.extension"],
+    vaultPaths: ['**'],
+    dependencies: { 'markdown-editor': '^1.0.0' },
+    capabilities: ['metadata.tags'],
+
     id: 'tags',
     name: '标签',
     description: '以嵌套树展示 Vault 中的所有标签及引用文件数。',

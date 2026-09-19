@@ -135,6 +135,10 @@ export class BacklinksView extends ItemView {
 
 export class BacklinksPlugin extends Plugin {
   static manifest = {
+    version: '1.0.0', apiVersion: 1, execution: 'host',
+    permissions: ["metadata.read","vault.read","ui.views","ui.commands"],
+    vaultPaths: ['**'],
+
     id: 'backlinks',
     name: '双链',
     description: '显示链接到最近激活 Markdown 文件的页面。',

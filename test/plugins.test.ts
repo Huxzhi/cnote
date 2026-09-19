@@ -197,7 +197,7 @@ test('a throwing onload rolls back to disabled and persists', async () => {
     }
   }
   const m = new PluginManager(app, storage, [Bad])
-  await m.enable('bad') // 不应 rethrow（console.error 属预期输出）
+  await assert.rejects(m.enable('bad'), /boom/)
   assert.equal(m.isEnabled('bad'), false)
   assert.equal(JSON.parse(storage.getItem(PLUGINS_STORAGE_KEY)).bad, false)
 })

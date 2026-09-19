@@ -169,6 +169,10 @@ export class GlobalGraphView extends ItemView {
 
 export class GlobalGraphPlugin extends Plugin {
   static manifest = {
+    version: '1.0.0', apiVersion: 1, execution: 'host',
+    permissions: ["metadata.read","vault.read","ui.views","ui.commands"],
+    vaultPaths: ['**'],
+
     id: 'global-graph',
     name: '全局双链',
     description: '以可缩放图谱展示 Vault 中所有 Markdown 文件及其双链关系。',

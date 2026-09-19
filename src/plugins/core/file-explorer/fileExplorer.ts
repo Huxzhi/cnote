@@ -10,6 +10,10 @@ export interface FileExplorerApi {
 // System Access 后端只有文件树 UI 需要，所以放在这里而非 App）。
 export class FileExplorerPlugin extends Plugin {
   static manifest = {
+    version: '1.0.0', apiVersion: 1, execution: 'host',
+    permissions: ["metadata.read","vault.read","ui.views","ui.commands","vault.write","vault.delete"],
+    vaultPaths: ['**'],
+
     id: 'file-explorer',
     name: '文件浏览器',
     description: '左侧栏文件树，支持惰性展开与文件增删改。',

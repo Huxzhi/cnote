@@ -14,6 +14,10 @@ import { MarkdownEditorContextMenuRegistry } from './cm6/contextMenu.ts'
 // 核心插件：注册 Markdown 编辑视图。从 this.app 取依赖，自己完成注册。
 export class MarkdownEditorPlugin extends Plugin {
   static manifest = {
+    version: '1.0.0', apiVersion: 1, execution: 'host',
+    permissions: ["metadata.read","vault.read","ui.views","ui.commands","vault.write"],
+    vaultPaths: ['**'],
+
     id: 'markdown-editor',
     name: 'Markdown 编辑器',
     description: '基于 CodeMirror 6 的 Markdown 编辑视图。',

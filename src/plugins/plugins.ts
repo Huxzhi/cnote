@@ -4,6 +4,8 @@ import type { Command } from '../commands.ts'
 import { Component } from '../components/Component.ts'
 import { EditableFileView } from '../components/FileView.ts'
 import { Events } from '../events.ts'
+import { createPluginContext } from './context.ts'
+import { compatibleVersion, validateContract, type PluginContract } from './manifest.ts'
 import type { SettingTab } from '../settings/index.ts'
 import type {
   MarkdownEditorApi,
@@ -18,6 +20,19 @@ export const PLUGINS_STORAGE_KEY = 'cnote:community-plugins'
 
 // 插件基类：一切注册（视图/事件/ribbon）都挂在 Component 上，禁用时统一清理。
 export abstract class Plugin extends Component {
+  private readonly lifetime = new AbortController()
+  readonly signal = this.lifetime.signal
+  abort(): void { this.lifetime.abort() }
+  get context() { return createPluginContext(this) }
+  override register(dispose: () => void): void {
+    if (this.signal.aborted) dispose()
+    else super.register(dispose)
+  }
+  override unload(): void { this.lifetime.abort(); super.unload() }
+  private requirePermission(permission: string): void {
+    if (this.manifest.permissions && !this.manifest.permissions.includes(permission))
+      throw new Error(`插件 ${this.manifest.id} 未声明权限：${permission}`)
+  }
   readonly app: App
   readonly manifest: PluginManifest
 
@@ -37,12 +52,14 @@ export abstract class Plugin extends Component {
     factory: ViewFactory,
     icon?: IconNode,
   ): void {
+    this.requirePermission('ui.views')
     this.app.workspace.registerView(type, factory, icon)
     this.register(() => this.app.workspace.unregisterView(type))
   }
 
   /** 添加 ribbon 图标；插件卸载时自动移除 */
   protected addRibbonIcon(action: RibbonAction): void {
+    this.requirePermission('ui.commands')
     this.register(this.app.workspace.addRibbonAction(action))
   }
 
@@ -68,6 +85,7 @@ export abstract class Plugin extends Component {
 
   /** 注册命令和默认快捷键；实际 id 自动加上插件前缀。 */
   protected addCommand(command: Command): void {
+    this.requirePermission('ui.commands')
     this.register(
       this.app.commands.addCommand({
         ...command,
@@ -87,6 +105,7 @@ export abstract class Plugin extends Component {
     factory: MarkdownEditorExtensionFactory,
     options?: MarkdownEditorExtensionOptions,
   ): void {
+    this.requirePermission('editor.extension')
     const editor = this.app.getPluginApi<MarkdownEditorApi>('markdown-editor')
     if (!editor)
       throw new Error('Markdown editor extension registry is unavailable')
@@ -103,6 +122,7 @@ export abstract class Plugin extends Component {
   protected registerEditorContextMenuCommand(
     command: MarkdownEditorContextMenuCommand,
   ): void {
+    this.requirePermission('editor.extension')
     const editor = this.app.getPluginApi<MarkdownEditorApi>('markdown-editor')
     if (!editor)
       throw new Error('Markdown editor context menu registry is unavailable')
@@ -113,7 +133,7 @@ export abstract class Plugin extends Component {
   }
 }
 
-export interface PluginManifest {
+export interface PluginManifest extends PluginContract {
   id: string
   name: string
   description: string
@@ -133,10 +153,42 @@ export class PluginManager extends Events<{ change: () => void }> {
   private plugins: PluginClass[]
   private corePlugins: PluginClass[]
   private active = new Map<string, Plugin>()
-  private loading = new Map<string, { promise: Promise<void>; cancelled: boolean }>()
+  private loading = new Map<string, { promise: Promise<void>; cancelled: boolean; plugin?: Plugin }>()
   private stopping = new Map<string, Promise<void>>()
   private disposed = false
   private stored: Record<string, boolean>
+  private externalIds = new Set<string>()
+  externalErrors: string[] = []
+  private externalRefresh: Promise<void> | null = null
+
+  isExternal(id: string): boolean { return this.externalIds.has(id) }
+
+  refreshExternal(): Promise<void> {
+    if (this.externalRefresh) return this.externalRefresh
+    this.externalRefresh = (async () => {
+      if ([...this.externalIds].some(id => this.active.has(id) || this.loading.has(id)))
+        throw new Error('请先停用动态插件，再重新扫描')
+      const { discoverExternalPlugins } = await import('./runtimeLoader.ts')
+      const bundled = [...this.corePlugins, ...this.plugins.filter(cls => !this.externalIds.has(cls.manifest.id))]
+      const result = await discoverExternalPlugins(this.app, new Set(bundled.map(cls => cls.manifest.id)))
+      this.plugins = [...this.plugins.filter(cls => !this.externalIds.has(cls.manifest.id)), ...result.plugins]
+      this.externalIds = new Set(result.plugins.map(cls => cls.manifest.id))
+      this.externalErrors = result.errors
+      this.trigger('change')
+    })().finally(() => { this.externalRefresh = null })
+    return this.externalRefresh
+  }
+
+  async approveExternal(id: string): Promise<void> {
+    const { approveExternalPlugin } = await import('./runtimeLoader.ts')
+    await approveExternalPlugin(this.app, id)
+  }
+
+  async revokeExternal(id: string): Promise<void> {
+    await this.disable(id)
+    const { revokeExternalPlugin } = await import('./runtimeLoader.ts')
+    revokeExternalPlugin(this.app, id)
+  }
 
   // corePlugins 始终加载、不进设置列表、不可禁用（如编辑器、文件树）；
   // plugins 是用户可在设置里启停的可选插件。
@@ -193,7 +245,7 @@ export class PluginManager extends Events<{ change: () => void }> {
     for (const cls of this.corePlugins) await this.load(cls, false)
     for (const cls of this.plugins) {
       if (this.stored[cls.manifest.id] ?? cls.manifest.defaultEnabled ?? true)
-        await this.load(cls, false)
+        try { await this.load(cls, false) } catch (error) { console.error('Plugin startup skipped:', error) }
     }
   }
 
@@ -205,18 +257,28 @@ export class PluginManager extends Events<{ change: () => void }> {
 
   // persist=true 时把启停结果写入存储（用户显式启用/onload 失败）；
   // 初始加载 persist=false，不覆盖已存储的默认值。
-  private async load(cls: PluginClass, persist: boolean): Promise<void> {
+  private async load(cls: PluginClass, persist: boolean, ancestors: string[] = []): Promise<void> {
     const id = cls.manifest.id
+    if (ancestors.includes(id)) throw new Error(`插件循环依赖：${[...ancestors, id].join(' → ')}`)
+    validateContract(cls.manifest)
+    this.validateDependencies(cls, [])
     if (this.disposed) return
     const stopping = this.stopping.get(id)
     if (stopping) { await stopping; return this.load(cls, persist) }
     const loading = this.loading.get(id)
     if (loading) return loading.promise
     if (this.active.has(id)) return
-    const entry = { promise: Promise.resolve(), cancelled: false }
+    const entry: { promise: Promise<void>; cancelled: boolean; plugin?: Plugin } = { promise: Promise.resolve(), cancelled: false }
     this.loading.set(id, entry)
     entry.promise = Promise.resolve().then(async () => {
+      for (const dependency of Object.keys(cls.manifest.dependencies ?? {})) {
+        const target = [...this.corePlugins, ...this.plugins].find(plugin => plugin.manifest.id === dependency)!
+        await this.load(target, persist, [...ancestors, id])
+        if (!this.active.has(dependency)) throw new Error(`依赖插件未启用：${dependency}`)
+      }
+      if (entry.cancelled || this.disposed) return
       const plugin = new cls(this.app)
+      entry.plugin = plugin
       try {
         await plugin.onload()
       } catch (err) {
@@ -224,6 +286,7 @@ export class PluginManager extends Events<{ change: () => void }> {
         if (persist) this.persist(id, false)
         console.error(`插件 "${id}" 启用失败:`, err)
         this.trigger('change')
+        if (persist) throw err
         return
       }
       if (entry.cancelled || this.disposed) { this.cleanup(plugin); return }
@@ -235,10 +298,14 @@ export class PluginManager extends Events<{ change: () => void }> {
   }
 
   disable(id: string): Promise<void> {
+    if (this.corePlugins.some(cls => cls.manifest.id === id)) return Promise.reject(new Error('核心插件不能停用'))
+    const dependents = [...this.active.keys(), ...this.loading.keys()].filter(other => other !== id &&
+      [...this.plugins, ...this.corePlugins].find(cls => cls.manifest.id === other)?.manifest.dependencies?.[id])
+    if (dependents.length) return Promise.reject(new Error(`请先停用依赖此插件的功能：${[...new Set(dependents)].join('、')}`))
     const previous = this.stopping.get(id)
     if (previous) return previous
     const loading = this.loading.get(id)
-    if (loading) loading.cancelled = true
+    if (loading) { loading.cancelled = true; loading.plugin?.abort() }
     const pending = Promise.resolve().then(async () => {
       await loading?.promise
       const plugin = this.active.get(id)
@@ -252,6 +319,27 @@ export class PluginManager extends Events<{ change: () => void }> {
     }).finally(() => this.stopping.delete(id))
     this.stopping.set(id, pending)
     return pending
+  }
+
+  private validateDependencies(cls: PluginClass, trail: string[]): void {
+    const id = cls.manifest.id
+    for (const [consumerId, consumer] of this.active) {
+      const range = consumer.manifest.optionalDependencies?.[id]
+      if (range && !compatibleVersion(cls.manifest.version ?? '1.0.0', range))
+        throw new Error(`可选依赖版本不兼容：${consumerId} 需要 ${id} ${range}`)
+    }
+    if (trail.includes(id)) throw new Error(`插件循环依赖：${[...trail, id].join(' → ')}`)
+    for (const [dependency, range] of Object.entries(cls.manifest.dependencies ?? {})) {
+      const target = [...this.corePlugins, ...this.plugins].find(candidate => candidate.manifest.id === dependency)
+      if (!target) throw new Error(`缺少插件依赖：${dependency}`)
+      if (!compatibleVersion(target.manifest.version ?? '1.0.0', range)) throw new Error(`依赖版本不兼容：${dependency} ${range}`)
+      this.validateDependencies(target, [...trail, id])
+    }
+    for (const [dependency, range] of Object.entries(cls.manifest.optionalDependencies ?? {})) {
+      const target = [...this.corePlugins, ...this.plugins].find(candidate => candidate.manifest.id === dependency)
+      if (this.active.has(dependency) && target && !compatibleVersion(target.manifest.version ?? '1.0.0', range))
+        throw new Error(`可选依赖版本不兼容：${dependency}`)
+    }
   }
 
   private async prepareViews(): Promise<void> {
@@ -271,7 +359,7 @@ export class PluginManager extends Events<{ change: () => void }> {
   async disposeAll(): Promise<void> {
     await this.prepareViews()
     this.disposed = true
-    for (const entry of this.loading.values()) entry.cancelled = true
+    for (const entry of this.loading.values()) { entry.cancelled = true; entry.plugin?.abort() }
     await Promise.allSettled([...this.loading.values()].map(entry => entry.promise))
     await Promise.allSettled(this.stopping.values())
     try { await this.prepareViews() } catch (error) { this.disposed = false; throw error }

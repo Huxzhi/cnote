@@ -40,6 +40,10 @@ export interface ProjectPluginApi {
 
 export class ProjectPlugin extends Plugin {
   static manifest = {
+    version: '1.0.0', apiVersion: 1, execution: 'host',
+    permissions: ["metadata.read","vault.read","ui.views","ui.commands","vault.write"],
+    vaultPaths: ['**'],
+
     id: 'projects',
     name: '项目',
     description: '从项目说明文件与一级目录候选中汇总项目、任务、状态和进度。',

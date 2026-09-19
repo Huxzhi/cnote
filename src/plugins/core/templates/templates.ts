@@ -32,6 +32,10 @@ interface TemplatesData {
 
 export class TemplatesPlugin extends Plugin {
   static manifest = {
+    version: '1.0.0', apiVersion: 1, execution: 'host',
+    permissions: ["metadata.read","vault.read","ui.views","ui.commands","vault.write"],
+    vaultPaths: ['**'],
+
     id: 'templates',
     name: '模板',
     description: '读取并渲染 Vault 中的 Markdown 模板，供其他插件调用。',

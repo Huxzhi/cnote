@@ -52,6 +52,10 @@ export interface SyncApi {
 
 export class SyncPlugin extends Plugin {
   static manifest = {
+    version: '1.0.0', apiVersion: 1, execution: 'host',
+    permissions: ["metadata.read","vault.read","ui.views","ui.commands","vault.write","vault.delete","network.fetch"],
+    vaultPaths: ['**'],
+
     id: 'sync',
     name: '同步',
     description: '从 WebDAV 或 GitHub 下载文件到浏览器 OPFS Vault。',

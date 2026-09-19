@@ -48,8 +48,9 @@ test('all bundled plugin entry points self-register and preserve existing loadin
   const opfs = registry.forCondition('opfs')
   assert.deepEqual(opfs.corePlugins.map(plugin => plugin.manifest.id), [
     'markdown-editor', 'recall', 'bases', 'canvas', 'backlinks', 'file-explorer',
-    'image-viewer', 'pdf-viewer', 'search', 'tags', 'excalidraw', 'templates', 'daily-notes', 'sync',
+    'image-viewer', 'pdf-viewer', 'search', 'excalidraw', 'templates', 'daily-notes', 'sync',
   ])
-  assert.equal(opfs.plugins.length, 5)
+  assert.equal(opfs.plugins.length, 6)
+  assert.ok(opfs.plugins.some(plugin => plugin.manifest.id === 'tags'))
   assert.equal(registry.forCondition('local').corePlugins.some(plugin => plugin.manifest.id === 'sync'), false)
 })

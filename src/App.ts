@@ -43,6 +43,7 @@ import {
 } from './workspace/workspace.ts'
 
 export type AppEvents = {
+  'plugin-api-change': (id: string, available: boolean) => void
   'vault-switch-request': (kind: 'local' | 'opfs') => void
 }
 
@@ -167,6 +168,7 @@ export class App extends Events<AppEvents> {
     // 4. 插件加载完成后再挂载工作区，避免用户看到半初始化界面。
     const manager = this.createPluginManager(config)
     this.pluginManager = manager
+    await manager.refreshExternal()
     await manager.loadInitial()
     this.unmountWorkspace = mountWorkspace(
       workspace,
@@ -203,8 +205,12 @@ export class App extends Events<AppEvents> {
     if (this.pluginApis.has(id))
       throw new Error(`Plugin API "${id}" already registered`)
     this.pluginApis.set(id, api)
+    this.trigger('plugin-api-change', id, true)
     return () => {
-      if (this.pluginApis.get(id) === api) this.pluginApis.delete(id)
+      if (this.pluginApis.get(id) === api) {
+        this.pluginApis.delete(id)
+        this.trigger('plugin-api-change', id, false)
+      }
     }
   }
 

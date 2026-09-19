@@ -13,6 +13,11 @@ import { createBaseCodeBlockExtension } from './baseCodeBlockExtension.ts'
 
 export class BasesPlugin extends Plugin {
   static manifest = {
+    version: '1.0.0', apiVersion: 1, execution: 'host',
+    permissions: ["metadata.read","vault.read","ui.views","ui.commands","vault.write","editor.extension"],
+    vaultPaths: ['**'],
+    dependencies: { 'markdown-editor': '^1.0.0' },
+
     id: 'bases',
     name: 'Bases',
     description: '基于文件 metadata 的数据库列表与表格视图。',

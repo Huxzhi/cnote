@@ -1,5 +1,13 @@
 # Cnote
 
+### 数据能力与动态插件
+
+标签、链接、属性和列表解析由核心 MetadataCache 提供；关闭可选的标签插件仅关闭面板和高亮，编辑保存仍保留标签数据。插件通过数据 capabilities 声明需求，无需依赖标签界面插件。
+
+支持从 Vault 的 `.cnote/plugins/<id>/` 加载 `manifest.json`、单文件 ESM `main.js` 和可选 `styles.css`。设置 → 插件中扫描、确认权限并启用；新包默认关闭，代码更新或更换设备需要重新信任。当前是可信 host JavaScript，权限检查不构成安全沙箱。支持必需/可选依赖、版本检查、循环检测及卸载清理；内置 core 也声明统一契约。
+
+完整接口、权限范围、兼容边界与可运行示例见 [插件开发规范](docs/plugin-development.md) 和 [标签概览示例](examples/plugins/tag-summary/manifest.json)。
+
 项目图标采用液态玻璃风格：暖灰香槟色渐变圆角底、半透明折角笔记、边缘高光和带连接点的白色字母 C。矢量源文件为 `public/favicon.svg`，同时提供 32px 浏览器图标及 180px Apple Touch 图标。
 
 Cnote 是一个运行在浏览器中的 Vault 笔记应用。文件可以来自用户授权的本地文件夹，也可以位于浏览器的 OPFS。`main.ts` 先取得一个 `VaultAdapter`，再为它创建一个 `App`；`App.start()` 在内部创建唯一的 `Vault`、MetadataCache、Workspace、命令、设置和插件运行环境。

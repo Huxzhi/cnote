@@ -170,6 +170,10 @@ export class SearchView extends ItemView {
 
 export class SearchPlugin extends Plugin {
   static manifest = {
+    version: '1.0.0', apiVersion: 1, execution: 'host',
+    permissions: ["metadata.read","vault.read","ui.views","ui.commands"],
+    vaultPaths: ['**'],
+
     id: 'search',
     name: '搜索',
     description: '按需搜索 Vault 中所有 Markdown 文件的文件名和正文。',

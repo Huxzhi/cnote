@@ -384,6 +384,10 @@ export class CalendarView extends ItemView {
 
 export class CalendarPlugin extends Plugin {
   static manifest = {
+    version: '1.0.0', apiVersion: 1, execution: 'host',
+    permissions: ["metadata.read","vault.read","ui.views","ui.commands"],
+    vaultPaths: ['**'],
+
     id: 'calendar',
     name: '日历',
     description: '按日期展示 Markdown 文件、提醒和外部日程，支持日、周、月视图。',

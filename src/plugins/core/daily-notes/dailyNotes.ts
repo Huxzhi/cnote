@@ -29,6 +29,10 @@ interface DailyNotesData {
 
 export class DailyNotesPlugin extends Plugin {
   static manifest = {
+    version: '1.0.0', apiVersion: 1, execution: 'host',
+    permissions: ["metadata.read","vault.read","ui.views","ui.commands","vault.write"],
+    vaultPaths: ['**'],
+
     id: 'daily-notes',
     name: '日记',
     description: '按日期创建和打开日记，并可使用模板初始化内容。',

@@ -23,6 +23,10 @@ export interface TaskPluginApi {
 
 export class TaskPlugin extends Plugin {
   static manifest = {
+    version: '1.0.0', apiVersion: 1, execution: 'host',
+    permissions: ["metadata.read","vault.read","ui.views","ui.commands","vault.write"],
+    vaultPaths: ['**'],
+
     id: 'tasks',
     name: '任务汇总',
     description: '汇总 MetadataCache 中的任务，并保存可切换的过滤方案。',

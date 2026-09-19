@@ -63,6 +63,10 @@ const MAX_RECENT = 20
 // 演示插件：记录打开过的 Markdown 文件，持久化到 .cnote/plugins/recent-files/data.json。
 export class RecentFilesPlugin extends Plugin {
   static manifest = {
+    version: '1.0.0', apiVersion: 1, execution: 'host',
+    permissions: ["metadata.read","vault.read","ui.views","ui.commands"],
+    vaultPaths: ['**'],
+
     id: 'recent-files',
     name: '最近文件',
     description: '记录打开过的 Markdown 文件，点击可重新打开。',
