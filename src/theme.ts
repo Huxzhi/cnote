@@ -322,6 +322,7 @@ export function applyAppearance(
   if (!appearance.backgroundImagePath || backgroundImageUrl === null) {
     delete element.dataset.customBackground;
     element.style.removeProperty('--custom-background-image');
+    element.style.removeProperty('--custom-background-opacity');
     element.style.removeProperty('--workspace-bg');
     element.style.removeProperty('--workspace-main-bg');
     element.style.removeProperty('--workspace-main-content');
@@ -331,39 +332,11 @@ export function applyAppearance(
     return;
   }
 
-  const surfaceOpacity = 100 - normalizeBackgroundOpacity(
-    appearance.backgroundOpacity,
-  );
   element.dataset.customBackground = 'true';
   if (backgroundImageUrl !== undefined)
-    element.style.setProperty(
-      '--custom-background-image',
-      `url("${backgroundImageUrl}")`,
-    );
-  element.style.setProperty(
-    '--workspace-bg',
-    `color-mix(in srgb, var(--color-bg) ${surfaceOpacity}%, transparent)`,
-  );
-  element.style.setProperty(
-    '--workspace-main-bg',
-    `color-mix(in srgb, var(--color-main-bg) ${surfaceOpacity}%, transparent)`,
-  );
-  element.style.setProperty(
-    '--workspace-main-content',
-    `color-mix(in srgb, var(--color-main-content) ${surfaceOpacity}%, transparent)`,
-  );
-  element.style.setProperty(
-    '--workspace-sidebar-bg',
-    `color-mix(in srgb, var(--color-sidebar-bg) ${surfaceOpacity}%, transparent)`,
-  );
-  element.style.setProperty(
-    '--workspace-sidebar-content',
-    `color-mix(in srgb, var(--color-sidebar-content) ${surfaceOpacity}%, transparent)`,
-  );
-  element.style.setProperty(
-    '--workspace-surface',
-    `color-mix(in srgb, var(--color-surface) ${surfaceOpacity}%, transparent)`,
-  );
+    element.style.setProperty('--custom-background-image', `url("${backgroundImageUrl}")`);
+  element.style.setProperty('--custom-background-opacity',
+    String(normalizeBackgroundOpacity(appearance.backgroundOpacity) / 100));
 }
 
 export function setTheme(storage: StorageLike, themeId: ThemeId): void {

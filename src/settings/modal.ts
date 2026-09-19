@@ -408,7 +408,7 @@ export class SettingsModal extends Modal {
 
     new Setting(this.contentEl_)
       .setName('背景图片不透明度')
-      .setDesc('0% 为完全透明，100% 为完全显示。')
+      .setDesc('只控制图片本身：0% 隐藏，100% 完全显示。文字清晰度可在主题扩展中通过「正文底色不透明度」单独调整。')
       .setDisabled(!appearance.backgroundImagePath)
       .addSlider((slider) =>
         slider

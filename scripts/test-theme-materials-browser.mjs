@@ -22,6 +22,20 @@ try {
   })
   assert.equal(await page.evaluate(()=>Boolean(window.cnoteApp.getPluginApi('tasks'))),false)
 
+  await page.evaluate(async()=>{
+    const t=await import('/src/theme.ts');
+    const svg='<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><defs><linearGradient id="g"><stop stop-color="#bd8565"/><stop offset="1" stop-color="#576b62"/></linearGradient></defs><rect width="1280" height="720" fill="url(#g)"/><circle cx="300" cy="300" r="240" fill="#e6cda4"/></svg>';
+    t.applyAppearance({...t.readAppearance(window.cnoteApp.configStore),theme:'light',backgroundImagePath:'.cnote/backgrounds/test.svg',backgroundOpacity:100},undefined,'data:image/svg+xml,'+encodeURIComponent(svg));
+  });
+  const surface = page.locator('.workspace-region--main .pane-tabs__content').first();
+  assert.match(await surface.evaluate(el=>getComputedStyle(el).backgroundColor),/0\.92/);
+  assert.equal(await page.locator('.markdown-editor .cm-editor').evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
+  await page.screenshot({path:'node_modules/theme-background-separated.png'});
+  await page.evaluate(()=>document.documentElement.style.setProperty('--workspace-content-opacity','100%'));
+  assert.ok(!/0\.92/.test(await surface.evaluate(el=>getComputedStyle(el).backgroundColor)));
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('.workspace'),'::before').opacity),'1');
+  await page.evaluate(()=>document.documentElement.style.setProperty('--custom-background-opacity','0'));
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('.workspace'),'::before').opacity),'0');
   for (const theme of ['dark','light','sepia','contrast']) {
     await page.evaluate(async theme=>{
       const t=await import('/src/theme.ts');t.setTheme(window.cnoteApp.configStore,theme);

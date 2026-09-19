@@ -282,10 +282,14 @@ MetadataCache 归档属于 Vault 的可同步数据。OPFS 写 checkpoint、delt
 | `--workspace-panel-gap` | `6px` | 0–16px，工作区外缘留白 |
 | `--workspace-glass-blur` | `20px` | 0–32px，导航/浮层模糊 |
 | `--workspace-glass-opacity` | `88%` | 70–100%，玻璃底色不透明度 |
+| `--workspace-content-opacity` | `92%` | 0–100%，背景图片上方的正文底色 |
+| `--workspace-sidebar-opacity` | `86%` | 0–100%，背景图片上方的侧栏底色 |
 | `--workspace-shadow-opacity` | `18%` | 0–40%，阴影浓度 |
 | `--workspace-motion-duration` | `160ms` | 0–300ms，控件反馈动效 |
 
 例如只在主题包的 `values` 中加入 `"--workspace-glass-opacity": "100%"` 和 `"--workspace-panel-radius": "8px"`，其他样式继续沿用当前基础主题。模糊、阴影和动效分别设为 0 即可关闭。旧版主题包保持兼容；恢复默认清除覆盖值。高对比主题、系统减少透明度/增强对比偏好和不支持背景模糊的浏览器使用实色材质；减少动态效果时关闭新增动效。
+
+背景图片、正文底色、侧栏底色与导航玻璃的不透明度独立控制。背景图片不透明度仅影响图片本身；正文默认 92%、侧栏默认 86% 的底色用于隔开图片和文字，设为 100% 完全遮住内容区后方的图片。正文底色只绘制一次，编辑器内层不重复叠加透明底色；未设置图片时沿用实色主题，高对比或减少透明度偏好下内容区保持实色。
 
 主题可导出为 `*.cnote-theme.json`：
 

@@ -30,6 +30,8 @@ export type ThemeVariableName =
   | '--workspace-popover-radius'
   | '--workspace-panel-gap'
   | '--workspace-glass-blur'
+  | '--workspace-content-opacity'
+  | '--workspace-sidebar-opacity'
   | '--workspace-glass-opacity'
   | '--workspace-shadow-opacity'
   | '--workspace-motion-duration';
@@ -77,6 +79,8 @@ export const WORKSPACE_STYLE_DEFAULTS: Readonly<
   '--workspace-panel-gap': '6px',
   '--workspace-glass-blur': '20px',
   '--workspace-glass-opacity': '88%',
+  '--workspace-content-opacity': '92%',
+  '--workspace-sidebar-opacity': '86%',
   '--workspace-shadow-opacity': '18%',
   '--workspace-motion-duration': '160ms',
 };
@@ -130,6 +134,8 @@ export const THEME_COLOR_CONTROLS: readonly ThemeColorControl[] = [
 ];
 
 export const THEME_SIZE_CONTROLS: readonly ThemeSizeControl[] = [
+  { variable: '--workspace-content-opacity', name: '正文底色不透明度', description: '背景图片上方的正文底色（%），越高文字越清晰，100 为实色', min: 0, max: 100, step: 1, unit: '%' },
+  { variable: '--workspace-sidebar-opacity', name: '侧栏底色不透明度', description: '文件树等侧栏底色（%），独立于正文和背景图片', min: 0, max: 100, step: 1, unit: '%' },
   { variable: '--workspace-panel-radius', name: '面板圆角', description: '工作区面板圆角（像素）', min: 0, max: 28, step: 1, unit: 'px' },
   { variable: '--workspace-popover-radius', name: '浮层圆角', description: '菜单与对话框圆角（像素）', min: 0, max: 28, step: 1, unit: 'px' },
   { variable: '--workspace-panel-gap', name: '面板留白', description: '工作区外缘留白（像素），设为 0 更紧凑', min: 0, max: 16, step: 1, unit: 'px' },

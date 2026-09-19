@@ -128,7 +128,8 @@ test('applyAppearance configures and removes the background layer', () => {
   );
   assert.equal(target.dataset.customBackground, 'true');
   assert.equal(vars.get('--custom-background-image'), `url("${imageUrl}")`);
-  assert.match(vars.get('--workspace-main-content')!, /60%/);
+  assert.equal(vars.get('--custom-background-opacity'), '0.4');
+  assert.equal(vars.has('--workspace-main-content'), false);
 
   applyAppearance(
     {
@@ -142,6 +143,7 @@ test('applyAppearance configures and removes the background layer', () => {
   );
   assert.equal(target.dataset.customBackground, undefined);
   assert.equal(vars.has('--custom-background-image'), false);
+  assert.equal(vars.has('--custom-background-opacity'), false);
 });
 
 test('theme extensions override the base theme and can be reset', () => {
@@ -212,6 +214,8 @@ test('material overrides validate units, survive export and reset independently 
   setThemeVariable(source, '--workspace-glass-blur', '0px');
   setThemeVariable(source, '--workspace-motion-duration', '0ms');
   setThemeVariable(source, '--workspace-panel-radius', '20px');
+  setThemeVariable(source, '--workspace-content-opacity', '97%');
+  setThemeVariable(source, '--workspace-sidebar-opacity', '80%');
   assert.throws(() => setThemeVariable(source, '--workspace-glass-opacity', '95px'));
   assert.throws(() => setThemeVariable(source, '--workspace-glass-opacity', '20%'));
   assert.throws(() => setThemeVariable(source, '--workspace-motion-duration', '301ms'));

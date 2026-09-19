@@ -6,8 +6,28 @@
   --workspace-panel-gap: 6px;
   --workspace-glass-blur: 20px;
   --workspace-glass-opacity: 88%;
+  --workspace-content-opacity: 92%;
+  --workspace-sidebar-opacity: 86%;
   --workspace-shadow-opacity: 18%;
   --workspace-motion-duration: 160ms;
+}
+
+/* Paint each content surface once. Nested editor layers must not accumulate
+   alpha, otherwise changing opacity barely reveals the background image. */
+:root[data-custom-background='true'] .workspace::before {
+  opacity: var(--custom-background-opacity, 0.35);
+}
+:root[data-custom-background='true'] .workspace-region .pane-tabs {
+  background: transparent;
+}
+:root[data-custom-background='true'] .workspace-region--main .pane-tabs__content {
+  background: color-mix(in srgb, var(--color-main-content) var(--workspace-content-opacity), transparent);
+}
+:root[data-custom-background='true'] :is(.workspace-region--left, .workspace-region--right) .pane-tabs__content {
+  background: color-mix(in srgb, var(--color-sidebar-content) var(--workspace-sidebar-opacity), transparent);
+}
+:root[data-custom-background='true'] :is(.markdown-view__scroll, .markdown-related-pages, .markdown-editor .cm-editor) {
+  background: transparent;
 }
 
 .workspace-body {
@@ -89,11 +109,17 @@
   .workspace *, .menu-item, .notice { transition: none !important; animation: none !important; }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  :root[data-custom-background='true'] .workspace-region .pane-tabs__content {
+    background: var(--color-main-content);
+  }
   .pane-tabs__bar, .workspace-ribbon, .workspace-statusbar, .menu, .modal, .notice {
     background: var(--color-surface-raised);
     backdrop-filter: none;
     box-shadow: none;
   }
+}
+:root[data-theme='contrast'][data-custom-background='true'] .workspace-region .pane-tabs__content {
+  background: var(--color-main-content);
 }
 :root[data-theme='contrast'] :is(.pane-tabs__bar, .workspace-ribbon, .workspace-statusbar, .menu, .modal, .notice) {
   background: var(--color-surface-raised);
