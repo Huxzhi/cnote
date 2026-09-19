@@ -10,6 +10,8 @@ export const darkTheme = EditorView.theme(
       minHeight: '100%',
       height: 'auto',
     },
+    '&.cm-focused': { outline: 'none' },
+    '.cm-content:focus': { outline: 'none' },
     '.cm-scroller': {
       minHeight: '100%',
       height: 'auto',
