@@ -1,0 +1,102 @@
+/* Geometry and material tokens can be overridden independently by theme packages.
+   Derived values live on each surface so scoped CSS overrides also work. */
+:root {
+  --workspace-panel-radius: 14px;
+  --workspace-popover-radius: 16px;
+  --workspace-panel-gap: 6px;
+  --workspace-glass-blur: 20px;
+  --workspace-glass-opacity: 88%;
+  --workspace-shadow-opacity: 18%;
+  --workspace-motion-duration: 160ms;
+}
+
+.workspace-body {
+  box-sizing: border-box;
+  padding: var(--workspace-panel-gap);
+}
+.workspace-region { background: transparent; }
+.workspace-region__body {
+  box-sizing: border-box;
+  padding-inline: calc(var(--workspace-panel-gap) / 2);
+}
+.pane-tabs {
+  border-radius: var(--workspace-panel-radius);
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
+}
+.pane-tabs__bar {
+  padding: 4px;
+  gap: 4px;
+  border-bottom-color: var(--color-border-subtle);
+}
+.pane-tabs__strip { gap: 3px; }
+.pane-tabs__tab {
+  border: 1px solid transparent;
+  border-radius: var(--workspace-control-radius);
+  height: var(--workspace-tab-height);
+  color: var(--color-text-muted);
+  transition: background var(--workspace-motion-duration) ease,
+    color var(--workspace-motion-duration) ease;
+}
+.pane-tabs__tab:hover { background: var(--color-surface-hover); }
+.pane-tabs__tab--active {
+  color: var(--color-text);
+  border-color: var(--color-border);
+  background: var(--color-surface-raised);
+  box-shadow: 0 2px 5px color-mix(in srgb, #000 var(--workspace-shadow-opacity), transparent);
+}
+.workspace-ribbon {
+  border: 0;
+  border-radius: var(--workspace-panel-radius);
+  margin-right: var(--workspace-panel-gap);
+}
+.menu, .modal, .notice {
+  font-family: var(--workspace-font-family);
+  border-radius: var(--workspace-popover-radius);
+  border: 1px solid var(--color-border);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, white 14%, transparent),
+    0 12px 40px color-mix(in srgb, #000 var(--workspace-shadow-opacity), transparent);
+}
+.menu-item, .settings-view__row button, .settings-view__row input:not([type='range']):not([type='checkbox']),
+.settings-sidebar__item { border-radius: var(--workspace-control-radius); }
+.settings-sidebar { background: transparent; }
+.notice { animation-duration: var(--workspace-motion-duration); }
+.workspace-statusbar { border-top-left-radius: var(--workspace-panel-radius); }
+
+/* Solid fallback is the default; blur only the navigation and overlay layers. */
+.pane-tabs__bar, .workspace-ribbon, .workspace-statusbar, .menu, .modal, .notice {
+  background: var(--color-surface-raised);
+}
+@supports (backdrop-filter: blur(1px)) {
+  .pane-tabs__bar, .workspace-ribbon, .workspace-statusbar, .menu, .modal, .notice {
+    background: linear-gradient(145deg, color-mix(in srgb, white 5%, transparent), transparent 65%),
+      color-mix(in srgb, var(--color-surface-raised) var(--workspace-glass-opacity), transparent);
+    backdrop-filter: blur(var(--workspace-glass-blur)) saturate(115%);
+  }
+}
+.workspace-ribbon__icon, .menu-item {
+  transition: background var(--workspace-motion-duration) ease;
+}
+.workspace :focus-visible, .menu :focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+@media (max-width: 600px) {
+  .workspace-body { padding: min(var(--workspace-panel-gap), 3px); }
+  .pane-tabs__bar { padding: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace *, .menu-item, .notice { transition: none !important; animation: none !important; }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .pane-tabs__bar, .workspace-ribbon, .workspace-statusbar, .menu, .modal, .notice {
+    background: var(--color-surface-raised);
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+}
+:root[data-theme='contrast'] :is(.pane-tabs__bar, .workspace-ribbon, .workspace-statusbar, .menu, .modal, .notice) {
+  background: var(--color-surface-raised);
+  backdrop-filter: none;
+  box-shadow: none;
+}

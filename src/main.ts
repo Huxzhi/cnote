@@ -17,6 +17,7 @@ import { reopenManagedVault } from './vault/adapters/opfs.ts'
 import type { VaultAdapter } from './vault/adapters/VaultAdapter.ts'
 import { renderVaultGate, type VaultOpenKind } from './vaultGate.ts'
 import './workspace/layout.css'
+import './workspace/materials.css'
 import { registerOfflineApp } from './offline.ts'
 import { registerBundledPlugins } from './plugins/discoverPlugins.ts'
 

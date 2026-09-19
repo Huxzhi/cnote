@@ -25,7 +25,14 @@ export type ThemeVariableName =
   | '--workspace-tab-height'
   | '--workspace-control-radius'
   | '--workspace-content-width'
-  | '--workspace-divider-size';
+  | '--workspace-divider-size'
+  | '--workspace-panel-radius'
+  | '--workspace-popover-radius'
+  | '--workspace-panel-gap'
+  | '--workspace-glass-blur'
+  | '--workspace-glass-opacity'
+  | '--workspace-shadow-opacity'
+  | '--workspace-motion-duration';
 
 export interface ThemeExtension {
   name: string;
@@ -50,7 +57,7 @@ export interface ThemeSizeControl {
   min: number;
   max: number;
   step: number;
-  unit: 'px';
+  unit: 'px' | '%' | 'ms';
 }
 
 export const DEFAULT_THEME_EXTENSION_NAME = '我的主题';
@@ -65,6 +72,13 @@ export const WORKSPACE_STYLE_DEFAULTS: Readonly<
   '--workspace-control-radius': '6px',
   '--workspace-content-width': '864px',
   '--workspace-divider-size': '4px',
+  '--workspace-panel-radius': '14px',
+  '--workspace-popover-radius': '16px',
+  '--workspace-panel-gap': '6px',
+  '--workspace-glass-blur': '20px',
+  '--workspace-glass-opacity': '88%',
+  '--workspace-shadow-opacity': '18%',
+  '--workspace-motion-duration': '160ms',
 };
 
 export const THEME_COLOR_CONTROLS: readonly ThemeColorControl[] = [
@@ -116,6 +130,13 @@ export const THEME_COLOR_CONTROLS: readonly ThemeColorControl[] = [
 ];
 
 export const THEME_SIZE_CONTROLS: readonly ThemeSizeControl[] = [
+  { variable: '--workspace-panel-radius', name: '面板圆角', description: '工作区面板圆角（像素）', min: 0, max: 28, step: 1, unit: 'px' },
+  { variable: '--workspace-popover-radius', name: '浮层圆角', description: '菜单与对话框圆角（像素）', min: 0, max: 28, step: 1, unit: 'px' },
+  { variable: '--workspace-panel-gap', name: '面板留白', description: '工作区外缘留白（像素），设为 0 更紧凑', min: 0, max: 16, step: 1, unit: 'px' },
+  { variable: '--workspace-glass-blur', name: '玻璃模糊', description: '导航和浮层背景模糊（像素），0 为关闭', min: 0, max: 32, step: 1, unit: 'px' },
+  { variable: '--workspace-glass-opacity', name: '玻璃不透明度', description: '导航和浮层底色比例（%），100 为不透明', min: 70, max: 100, step: 1, unit: '%' },
+  { variable: '--workspace-shadow-opacity', name: '阴影浓度', description: '浮层阴影浓度（%），0 为关闭', min: 0, max: 40, step: 1, unit: '%' },
+  { variable: '--workspace-motion-duration', name: '动效时长', description: '控件反馈时长（毫秒），0 为关闭', min: 0, max: 300, step: 10, unit: 'ms' },
   {
     variable: '--workspace-font-size',
     name: '界面字号',
@@ -318,12 +339,12 @@ function normalizeThemeVariableValue(
     return COLOR_PATTERN.test(normalized) ? normalized : null;
   const control = SIZE_CONTROLS.get(variable);
   if (!control) return null;
-  const match = /^(\d+(?:\.\d+)?)px$/.exec(normalized);
-  if (!match) return null;
+  const match = /^(\d+(?:\.\d+)?)(px|%|ms)$/.exec(normalized);
+  if (!match || match[2] !== control.unit) return null;
   const number = Number(match[1]);
   if (!Number.isFinite(number) || number < control.min || number > control.max)
     return null;
-  return `${number}px`;
+  return `${number}${control.unit}`;
 }
 
 function normalizeThemeName(value: unknown): string {

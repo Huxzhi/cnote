@@ -273,6 +273,20 @@ MetadataCache 归档属于 Vault 的可同步数据。OPFS 写 checkpoint、delt
 
 主题采用“内置主题 + 覆盖变量”模型。`src/theme.ts` 负责读取、保存和应用当前外观，`src/themeExtension.ts` 定义允许扩展的变量、默认 Workspace 尺寸以及主题文件格式。内置主题提供深色、云白、深海蓝、松林绿、蔷薇雾、暖纸和高对比七组完整配色；用户在外观设置中修改的颜色、字号、正文宽度、Ribbon、标签栏、状态栏、圆角和分隔条尺寸只作为覆盖值保存。
 
+工作区采用圆角面板和轻玻璃导航/浮层，材质样式集中在 `src/workspace/materials.css`。参考 [VS Code Modern UI](https://code.visualstudio.com/updates/v1_129#_modern-ui-preview-experimental) 的工作区层级和 [Apple Liquid Glass](https://developer.apple.com/design/human-interface-guidelines/materials) 的导航材质，使用网页 CSS 实现半透明、模糊和高光效果。正文不添加模糊。进入「设置 → 外观 → 主题扩展」可实时局部调整以下变量，保存到当前 Vault 并随主题 JSON 导入导出：
+
+| 变量 | 默认值 | 可调范围 |
+| --- | --- | --- |
+| `--workspace-panel-radius` | `14px` | 0–28px，面板圆角 |
+| `--workspace-popover-radius` | `16px` | 0–28px，菜单/对话框圆角 |
+| `--workspace-panel-gap` | `6px` | 0–16px，工作区外缘留白 |
+| `--workspace-glass-blur` | `20px` | 0–32px，导航/浮层模糊 |
+| `--workspace-glass-opacity` | `88%` | 70–100%，玻璃底色不透明度 |
+| `--workspace-shadow-opacity` | `18%` | 0–40%，阴影浓度 |
+| `--workspace-motion-duration` | `160ms` | 0–300ms，控件反馈动效 |
+
+例如只在主题包的 `values` 中加入 `"--workspace-glass-opacity": "100%"` 和 `"--workspace-panel-radius": "8px"`，其他样式继续沿用当前基础主题。模糊、阴影和动效分别设为 0 即可关闭。旧版主题包保持兼容；恢复默认清除覆盖值。高对比主题、系统减少透明度/增强对比偏好和不支持背景模糊的浏览器使用实色材质；减少动态效果时关闭新增动效。
+
 主题可导出为 `*.cnote-theme.json`：
 
 ```json

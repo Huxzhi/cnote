@@ -204,3 +204,22 @@ test('theme package import rejects unknown variables and unsafe values', () => {
   );
   assert.equal(readAppearance(storage).themeExtension, null);
 });
+
+test('material overrides validate units, survive export and reset independently of base colors', () => {
+  const source = new MemoryStorage();
+  setTheme(source, 'light');
+  setThemeVariable(source, '--workspace-glass-opacity', '95%');
+  setThemeVariable(source, '--workspace-glass-blur', '0px');
+  setThemeVariable(source, '--workspace-motion-duration', '0ms');
+  setThemeVariable(source, '--workspace-panel-radius', '20px');
+  assert.throws(() => setThemeVariable(source, '--workspace-glass-opacity', '95px'));
+  assert.throws(() => setThemeVariable(source, '--workspace-glass-opacity', '20%'));
+  assert.throws(() => setThemeVariable(source, '--workspace-motion-duration', '301ms'));
+  const target = new MemoryStorage();
+  importTheme(target, exportTheme(source));
+  assert.deepEqual(readAppearance(target), readAppearance(source));
+  assert.equal(getAppearanceThemeValue(readAppearance(target), '--color-accent'), '#4f6bed');
+  resetThemeExtension(target);
+  assert.equal(getAppearanceThemeValue(readAppearance(target), '--workspace-panel-radius'), '14px');
+  assert.equal(getAppearanceThemeValue(readAppearance(target), '--workspace-glass-opacity'), '88%');
+});
