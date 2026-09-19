@@ -13,6 +13,10 @@ export function createPluginContext(plugin: Plugin) {
     if (!manifest.permissions?.includes(permission)) throw new Error(`插件未声明权限：${permission}`)
   }
   const path = (permission: string, value: string) => { allow(permission); checkPluginPath(value, manifest.vaultPaths) }
+  const requireMetadata = () => {
+    allow('metadata.read')
+    if (!app.metadataCache.initialized) throw new Error('MetadataCache 尚未初始化，请在 onResolved 后读取数据')
+  }
   return Object.freeze({
     id: manifest.id,
     sdk: pluginSdk,
@@ -23,14 +27,15 @@ export function createPluginContext(plugin: Plugin) {
       save: (value: unknown) => { if (plugin.signal.aborted) throw new Error('插件已卸载'); return app.writePluginData(manifest.id, value) },
     },
     metadata: {
+      get initialized() { allow('metadata.read'); return app.metadataCache.initialized },
       whenReady: () => { allow('metadata.read'); return app.metadataCache.whenReady() },
       whenSettled: () => { allow('metadata.read'); return app.metadataCache.whenSettled() },
-      onResolve: (callback: (file: string) => void) => { allow('metadata.read'); plugin.register(app.metadataCache.on('resolve', callback)) },
-      getTags: () => { allow('metadata.read'); return app.metadataCache.getTags() },
-      getFile: (file: string) => { allow('metadata.read'); return structuredClone(app.metadataCache.get(file)) },
-      onChanged: (callback: (file: string) => void) => { allow('metadata.read'); plugin.register(app.metadataCache.on('changed', callback)) },
-      onDeleted: (callback: (file: string) => void) => { allow('metadata.read'); plugin.register(app.metadataCache.on('deleted', callback)) },
-      onResolved: (callback: () => void) => { allow('metadata.read'); plugin.register(app.metadataCache.on('resolved', callback)) },
+      onResolve: (callback: (file: string) => void) => { allow('metadata.read'); plugin.register(app.metadataCache.on('resolve', file => { if (app.metadataCache.initialized) callback(file) })) },
+      getTags: () => { requireMetadata(); return app.metadataCache.getTags() },
+      getFile: (file: string) => { requireMetadata(); return structuredClone(app.metadataCache.get(file)) },
+      onChanged: (callback: (file: string) => void) => { allow('metadata.read'); plugin.register(app.metadataCache.on('changed', file => { if (app.metadataCache.initialized) callback(file) })) },
+      onDeleted: (callback: (file: string) => void) => { allow('metadata.read'); plugin.register(app.metadataCache.on('deleted', file => { if (app.metadataCache.initialized) callback(file) })) },
+      onResolved: (callback: () => void) => { allow('metadata.read'); plugin.register(app.metadataCache.on('resolved', () => { if (app.metadataCache.initialized) callback() })) },
     },
     vault: {
       read: (file: string) => { path('vault.read', file); return app.vault.read(file) },

@@ -30,6 +30,11 @@ export function renderBase(
   container: HTMLElement,
   options: BaseRendererOptions,
 ): void {
+  if (!options.metadata.initialized) {
+    mountedBases.delete(container)
+    container.textContent = '正在初始化索引…'
+    return
+  }
   const mounted = mountedBases.get(container)
   if (mounted && mounted.source === options.source && mounted.path === options.sourcePath &&
     mounted.editable === Boolean(options.onSourceChange) && mounted.viewName === options.viewName) {

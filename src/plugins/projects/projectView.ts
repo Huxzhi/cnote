@@ -93,6 +93,7 @@ export class ProjectView extends ItemView {
   }
 
   private render(): void {
+    if (!this.app.metadataCache.initialized) { this.contentEl.textContent = '正在初始化索引…'; return }
     const collection = this.api.getCollection()
     if (this.selectedProjectId) {
       const project = collection.projects.find((candidate) =>
@@ -305,6 +306,8 @@ export class ProjectView extends ItemView {
   }
 
   private refresh(): void {
+    if (!this.app.metadataCache.initialized) return
+    if (!this.resultsEl) { this.render(); return }
     if (this.selectedProjectId) this.render()
     else this.renderResults()
   }

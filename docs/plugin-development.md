@@ -2,6 +2,8 @@
 
 ## 数据能力与界面插件
 
+读取数据前必须检查 `ctx.metadata.initialized`。推荐注册 `ctx.metadata.onResolved(refresh)` 后执行 `if (ctx.metadata.initialized) refresh()`；初始化前只创建界面和显示加载状态。SDK 在初始化前不转发 metadata 更新回调，getTags/getFile 会拒绝提前读取。内置插件同样检查 `app.metadataCache.initialized`；核心解析与索引构建本身不受此界面门槛限制。initialized 在后续增量更新期间保持 true，数据一致性仍以 resolved 为准。
+
 Vault、MetadataCache、Workspace 和插件生命周期属于运行时服务。标签、链接、属性和列表的基础解析与索引由 MetadataCache 提供，编辑器的数据 StateField 由编辑器安装，不由可选的高亮插件安装。关闭 `tags` 只移除标签面板及高亮；Base、搜索、其他插件仍能读取标签数据。基础解析目前始终开启，避免缓存因界面开关变成不完整数据。
 
 使用 `capabilities: ["metadata.tags"]` 声明所需数据能力；不要为读取标签而依赖 `tags` 界面插件。当前还支持 `metadata.links`、`metadata.properties`、`metadata.lists`。自定义解析器注册和按需调度不在 API 1 中。

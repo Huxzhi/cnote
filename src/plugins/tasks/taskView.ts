@@ -33,6 +33,8 @@ export class TaskView extends ItemView {
     this.contentEl.className = 'workspace-view-content task-view'
     this.api = this.app.getPluginApi<TaskPluginApi>('tasks')!
     const refreshMetadata = () => {
+      if (!this.app.metadataCache.initialized) return
+      if (!this.resultsEl) { this.render(); return }
       this.renderResults()
       this.refreshPropertySuggestions()
       this.refreshTagSuggestions()
@@ -78,6 +80,7 @@ export class TaskView extends ItemView {
   }
 
   private render(): void {
+    if (!this.app.metadataCache.initialized) { this.contentEl.textContent = '正在初始化索引…'; return }
     this.contentEl.replaceChildren()
     this.propertySuggestionRows = []
     this.pathSuggestion = null
@@ -304,6 +307,7 @@ export class TaskView extends ItemView {
   }
 
   private refreshTagSuggestions(): void {
+    if (!this.app.metadataCache.initialized) return
     if (!this.tagSuggestion) return
     setTagSuggestionOptions(
       this.tagSuggestion.list,
@@ -313,6 +317,7 @@ export class TaskView extends ItemView {
   }
 
   private refreshPropertySuggestions(): void {
+    if (!this.app.metadataCache.initialized) return
     for (const row of this.propertySuggestionRows)
       this.updatePropertySuggestions(row)
   }
@@ -331,6 +336,7 @@ export class TaskView extends ItemView {
   }
 
   private renderResults(): void {
+    if (!this.app.metadataCache.initialized) return
     if (!this.summaryEl || !this.resultsEl || !this.pagerEl) return
     const data = this.api.getData()
     const preset = activePreset(data)

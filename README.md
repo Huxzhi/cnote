@@ -2,6 +2,8 @@
 
 ### 数据能力与动态插件
 
+`metadataCache.initialized` 是公开只读状态：首次完整扫描及派生索引完成前为 `false`，完成后为 `true`，关闭时恢复 `false`；后续正常增量更新不重置。依赖数据的视图在初始化期间显示“正在初始化索引…”，收到首次 `resolved` 后读取完整数据。动态插件通过 `ctx.metadata.initialized` 查询，SDK 在初始化前不转发数据更新事件，直接读取会抛出明确错误。插件应先订阅 `onResolved`，若当前已 initialized 再立即刷新；无需阻塞插件加载。
+
 Metadata 事件分为 `changed(path)`（单文件解析完成）、`resolve(path)`（该来源出链完成解析）、`resolved()`（本轮更新队列完成）。`deleted(path)` 在删除路径数据后通知，相关出链随后更新。增量和批量更新都发布完成事件，未变化的复查不重复广播。双链、标签、Base 和全局图谱聚合视图在 `resolved` 时刷新。`whenReady()` 等待首次完整扫描，必要时发起扫描；`whenSettled()` 等待 Vault 与 metadata 当前更新队列稳定，包含等待期间加入的任务。旧 `whenIdle()` 仍只等待调用时的 metadata 队列。不要在索引更新内部等待其自身队列。此事件约定参考 Obsidian，但参数保留 Cnote 的路径字符串，重命名仍兼容原有删除/更新通知。
 
 Metadata 双链索引区分批量扫描与日常更新：批量扫描完成后统一解析待更新出链；单文件更新只重算自身，以及受文件名、路径或别名变化影响的引用来源。`metadataCache.getOutgoingLinks(path)` 返回 `resolved` / `unresolved` 两组出链（未解析包含缺失和歧义）。目标名称反向索引同时覆盖两组，新增同名文件、删除或别名变动都能正确更新反链及重复引用计数。标签、属性等聚合索引目前仍采用全量重建。

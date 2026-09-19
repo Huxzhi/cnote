@@ -40,6 +40,7 @@ export class TagsView extends ItemView {
   }
 
   private render(): void {
+    if (!this.app.metadataCache.initialized) { this.contentEl.textContent = '正在初始化索引…'; return }
     const el = this.contentEl
     el.innerHTML = ''
     const tags = buildTagTree(this.app.metadataCache.values())

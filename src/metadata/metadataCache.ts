@@ -191,7 +191,9 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private preferWorkerForNextRebuild = false
   private metadataWorker: MetadataWorker | null = null
   private disposed = false
-  private initialized = false
+  private initializationComplete = false
+  /** True after the first full scan and its derived indexes are complete. */
+  get initialized(): boolean { return this.initializationComplete }
   private resolutionPending = false
 
   private constructor(vault: Vault, options: MetadataCacheOptions) {
@@ -248,6 +250,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.initializationComplete = false
     this.scanVersion++
     this.updateGeneration++
     if (this.autoExportTimer !== null) clearTimeout(this.autoExportTimer)
@@ -1145,7 +1148,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
   private markInitialized(): void {
     if (this.disposed || this.initialized) return
-    this.initialized = true
+    this.initializationComplete = true
     this.resolutionPending = true
   }
 

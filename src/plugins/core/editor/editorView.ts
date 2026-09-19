@@ -288,8 +288,8 @@ export class MarkdownView extends TextFileView {
         extensions: [
           EditorView.editorAttributes.of({ class: 'cnote-main-editor' }),
           frontmatterSuggestions.of({
-            getKeys: () => this.app.metadataCache.getFrontmatterKeys(),
-            getValues: key => this.app.metadataCache.getFrontmatterValues(key),
+            getKeys: () => this.app.metadataCache.initialized ? this.app.metadataCache.getFrontmatterKeys() : [],
+            getValues: key => this.app.metadataCache.initialized ? this.app.metadataCache.getFrontmatterValues(key) : [],
           }),
           basicSetup,
           [
@@ -325,10 +325,10 @@ export class MarkdownView extends TextFileView {
             ),
             embedTheme,
             createEditorCompletion(
-              () => this.app.metadataCache.getFileMetas(),
+              () => this.app.metadataCache.initialized ? this.app.metadataCache.getFileMetas() : {},
               (property) =>
-                this.app.metadataCache.getPropertyValues(property),
-              () => this.app.metadataCache.getPropertyKeys(),
+                this.app.metadataCache.initialized ? this.app.metadataCache.getPropertyValues(property) : [],
+              () => this.app.metadataCache.initialized ? this.app.metadataCache.getPropertyKeys() : [],
             ),
             createFileDropExtension(this.app.dragManager, (target) =>
               this.app.metadataCache.resolveLink(target)),
@@ -467,6 +467,7 @@ export class MarkdownView extends TextFileView {
   }
 
   private renderRelatedPagesNow(): void {
+    if (!this.app.metadataCache.initialized) return
     if (!this.relatedPagesDirty || !this.cm) return
     this.relatedPagesDirty = false
     this.disposeRelatedPages()
@@ -509,6 +510,7 @@ export class MarkdownView extends TextFileView {
   }
 
   private refreshRegisteredExtensionData(refreshEmbeds: boolean): void {
+    if (!this.app.metadataCache.initialized) return
     if (!this.cm) return
     const effects = [refreshMarkdownEditorExtensions.of(undefined)]
     if (refreshEmbeds) effects.push(refreshEmbedPreviews.of(undefined))

@@ -31,6 +31,7 @@ export class BacklinksView extends ItemView {
   }
 
   private render(): void {
+    if (!this.app.metadataCache.initialized) { this.contentEl.textContent = '正在初始化索引…'; return }
     this.disposeContexts()
     const el = this.contentEl
     el.innerHTML = ''

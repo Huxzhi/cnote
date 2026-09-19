@@ -86,6 +86,7 @@ export function createInlineTagExtension(
         ) as HTMLElement | null | undefined
         const tag = part?.dataset.tag
         if (!tag) return false
+        if (!context.app.metadataCache.initialized) return false
         event.preventDefault()
         event.stopPropagation()
         openTagFilesModal(

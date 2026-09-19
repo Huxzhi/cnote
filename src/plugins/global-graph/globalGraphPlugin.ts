@@ -37,6 +37,7 @@ export class GlobalGraphView extends ItemView {
   }
 
   private render(): void {
+    if (!this.app.metadataCache.initialized) { this.contentEl.textContent = '正在初始化索引…'; return }
     this.disposeViewport?.()
     this.disposeViewport = null
     this.contentEl.replaceChildren()

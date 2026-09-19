@@ -150,6 +150,7 @@ export class ProjectPlugin extends Plugin {
 
   private getCollection(): ProjectCollection {
     const metadata = this.app.metadataCache
+    if (!metadata.initialized) return { projects: [], unassignedTasks: [] }
     return collectProjects({
       roots: this.data.roots,
       status: this.data.status,

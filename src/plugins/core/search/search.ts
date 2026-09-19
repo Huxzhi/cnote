@@ -101,6 +101,10 @@ export class SearchView extends ItemView {
   private scheduleSearch(delay = SEARCH_DELAY): void {
     if (this.timer !== null) clearTimeout(this.timer)
     this.controller?.abort()
+    if (!this.app.metadataCache.initialized) {
+      this.statusEl.textContent = '正在初始化索引…'
+      return
+    }
     const query = this.query.trim()
     if (!query) {
       this.statusEl.textContent = '输入关键词搜索文件名和正文'

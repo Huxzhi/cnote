@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { App } from '../src/App.ts';
-import { PluginManager } from '../src/plugins/plugins.ts';
+import { Plugin, PluginManager } from '../src/plugins/plugins.ts';
+import { Vault } from '../src/vault/vault.ts';
+import { MetadataCache } from '../src/metadata/metadataCache.ts';
 import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.ts';
 import { TestOpfsVault } from './support/opfs.ts';
 import { Workspace } from '../src/workspace/workspace.ts';
@@ -13,6 +15,38 @@ class MemoryStorage {
   getItem(key) { return this.store.has(key) ? this.store.get(key) : null; }
   setItem(key, value) { this.store.set(key, value); }
 }
+
+test('initialized gates plugin data until the complete first index is published', async () => {
+  const vault = new Vault(new TestOpfsVault({'A.md':'#alpha [[B]]','B.md':'#beta'}));
+  await vault.initialize();
+  const cache = await MetadataCache.create(vault);
+  class Reader extends Plugin {
+    static manifest = {id:'reader',name:'Reader',description:'',permissions:['metadata.read']};
+    onload() {}
+  }
+  const plugin = new Reader({metadataCache:cache} as App);
+  const context = plugin.context;
+  assert.equal(cache.initialized,false);
+  assert.equal(context.metadata.initialized,false);
+  assert.throws(()=>context.metadata.getTags(),/尚未初始化/);
+  let changes = 0, publications = 0;
+  context.metadata.onChanged(()=>changes++);
+  context.metadata.onResolved(()=>{
+    assert.equal(context.metadata.initialized,true);
+    assert.deepEqual(context.metadata.getTags(),['alpha','beta']);
+    publications++;
+  });
+  await cache.whenReady();
+  assert.equal(cache.initialized,true);
+  assert.equal(changes,0);
+  assert.equal(publications,1);
+  await cache.rebuild();
+  assert.equal(publications,1);
+  plugin.unload();
+  cache.dispose();
+  assert.equal(cache.initialized,false);
+  vault.dispose();
+});
 
 test('metadata events separate parsing, per-file resolution and settled batches', async () => {
   const { app, vault } = await makeMetadataApp({'A.md':'[[B]]', 'B.md':'before'});

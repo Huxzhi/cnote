@@ -11,7 +11,7 @@ export default {
       }
       getViewType() { return 'tag-summary:summary' }
       getDisplayText() { return '标签概览' }
-      render() { this.contentEl.textContent = ctx.metadata.getTags().join(' · ') || '暂无标签' }
+      render() { this.contentEl.textContent = ctx.metadata.initialized ? ctx.metadata.getTags().join(' · ') || '暂无标签' : '正在初始化索引…' }
     }
     ctx.views.register('summary', leaf => new TagSummary(leaf))
     ctx.metadata.onResolved(() => { for (const view of views) view.render() })

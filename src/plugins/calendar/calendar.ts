@@ -161,6 +161,7 @@ export class CalendarView extends ItemView {
   }
 
   private render(): void {
+    if (!this.app.metadataCache.initialized) { this.contentEl.textContent = '正在初始化索引…'; return }
     this.contentEl.innerHTML = ''
     const days = this.mode === 'month'
       ? (() => {
@@ -412,7 +413,7 @@ export class CalendarPlugin extends Plugin {
     const stored = await this.loadData<unknown>()
     this.data = parseStoredCalendarData(stored) ?? this.data
     this.registerApi<CalendarPluginApi>({
-      getItems: () => [
+      getItems: () => !this.app.metadataCache.initialized ? [] : [
         ...collectCalendarItems(this.app.metadataCache.values()),
         ...collectRemoteCalendarItems(this.data.events),
         ...collectRemoteReminderItems(this.data.reminders),
