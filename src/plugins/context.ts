@@ -28,6 +28,7 @@ export function createPluginContext(plugin: Plugin) {
     },
     metadata: {
       get initialized() { allow('metadata.read'); return app.metadataCache.initialized },
+      getIndexingStatus: () => { allow('metadata.read'); return app.metadataCache.getIndexingStatus() },
       whenReady: () => { allow('metadata.read'); return app.metadataCache.whenReady() },
       whenSettled: () => { allow('metadata.read'); return app.metadataCache.whenSettled() },
       onResolve: (callback: (file: string) => void) => { allow('metadata.read'); plugin.register(app.metadataCache.on('resolve', file => { if (app.metadataCache.initialized) callback(file) })) },

@@ -16,6 +16,57 @@ class MemoryStorage {
   setItem(key, value) { this.store.set(key, value); }
 }
 
+test('link resolution yields, deduplicates affected sources and reports settled progress', async () => {
+  const seed = Object.fromEntries(Array.from({length:150}, (_, index)=>[
+    `Source${index}.md`, '[[Target]] [[Nick]]',
+  ]));
+  const vault = new Vault(new TestOpfsVault(seed));
+  await vault.initialize();
+  const cache = await MetadataCache.create(vault);
+  await cache.rebuild();
+  assert.equal(cache.getIndexingStatus().phase,'idle');
+  let yields = 0;
+  const timer = setInterval(()=>{
+    const status = cache.getIndexingStatus();
+    if (status.phase==='resolving' && status.pendingLinkSources > 0) yields++;
+  },0);
+  const counts = new Map<string,number>();
+  cache.on('resolve',path=>counts.set(path,(counts.get(path) ?? 0)+1));
+  let completed = 0;
+  cache.on('resolved',()=>{
+    assert.equal(cache.getIndexingStatus().pendingLinkSources,0);
+    assert.equal(cache.getIndexingStatus().phase,'idle');
+    completed++;
+  });
+  try {
+    await vault.write('Target.md','---\naliases: [Nick]\n---\n');
+    await cache.whenSettled();
+    assert.ok(yields > 0,'browser timers should run while links are processed');
+    assert.equal(completed,1);
+    assert.equal(counts.size,151);
+    assert.ok([...counts.values()].every(count=>count===1));
+    assert.equal(cache.getBacklinksForFile('Target.md').sources.size,150);
+    assert.equal(cache.getIndexingStatus().pendingUpdates,0);
+  } finally { clearInterval(timer); cache.dispose(); vault.dispose(); }
+});
+
+test('one large source yields during link resolution and disposal cancels publication', async () => {
+  const vault = new Vault(new TestOpfsVault({'Large.md':'[[Missing]] '.repeat(2048)}));
+  await vault.initialize();
+  const cache = await MetadataCache.create(vault);
+  let resolved = 0;
+  cache.on('resolved',()=>resolved++);
+  const timer = setInterval(()=>{
+    if (cache.getIndexingStatus().phase==='resolving') cache.dispose();
+  },0);
+  try {
+    await cache.rebuild();
+    assert.equal(cache.getIndexingStatus().phase,'disposed');
+    assert.equal(cache.getIndexingStatus().pendingLinkSources,0);
+    assert.equal(resolved,0);
+  } finally { clearInterval(timer); cache.dispose(); vault.dispose(); }
+});
+
 test('initialized gates plugin data until the complete first index is published', async () => {
   const vault = new Vault(new TestOpfsVault({'A.md':'#alpha [[B]]','B.md':'#beta'}));
   await vault.initialize();

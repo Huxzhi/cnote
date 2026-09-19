@@ -140,6 +140,16 @@ interface PendingForegroundUpdate {
 export const DEFAULT_METADATA_CACHE_PATH = '.cnote/metadataCache'
 const AUTO_EXPORT_DELAY = 15_000
 const AUTO_EXPORT_MIN_INTERVAL = 30_000
+const LINK_BATCH_SOURCES = 64
+const LINK_BATCH_REFERENCES = 256
+
+export interface MetadataIndexingStatus {
+  initialized: boolean
+  phase: 'idle' | 'scanning' | 'resolving' | 'updating' | 'disposed'
+  remainingScanFiles: number
+  pendingUpdates: number
+  pendingLinkSources: number
+}
 
 export class MetadataCache extends Events<MetadataCacheEvents> {
   private readonly vault: Vault
@@ -158,6 +168,10 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private outgoing = new Map<string, Array<{ link: WikiLinkInfo; resolution: LinkResolution }>>()
   private linkSources = new Map<string, Set<string>>()
   private dirtyLinkSources = new Set<string>()
+  private linkResolutionPromise: Promise<void> | null = null
+  private remainingScanFiles = 0
+  private pendingUpdates = 0
+  private linkIdentityRevision = 0
   private tagIndex = new Set<string>()
   private propertyIndex = new Map<string, Map<string, Set<string>>>()
   private frontmatterSuggestions = new Map<string, Set<string>>()
@@ -196,6 +210,16 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private readonly readyWaiters = new Set<{ resolve: () => void; reject: (error: unknown) => void }>()
   /** True after the first full scan and its derived indexes are complete. */
   get initialized(): boolean { return this.initializationComplete }
+  getIndexingStatus(): MetadataIndexingStatus {
+    return {
+      initialized: this.initialized,
+      phase: this.disposed ? 'disposed' : this.linkResolutionPromise ? 'resolving' :
+        this.rebuildRunning ? 'scanning' : this.pendingUpdates || this.foregroundUpdates.length ? 'updating' : 'idle',
+      remainingScanFiles: this.disposed ? 0 : this.remainingScanFiles,
+      pendingUpdates: this.disposed ? 0 : this.pendingUpdates + this.foregroundUpdates.length,
+      pendingLinkSources: this.disposed ? 0 : this.dirtyLinkSources.size,
+    }
+  }
   private resolutionPending = false
 
   private constructor(vault: Vault, options: MetadataCacheOptions) {
@@ -300,7 +324,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       await this.vault.whenSettled()
       const queue = this.updateQueue
       await queue
-      if (queue === this.updateQueue && this.foregroundUpdates.length === 0) return
+      await this.linkResolutionPromise
+      if (queue === this.updateQueue && this.foregroundUpdates.length === 0 && !this.linkResolutionPromise) return
     }
   }
 
@@ -539,6 +564,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       let changed = false
       await vault.whenSettled()
       const entries = vault.getFiles()
+      this.remainingScanFiles = entries.length
 
       for (const entry of entries) {
         if (version !== this.scanVersion) return
@@ -559,6 +585,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
         // A foreground file open only waits for the current scan item. Its
         // exact snapshot is committed before the scan continues.
         await this.drainForegroundUpdates()
+        this.remainingScanFiles--
       }
 
       for (const path of [...this.files.keys()]) {
@@ -573,10 +600,12 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
           await this.persistCache()
           this.scheduleAutoExport()
         }
+        await this.flushLinkIndexes()
         this.markInitialized()
         return
       }
-      this.rebuildDerivedIndexes(true)
+      this.rebuildDerivedIndexes()
+      await this.flushLinkIndexes()
       this.garbageCollect()
       await this.persistCache()
       this.scheduleAutoExport()
@@ -584,9 +613,10 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     } finally {
       await this.drainForegroundUpdates()
       this.rebuildRunning = false
+      this.remainingScanFiles = 0
       // Foreground edits can arrive during persistence or an unchanged scan.
       if (!this.disposed && this.dirtyLinkSources.size > 0) {
-        this.flushLinkIndexes()
+        await this.flushLinkIndexes()
       }
       if (this.foregroundUpdates.length > 0)
         this.scheduleForegroundDrain()
@@ -976,10 +1006,12 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
   private enqueueUpdate(task: () => void | Promise<void>): Promise<void> {
     const generation = this.updateGeneration
+    this.pendingUpdates++
     const pending = this.updateQueue
       .then(async () => {
         if (this.disposed || generation !== this.updateGeneration) return
         await task()
+        await this.flushLinkIndexes()
       })
       .catch((error) => {
         if (!this.initialized) {
@@ -989,6 +1021,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
         console.error('Metadata cache update failed:', error)
       })
       .then(() => {
+        this.pendingUpdates--
         if (!this.disposed && pending === this.updateQueue && this.resolutionPending) {
           this.resolutionPending = false
           if (this.initialized) {
@@ -1039,7 +1072,10 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
           !this.disposed &&
           pending.generation === this.updateGeneration
         )
-          await pending.task()
+          {
+            await pending.task()
+            if (!this.rebuildRunning) await this.flushLinkIndexes()
+          }
       } catch (error) {
         console.error('Metadata cache foreground update failed:', error)
       } finally {
@@ -1118,8 +1154,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (set.size === 0) map.delete(key)
   }
 
-  private rebuildDerivedIndexes(flushLinks = false): void {
-    if (!this.rebuildRunning || flushLinks) this.flushLinkIndexes()
+  private rebuildDerivedIndexes(): void {
     this.tagIndex.clear()
     this.propertyIndex.clear()
     this.frontmatterSuggestions.clear()
@@ -1184,15 +1219,43 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private invalidateLinkIdentity(before: Set<string>, after: Set<string>): void {
     for (const key of new Set([...before, ...after])) {
       if (before.has(key) === after.has(key)) continue
+      this.linkIdentityRevision++
       for (const source of this.linkSources.get(key) ?? []) this.dirtyLinkSources.add(source)
     }
   }
 
   /** Recheck only changed sources and sources mentioning a changed name/alias. */
-  private flushLinkIndexes(): void {
+  private flushLinkIndexes(): Promise<void> {
+    if (this.linkResolutionPromise) return this.linkResolutionPromise
+    if (this.disposed || !this.dirtyLinkSources.size) return Promise.resolve()
+    const pending = Promise.resolve().then(() => this.runLinkResolution()).finally(() => {
+      if (this.linkResolutionPromise === pending) this.linkResolutionPromise = null
+    })
+    this.linkResolutionPromise = pending
+    return pending
+  }
+
+  private async runLinkResolution(): Promise<void> {
+    const generation = this.updateGeneration
     const resolved: string[] = []
+    let processed = 0
     if (this.dirtyLinkSources.size) this.resolutionPending = true
-    for (const source of this.dirtyLinkSources) {
+    while (this.dirtyLinkSources.size) {
+      const source = this.dirtyLinkSources.values().next().value!
+      if (this.disposed || generation !== this.updateGeneration) return
+      const metadata = this.pathMetadata.get(source)
+      const identityRevision = this.linkIdentityRevision
+      const entries: Array<{ link: WikiLinkInfo; resolution: LinkResolution }> = []
+      for (const link of metadata?.links ?? []) {
+        entries.push({ link, resolution: this.resolveLink(link.target) })
+        if (entries.length % LINK_BATCH_REFERENCES === 0) {
+          await new Promise<void>(resolve => setTimeout(resolve, 0))
+          if (this.disposed || generation !== this.updateGeneration) return
+        }
+      }
+      // A foreground snapshot or name update can arrive while yielding.
+      // Keep the source queued and recompute before publishing stale results.
+      if (this.pathMetadata.get(source) !== metadata || identityRevision !== this.linkIdentityRevision) continue
       for (const { link, resolution } of this.outgoing.get(source) ?? []) {
         this.removeFromMap(this.linkSources, normalizeKey(link.target.trim().split('#', 1)[0]), source)
         if (resolution.kind === 'resolved') {
@@ -1203,11 +1266,10 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       }
       this.outgoing.delete(source)
       this.resolvedLinks.delete(source)
-      const metadata = this.pathMetadata.get(source)
-      if (!metadata) continue
-      resolved.push(source)
-      const entries = metadata.links.map(link => ({ link, resolution: this.resolveLink(link.target) }))
-      this.outgoing.set(source, entries)
+      if (metadata) {
+        resolved.push(source)
+        this.outgoing.set(source, entries)
+      }
       for (const { link, resolution } of entries) {
         this.addToMap(this.linkSources, normalizeKey(link.target.trim().split('#', 1)[0]), source)
         if (resolution.kind !== 'resolved') {
@@ -1222,6 +1284,11 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
         links.push(link)
         sources.set(source, links)
         this.backlinks.set(resolution.path, sources)
+      }
+      this.dirtyLinkSources.delete(source)
+      if (++processed % LINK_BATCH_SOURCES === 0 && this.dirtyLinkSources.size) {
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        if (this.disposed || generation !== this.updateGeneration) return
       }
     }
     this.dirtyLinkSources.clear()
@@ -1248,7 +1315,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       const metadata = entry.hash ? this.contents.get(entry.hash) : undefined
       this.commitPathMetadata(file, metadata)
     }
-    this.rebuildDerivedIndexes(true)
+    this.rebuildDerivedIndexes()
+    await this.flushLinkIndexes()
   }
 
   private scheduleAutoExport(): void {

@@ -2,6 +2,8 @@
 
 ### 数据能力与动态插件
 
+链接解析使用去重来源队列：每批最多处理 64 个来源文件，每个文件每解析 256 条引用让出一次主线程；同一来源因多个名称命中也只排队一次。等待更新完成的接口会等待该队列，全部处理完成后才发布 `resolved`。`metadataCache.getIndexingStatus()`（插件为 `ctx.metadata.getIndexingStatus()`，需 metadata.read）返回只读快照：`initialized`、`phase`（idle/scanning/resolving/updating/disposed）、`remainingScanFiles`（本次扫描尚未处理的文件数）、`pendingUpdates`（包含正在执行的更新任务及排队的前台任务数）、`pendingLinkSources`（未完成出链更新的来源数）。这些是待办数量，不是固定总量的百分比；idle 也不等于首次初始化完成，初始化请检查 initialized。
+
 `metadataCache.initialized` 是公开只读状态：首次完整扫描及派生索引完成前为 `false`，完成后为 `true`，关闭时恢复 `false`；后续正常增量更新不重置。依赖数据的视图在初始化期间显示“正在初始化索引…”，收到首次 `resolved` 后读取完整数据。动态插件通过 `ctx.metadata.initialized` 查询，SDK 在初始化前不转发数据更新事件，直接读取会抛出明确错误。插件应先订阅 `onResolved`，若当前已 initialized 再立即刷新；无需阻塞插件加载。
 
 Metadata 事件分为 `changed(path)`（单文件解析完成）、`resolve(path)`（该来源出链完成解析）、`resolved()`（本轮更新队列完成）。`deleted(path)` 在删除路径数据后通知，相关出链随后更新。增量和批量更新都发布完成事件，未变化的复查不重复广播。双链、标签、Base 和全局图谱聚合视图在 `resolved` 时刷新。`whenReady()` 只等待首次完整扫描，不发起扫描，也不等待后续增量更新；App 在插件加载前统一启动首次扫描，即使关闭周期性后台扫描也会执行一次初始化；`whenSettled()` 等待 Vault 与 metadata 当前更新队列稳定，包含等待期间加入的任务。旧 `whenIdle()` 仍只等待调用时的 metadata 队列。不要在索引更新内部等待其自身队列。此事件约定参考 Obsidian，但参数保留 Cnote 的路径字符串，重命名仍兼容原有删除/更新通知。
