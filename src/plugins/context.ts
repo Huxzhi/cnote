@@ -23,6 +23,9 @@ export function createPluginContext(plugin: Plugin) {
       save: (value: unknown) => { if (plugin.signal.aborted) throw new Error('插件已卸载'); return app.writePluginData(manifest.id, value) },
     },
     metadata: {
+      whenReady: () => { allow('metadata.read'); return app.metadataCache.whenReady() },
+      whenSettled: () => { allow('metadata.read'); return app.metadataCache.whenSettled() },
+      onResolve: (callback: (file: string) => void) => { allow('metadata.read'); plugin.register(app.metadataCache.on('resolve', callback)) },
       getTags: () => { allow('metadata.read'); return app.metadataCache.getTags() },
       getFile: (file: string) => { allow('metadata.read'); return structuredClone(app.metadataCache.get(file)) },
       onChanged: (callback: (file: string) => void) => { allow('metadata.read'); plugin.register(app.metadataCache.on('changed', callback)) },

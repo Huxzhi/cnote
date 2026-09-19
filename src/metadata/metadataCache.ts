@@ -90,6 +90,7 @@ export type MetadataCacheEvents = {
   'export-status': (message: string) => void
   changed: (path: string) => void
   deleted: (path: string) => void
+  resolve: (path: string) => void
   resolved: () => void
 }
 
@@ -190,6 +191,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private preferWorkerForNextRebuild = false
   private metadataWorker: MetadataWorker | null = null
   private disposed = false
+  private initialized = false
+  private resolutionPending = false
 
   private constructor(vault: Vault, options: MetadataCacheOptions) {
     super()
@@ -270,6 +273,25 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
   whenIdle(): Promise<void> {
     return this.updateQueue
+  }
+
+  /** Wait for the first complete scan, starting one if needed. */
+  async whenReady(): Promise<void> {
+    if (this.disposed) throw new Error('MetadataCache 已关闭')
+    if (!this.initialized) await this.rebuild()
+    await this.whenSettled()
+    if (this.disposed) throw new Error('MetadataCache 已关闭')
+    if (!this.initialized) throw new Error('MetadataCache 初始化未完成')
+  }
+
+  /** Includes Vault events and foreground edits queued while waiting. */
+  async whenSettled(): Promise<void> {
+    while (!this.disposed) {
+      await this.vault.whenSettled()
+      const queue = this.updateQueue
+      await queue
+      if (queue === this.updateQueue && this.foregroundUpdates.length === 0) return
+    }
   }
 
   /** Restores HEAD/checkpoint/deltas while the service is being created. */
@@ -375,6 +397,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.cacheLoaded = false
     this.clear()
     await this.loadCache()
+    this.resolutionPending = false
+    this.trigger('resolved')
   }
 
   /** Stops publishing the remainder of an in-progress full metadata pass. */
@@ -466,7 +490,6 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       this.rebuildDerivedIndexes()
       this.garbageCollect()
       this.scheduleAutoExport()
-      this.trigger('changed', path)
     })
   }
 
@@ -535,20 +558,20 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
           await this.persistCache()
           this.scheduleAutoExport()
         }
+        this.markInitialized()
         return
       }
       this.rebuildDerivedIndexes(true)
       this.garbageCollect()
       await this.persistCache()
       this.scheduleAutoExport()
-      this.trigger('resolved')
+      this.markInitialized()
     } finally {
       await this.drainForegroundUpdates()
       this.rebuildRunning = false
       // Foreground edits can arrive during persistence or an unchanged scan.
       if (!this.disposed && this.dirtyLinkSources.size > 0) {
         this.flushLinkIndexes()
-        this.trigger('resolved')
       }
       if (this.foregroundUpdates.length > 0)
         this.scheduleForegroundDrain()
@@ -750,13 +773,15 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       await this.performRebuild()
       return
     }
+    const previousRevision = this.revisions.get(path)
     const changed = await this.cacheFile(vault, path, stat, parser)
     if (this.disposed) return
     if (!changed) return
+    this.resolutionPending = true
+    if (this.revisions.get(path) === previousRevision) this.trigger('changed', path)
     this.rebuildDerivedIndexes()
     this.garbageCollect()
     this.scheduleAutoExport()
-    this.trigger('changed', path)
   }
 
   private async renamePath(oldPath: string, newPath: string): Promise<void> {
@@ -876,6 +901,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     for (const alias of cached.aliases)
       this.addToMap(this.byAlias, normalizeKey(alias), file.path)
     this.invalidateLinkIdentity(previousKeys, this.linkIdentityKeys(file.path))
+    this.trigger('changed', file.path)
   }
 
   private deletePath(path: string, preserveContent = false): boolean {
@@ -888,10 +914,10 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       }
     }
     if (!changed) return false
+    this.trigger('deleted', path)
     this.rebuildDerivedIndexes()
     if (!preserveContent) this.garbageCollect()
     this.scheduleAutoExport()
-    this.trigger('deleted', path)
     return true
   }
 
@@ -935,7 +961,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
   private enqueueUpdate(task: () => void | Promise<void>): Promise<void> {
     const generation = this.updateGeneration
-    this.updateQueue = this.updateQueue
+    const pending = this.updateQueue
       .then(async () => {
         if (this.disposed || generation !== this.updateGeneration) return
         await task()
@@ -943,6 +969,13 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       .catch((error) => {
         console.error('Metadata cache update failed:', error)
       })
+      .then(() => {
+        if (!this.disposed && pending === this.updateQueue && this.resolutionPending) {
+          this.resolutionPending = false
+          this.trigger('resolved')
+        }
+      })
+    this.updateQueue = pending
     return this.updateQueue
   }
 
@@ -1110,6 +1143,12 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     }
   }
 
+  private markInitialized(): void {
+    if (this.disposed || this.initialized) return
+    this.initialized = true
+    this.resolutionPending = true
+  }
+
   private linkIdentityKeys(path: string): Set<string> {
     const file = this.files.get(path)
     if (!file) return new Set()
@@ -1128,6 +1167,8 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
 
   /** Recheck only changed sources and sources mentioning a changed name/alias. */
   private flushLinkIndexes(): void {
+    const resolved: string[] = []
+    if (this.dirtyLinkSources.size) this.resolutionPending = true
     for (const source of this.dirtyLinkSources) {
       for (const { link, resolution } of this.outgoing.get(source) ?? []) {
         this.removeFromMap(this.linkSources, normalizeKey(link.target.trim().split('#', 1)[0]), source)
@@ -1141,6 +1182,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       this.resolvedLinks.delete(source)
       const metadata = this.pathMetadata.get(source)
       if (!metadata) continue
+      resolved.push(source)
       const entries = metadata.links.map(link => ({ link, resolution: this.resolveLink(link.target) }))
       this.outgoing.set(source, entries)
       for (const { link, resolution } of entries) {
@@ -1160,6 +1202,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       }
     }
     this.dirtyLinkSources.clear()
+    for (const source of resolved) this.trigger('resolve', source)
   }
 
   private async loadCache(): Promise<void> {
@@ -1183,7 +1226,6 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       this.commitPathMetadata(file, metadata)
     }
     this.rebuildDerivedIndexes(true)
-    this.trigger('resolved')
   }
 
   private scheduleAutoExport(): void {

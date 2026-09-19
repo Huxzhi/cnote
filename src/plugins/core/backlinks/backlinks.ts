@@ -18,8 +18,6 @@ export class BacklinksView extends ItemView {
       if (this.updateActivePath(active)) this.render()
     }))
     const refresh = () => this.render()
-    this.register(this.app.metadataCache.on('changed', refresh))
-    this.register(this.app.metadataCache.on('deleted', refresh))
     this.register(this.app.metadataCache.on('resolved', refresh))
     this.render()
   }

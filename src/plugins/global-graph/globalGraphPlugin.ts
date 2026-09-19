@@ -19,8 +19,6 @@ export class GlobalGraphView extends ItemView {
     super(leaf)
     this.contentEl.className = 'workspace-view-content global-graph-view'
     const refresh = () => this.render()
-    this.register(this.app.metadataCache.on('changed', refresh))
-    this.register(this.app.metadataCache.on('deleted', refresh))
     this.register(this.app.metadataCache.on('resolved', refresh))
     this.render()
   }

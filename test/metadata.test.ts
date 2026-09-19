@@ -14,6 +14,59 @@ class MemoryStorage {
   setItem(key, value) { this.store.set(key, value); }
 }
 
+test('metadata events separate parsing, per-file resolution and settled batches', async () => {
+  const { app, vault } = await makeMetadataApp({'A.md':'[[B]]', 'B.md':'before'});
+  await app.metadataCache.whenReady();
+  const cache = app.metadataCache;
+  const events: string[] = [];
+  const off = [
+    cache.on('changed', path => events.push(`changed:${path}`)),
+    cache.on('resolve', path => {
+      assert.ok(cache.get(path));
+      events.push(`resolve:${path}`);
+    }),
+    cache.on('resolved', () => events.push('resolved')),
+  ];
+  await vault.write('A.md','[[B]] [[Missing]]');
+  await cache.whenSettled();
+  assert.deepEqual(events,['changed:A.md','resolve:A.md','resolved']);
+  events.length = 0;
+  await vault.write('A.md','[[B]] changed');
+  await vault.write('B.md','[[A]] changed');
+  await cache.whenSettled();
+  assert.equal(events.at(-1),'resolved');
+  events.length = 0;
+  await vault.write('A.md','batch [[B]]');
+  await vault.write('B.md','batch [[A]]');
+  await cache.rebuild();
+  await cache.whenSettled();
+  for (const path of ['A.md','B.md'])
+    assert.ok(events.indexOf(`changed:${path}`) < events.indexOf(`resolve:${path}`));
+  assert.equal(events.at(-1),'resolved');
+  assert.equal(events.filter(event=>event==='resolved').length,1);
+  events.length = 0;
+  await cache.whenReady();
+  await cache.rebuild();
+  await cache.whenSettled();
+  assert.deepEqual(events,[]);
+  off.forEach(dispose=>dispose());
+  await app.close();
+});
+
+test('whenReady initializes an empty vault and settles only once', async () => {
+  const app = new App(null,new TestOpfsVault());
+  await app.start({workspace:new Workspace(new MemoryStorage())});
+  let settled = 0;
+  app.metadataCache.on('resolved',()=>settled++);
+  await Promise.all([app.metadataCache.whenReady(),app.metadataCache.whenReady()]);
+  const first = settled;
+  assert.ok(first <= 1);
+  await app.metadataCache.whenReady();
+  assert.equal(settled,first);
+  await app.close();
+  await assert.rejects(app.metadataCache.whenReady(),/已关闭/);
+});
+
 test('link indexes resolve only affected sources and preserve ambiguity transitions', async () => {
   const { app } = await makeMetadataApp({
     'Source.md': '[[Future]] [[Future]] [[Other]]',

@@ -43,8 +43,6 @@ export class BaseView extends TextFileView {
     this.updateSourceVisibility()
 
     const refresh = () => this.render()
-    this.register(this.app.metadataCache.on('changed', refresh))
-    this.register(this.app.metadataCache.on('deleted', refresh))
     this.register(this.app.metadataCache.on('resolved', refresh))
 
   }
