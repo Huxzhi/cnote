@@ -156,6 +156,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private backlinks = new Map<string, Map<string, WikiLinkInfo[]>>()
   private tagIndex = new Set<string>()
   private propertyIndex = new Map<string, Map<string, Set<string>>>()
+  private frontmatterSuggestions = new Map<string, Set<string>>()
   private pathRecords = new Map<string, StoredPathMetadata>()
   private metadataRecords = new Map<string, StoredContentMetadata>()
   private readonly changeLog = new Map<string, ArchivePendingChange>()
@@ -611,6 +612,14 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     return [...this.files.values()].map(publicFile)
   }
 
+  getFrontmatterKeys(): string[] {
+    return [...this.frontmatterSuggestions.keys()].sort((a, b) => a.localeCompare(b))
+  }
+
+  getFrontmatterValues(property: string): string[] {
+    return [...(this.frontmatterSuggestions.get(property) ?? [])].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  }
+
   private queryRevision = 0
 
   getQueryRevision(): number { return this.queryRevision }
@@ -895,6 +904,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.backlinks.clear()
     this.tagIndex.clear()
     this.propertyIndex.clear()
+    this.frontmatterSuggestions.clear()
   }
 
   private enqueueUpdate(task: () => void | Promise<void>): Promise<void> {
@@ -1032,8 +1042,17 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.backlinks.clear()
     this.tagIndex.clear()
     this.propertyIndex.clear()
+    this.frontmatterSuggestions.clear()
 
     for (const [source, metadata] of this.pathMetadata) {
+      for (const [key, raw] of Object.entries(metadata.frontmatter)) {
+        const values = this.frontmatterSuggestions.get(key) ?? new Set<string>()
+        for (const value of Array.isArray(raw) ? raw : [raw]) {
+          if (['string', 'number', 'boolean'].includes(typeof value) && String(value).trim())
+            values.add(String(value))
+        }
+        this.frontmatterSuggestions.set(key, values)
+      }
       for (const rawTag of metadata.tags) {
         const parts = rawTag.split('/').map((part) => part.trim()).filter(Boolean)
         let tag = ''

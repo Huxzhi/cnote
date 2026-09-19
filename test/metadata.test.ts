@@ -14,6 +14,23 @@ class MemoryStorage {
   setItem(key, value) { this.store.set(key, value); }
 }
 
+test('frontmatter suggestions index scalars and array items and discard deleted values', async () => {
+  const { app } = await makeMetadataApp({
+    'A.md': '---\nstatus: active\ntags: [alpha, beta]\ncount: 2\nempty:\n---\n',
+    'B.md': '---\nstatus: active\n---\n- [ ] task [project:: separate]',
+  });
+  assert.ok(app.metadataCache.getFrontmatterKeys().includes('empty'));
+  assert.deepEqual(app.metadataCache.getFrontmatterValues('status'), ['active']);
+  assert.deepEqual(app.metadataCache.getFrontmatterValues('tags'), ['alpha', 'beta']);
+  assert.deepEqual(app.metadataCache.getFrontmatterValues('count'), ['2']);
+  assert.equal(app.metadataCache.getFrontmatterKeys().includes('project'), false);
+  await app.vault.remove('A.md');
+  await app.metadataCache.rebuild();
+  assert.deepEqual(app.metadataCache.getFrontmatterValues('tags'), []);
+  assert.deepEqual(app.metadataCache.getFrontmatterValues('status'), ['active']);
+  await app.close();
+});
+
 async function makeMetadataApp(seed) {
   const vault = new TestOpfsVault(seed);
   const app = new App(null, vault);

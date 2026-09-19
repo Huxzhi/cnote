@@ -11,7 +11,7 @@ import {
   refreshEmbedPreviews,
   type MarkdownEmbedExtensionContext,
 } from './cm6/embedExtension.ts'
-import { frontmatterField } from './cm6/frontmatterField.ts'
+import { frontmatterField, frontmatterSuggestions } from './cm6/frontmatterField.ts'
 import { hideFrontmatterExtension } from './cm6/hideFrontmatterExtension.ts'
 import { frontmatterStateField } from '../../../lib/cm6/frontmatterState.ts'
 import { headingsField } from '../../../lib/cm6/headingsField.ts'
@@ -287,6 +287,10 @@ export class MarkdownView extends TextFileView {
         selection: { anchor: data.length },
         extensions: [
           EditorView.editorAttributes.of({ class: 'cnote-main-editor' }),
+          frontmatterSuggestions.of({
+            getKeys: () => this.app.metadataCache.getFrontmatterKeys(),
+            getValues: key => this.app.metadataCache.getFrontmatterValues(key),
+          }),
           basicSetup,
           [
             editorMarkdownSyntaxExtension,

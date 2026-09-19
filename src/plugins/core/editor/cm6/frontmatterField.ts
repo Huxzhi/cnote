@@ -4,9 +4,18 @@ import {
   EditorView,
   WidgetType,
 } from '@codemirror/view'
-import { EditorSelection, RangeSetBuilder, StateField } from '@codemirror/state'
+import { EditorSelection, Facet, RangeSetBuilder, StateField } from '@codemirror/state'
 import type { EditorState } from '@codemirror/state'
 import { frontmatterStateField } from '../../../../lib/cm6/frontmatterState.ts'
+
+export interface FrontmatterSuggestions {
+  getKeys: () => readonly string[]
+  getValues: (key: string) => readonly string[]
+}
+
+export const frontmatterSuggestions = Facet.define<FrontmatterSuggestions, FrontmatterSuggestions>({
+  combine: values => values[0] ?? { getKeys: () => [], getValues: () => [] },
+})
 
 class FrontmatterWidget extends WidgetType {
   readonly yaml: string
@@ -56,7 +65,7 @@ class FrontmatterWidget extends WidgetType {
               : `${k}:\n${items.map(i => `  - ${i}`).join('\n')}`,
           )
         } else {
-          pairs.push(`${k}: ${v}`)
+          pairs.push(`${k}: ${v === '' ? '""' : v}`)
         }
       }
       const newYaml = pairs.join('\n') + '\n'
@@ -80,6 +89,37 @@ class FrontmatterWidget extends WidgetType {
       valueInput.className = 'cm-frontmatter-value'
       valueInput.value = val
       valueInput.placeholder = 'value'
+
+      const suggestions = view.state.facet(frontmatterSuggestions)
+      const attachSuggestions = (input: HTMLInputElement, getOptions: () => readonly string[]) => {
+        const list = document.createElement('datalist')
+        list.id = `frontmatter-${crypto.randomUUID()}`
+        input.setAttribute('list', list.id)
+        input.autocomplete = 'off'
+        const refresh = () => {
+          const query = input.value.toLocaleLowerCase()
+          const options = [...new Set(getOptions())]
+            .filter(value => value.toLocaleLowerCase().includes(query)).slice(0, 100)
+          list.replaceChildren(...options.map(value => {
+            const option = document.createElement('option')
+            option.value = value
+            return option
+          }))
+        }
+        input.addEventListener('focus', refresh)
+        input.addEventListener('input', refresh)
+        row.appendChild(list)
+      }
+      attachSuggestions(keyInput, () => suggestions.getKeys().filter(candidate =>
+        !fields.some(field => field.keyInput !== keyInput && field.keyInput.value.trim() === candidate)))
+      attachSuggestions(valueInput, () => {
+        const values = suggestions.getValues(keyInput.value.trim())
+        if (!isArray) return values
+        const comma = valueInput.value.lastIndexOf(',')
+        const prefix = comma < 0 ? '' : `${valueInput.value.slice(0, comma + 1)} `
+        const selected = new Set(prefix.split(',').map(value => value.trim()))
+        return values.filter(value => !selected.has(value)).map(value => prefix + value)
+      })
 
       fields.push({ keyInput, valueInput, isArray })
       keyInput.addEventListener('blur', dispatch)
