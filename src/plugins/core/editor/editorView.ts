@@ -286,6 +286,7 @@ export class MarkdownView extends TextFileView {
         doc: data,
         selection: { anchor: data.length },
         extensions: [
+          EditorView.editorAttributes.of({ class: 'cnote-main-editor' }),
           basicSetup,
           [
             editorMarkdownSyntaxExtension,

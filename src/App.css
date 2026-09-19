@@ -782,6 +782,14 @@ button.calendar-view__day-item:hover {
   flex-shrink: 0;
 }
 
+/* Keep the blank area inside CM6 so its native mouse selection handles it. */
+.markdown-editor > .cm-editor.cnote-main-editor > .cm-scroller > .cm-content {
+  min-height: var(--editor-min-height, 50vh);
+  padding: var(--editor-padding-top, 20px) var(--editor-padding-inline, 32px)
+    var(--editor-padding-bottom, clamp(96px, 25vh, 240px));
+  cursor: text;
+}
+
 .file-tree__filter {
   display: flex;
   align-items: center;
