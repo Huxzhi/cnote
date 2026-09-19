@@ -14,6 +14,67 @@ class MemoryStorage {
   setItem(key, value) { this.store.set(key, value); }
 }
 
+test('link indexes resolve only affected sources and preserve ambiguity transitions', async () => {
+  const { app } = await makeMetadataApp({
+    'Source.md': '[[Future]] [[Future]] [[Other]]',
+    'Unrelated.md': '[[Other]]',
+    'Other.md': 'target',
+  });
+  const cache = app.metadataCache;
+  const resolve = cache.resolveLink.bind(cache);
+  const calls: string[] = [];
+  cache.resolveLink = target => { calls.push(target); return resolve(target); };
+  assert.equal(cache.getOutgoingLinks('Source.md').unresolved.length, 2);
+  await app.vault.mkdir('nested');
+  await app.vault.mkdir('second');
+  await app.vault.write('nested/Future.md', 'new target');
+  await cache.rebuild();
+  assert.equal(calls.length, 3); // Source only; Unrelated is not visited.
+  assert.equal(cache.getOutgoingLinks('Source.md').unresolved.length, 0);
+  assert.equal(cache.getBacklinksForFile('nested/Future.md').sources.get('Source.md')?.length, 2);
+  calls.length = 0;
+  await app.vault.write('nested/Future.md', 'changed body');
+  await cache.rebuild();
+  assert.equal(calls.length, 0); // Unchanged identity does not invalidate incoming links.
+  await app.vault.write('second/Future.md', 'duplicate name');
+  await cache.rebuild();
+  assert.equal(cache.getOutgoingLinks('Source.md').unresolved[0].resolution.kind, 'ambiguous');
+  assert.equal(cache.getBacklinksForFile('nested/Future.md').sources.size, 0);
+  await app.vault.remove('second/Future.md');
+  await cache.rebuild();
+  assert.equal(cache.getOutgoingLinks('Source.md').resolved.length, 3);
+  await app.vault.write('nested/Future.md', '---\naliases: [Nick]\n---\n');
+  await app.vault.write('Alias.md', '[[Nick]]');
+  await cache.rebuild();
+  assert.equal(cache.getOutgoingLinks('Alias.md').resolved.length, 1);
+  await app.vault.write('nested/Future.md', 'alias removed');
+  await cache.rebuild();
+  assert.equal(cache.getOutgoingLinks('Alias.md').unresolved.length, 1);
+  await app.close();
+});
+
+test('batch metadata scan resolves changed outgoing links once', async () => {
+  const app = new App(null, new TestOpfsVault({
+    'A.md': '[[B]] [[Missing]]', 'B.md': '[[C]]', 'C.md': 'target',
+  }));
+  await app.start({ workspace: new Workspace(new MemoryStorage()) });
+  const cache = app.metadataCache;
+  const resolve = cache.resolveLink.bind(cache);
+  let calls = 0;
+  cache.resolveLink = target => { calls++; return resolve(target); };
+  await cache.rebuild();
+  // Startup may already have performed the cold pass. Explicitly changing all
+  // sources still exercises the same batch path without timing assumptions.
+  await app.vault.adapter.write('A.md', '[[B]] [[Missing]]\nchanged');
+  await app.vault.adapter.write('B.md', '[[C]]\nchanged');
+  calls = 0;
+  await cache.rebuild();
+  assert.equal(calls, 3);
+  assert.equal(cache.getOutgoingLinks('A.md').resolved.length, 1);
+  assert.equal(cache.getOutgoingLinks('A.md').unresolved.length, 1);
+  await app.close();
+});
+
 test('frontmatter suggestions index scalars and array items and discard deleted values', async () => {
   const { app } = await makeMetadataApp({
     'A.md': '---\nstatus: active\ntags: [alpha, beta]\ncount: 2\nempty:\n---\n',

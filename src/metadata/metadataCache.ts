@@ -154,6 +154,9 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   private resolvedLinks = new Map<string, Map<string, number>>()
   private unresolvedLinks = new Map<string, Set<string>>()
   private backlinks = new Map<string, Map<string, WikiLinkInfo[]>>()
+  private outgoing = new Map<string, Array<{ link: WikiLinkInfo; resolution: LinkResolution }>>()
+  private linkSources = new Map<string, Set<string>>()
+  private dirtyLinkSources = new Set<string>()
   private tagIndex = new Set<string>()
   private propertyIndex = new Map<string, Map<string, Set<string>>>()
   private frontmatterSuggestions = new Map<string, Set<string>>()
@@ -534,7 +537,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
         }
         return
       }
-      this.rebuildDerivedIndexes()
+      this.rebuildDerivedIndexes(true)
       this.garbageCollect()
       await this.persistCache()
       this.scheduleAutoExport()
@@ -542,6 +545,11 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     } finally {
       await this.drainForegroundUpdates()
       this.rebuildRunning = false
+      // Foreground edits can arrive during persistence or an unchanged scan.
+      if (!this.disposed && this.dirtyLinkSources.size > 0) {
+        this.flushLinkIndexes()
+        this.trigger('resolved')
+      }
       if (this.foregroundUpdates.length > 0)
         this.scheduleForegroundDrain()
     }
@@ -653,6 +661,14 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       target: path,
       sources: this.backlinks.get(path) ?? new Map(),
     }
+  }
+
+  getOutgoingLinks(path: string) {
+    const entries = this.outgoing.get(path) ?? []
+    return structuredClone({
+      resolved: entries.filter(entry => entry.resolution.kind === 'resolved'),
+      unresolved: entries.filter(entry => entry.resolution.kind !== 'resolved'),
+    })
   }
 
   getFileMetas(): Record<string, FileMeta> {
@@ -837,12 +853,16 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     file: InternalCachedFile,
     metadata?: StoredContentMetadata,
   ): void {
-    this.removePathData(file.path)
+    const previousKeys = this.linkIdentityKeys(file.path)
+    this.removePathData(file.path, false)
     this.files.set(file.path, file)
     this.revisions.set(file.path, this.nextRevision++)
     this.addToMap(this.byName, normalizeKey(file.name), file.path)
     this.addToMap(this.byStem, normalizeKey(file.stem), file.path)
-    if (!metadata) return
+    if (!metadata) {
+      this.invalidateLinkIdentity(previousKeys, this.linkIdentityKeys(file.path))
+      return
+    }
     const cached: CachedMetadata = {
       path: file.path,
       frontmatter: metadata.frontmatter,
@@ -855,6 +875,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.pathMetadata.set(file.path, cached)
     for (const alias of cached.aliases)
       this.addToMap(this.byAlias, normalizeKey(alias), file.path)
+    this.invalidateLinkIdentity(previousKeys, this.linkIdentityKeys(file.path))
   }
 
   private deletePath(path: string, preserveContent = false): boolean {
@@ -874,7 +895,9 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     return true
   }
 
-  private removePathData(path: string): void {
+  private removePathData(path: string, invalidateIdentity = true): void {
+    if (invalidateIdentity) this.invalidateLinkIdentity(this.linkIdentityKeys(path), new Set())
+    this.dirtyLinkSources.add(path)
     const file = this.files.get(path)
     if (file) {
       this.removeFromMap(this.byName, normalizeKey(file.name), path)
@@ -902,6 +925,9 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     this.resolvedLinks.clear()
     this.unresolvedLinks.clear()
     this.backlinks.clear()
+    this.outgoing.clear()
+    this.linkSources.clear()
+    this.dirtyLinkSources.clear()
     this.tagIndex.clear()
     this.propertyIndex.clear()
     this.frontmatterSuggestions.clear()
@@ -1036,15 +1062,13 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (set.size === 0) map.delete(key)
   }
 
-  private rebuildDerivedIndexes(): void {
-    this.resolvedLinks.clear()
-    this.unresolvedLinks.clear()
-    this.backlinks.clear()
+  private rebuildDerivedIndexes(flushLinks = false): void {
+    if (!this.rebuildRunning || flushLinks) this.flushLinkIndexes()
     this.tagIndex.clear()
     this.propertyIndex.clear()
     this.frontmatterSuggestions.clear()
 
-    for (const [source, metadata] of this.pathMetadata) {
+    for (const metadata of this.pathMetadata.values()) {
       for (const [key, raw] of Object.entries(metadata.frontmatter)) {
         const values = this.frontmatterSuggestions.get(key) ?? new Set<string>()
         for (const value of Array.isArray(raw) ? raw : [raw]) {
@@ -1060,29 +1084,6 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
           tag = tag ? `${tag}/${part}` : part
           this.tagIndex.add(tag)
         }
-      }
-      for (const link of metadata.links) {
-        const resolution = this.resolveLink(link.target)
-        if (resolution.kind !== 'resolved') {
-          const key = normalizeKey(link.target)
-          const sources = this.unresolvedLinks.get(key) ?? new Set<string>()
-          sources.add(source)
-          this.unresolvedLinks.set(key, sources)
-          continue
-        }
-
-        const targets =
-          this.resolvedLinks.get(source) ?? new Map<string, number>()
-        targets.set(resolution.path, (targets.get(resolution.path) ?? 0) + 1)
-        this.resolvedLinks.set(source, targets)
-
-        const sources =
-          this.backlinks.get(resolution.path) ??
-          new Map<string, WikiLinkInfo[]>()
-        const links = sources.get(source) ?? []
-        links.push(link)
-        sources.set(source, links)
-        this.backlinks.set(resolution.path, sources)
       }
     }
 
@@ -1109,6 +1110,58 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     }
   }
 
+  private linkIdentityKeys(path: string): Set<string> {
+    const file = this.files.get(path)
+    if (!file) return new Set()
+    return new Set([
+      path, path.endsWith('.md') ? path.slice(0, -3) : path,
+      file.name, file.stem, ...(this.pathMetadata.get(path)?.aliases ?? []),
+    ].map(normalizeKey))
+  }
+
+  private invalidateLinkIdentity(before: Set<string>, after: Set<string>): void {
+    for (const key of new Set([...before, ...after])) {
+      if (before.has(key) === after.has(key)) continue
+      for (const source of this.linkSources.get(key) ?? []) this.dirtyLinkSources.add(source)
+    }
+  }
+
+  /** Recheck only changed sources and sources mentioning a changed name/alias. */
+  private flushLinkIndexes(): void {
+    for (const source of this.dirtyLinkSources) {
+      for (const { link, resolution } of this.outgoing.get(source) ?? []) {
+        this.removeFromMap(this.linkSources, normalizeKey(link.target.trim().split('#', 1)[0]), source)
+        if (resolution.kind === 'resolved') {
+          const incoming = this.backlinks.get(resolution.path)
+          incoming?.delete(source)
+          if (incoming?.size === 0) this.backlinks.delete(resolution.path)
+        } else this.removeFromMap(this.unresolvedLinks, normalizeKey(link.target), source)
+      }
+      this.outgoing.delete(source)
+      this.resolvedLinks.delete(source)
+      const metadata = this.pathMetadata.get(source)
+      if (!metadata) continue
+      const entries = metadata.links.map(link => ({ link, resolution: this.resolveLink(link.target) }))
+      this.outgoing.set(source, entries)
+      for (const { link, resolution } of entries) {
+        this.addToMap(this.linkSources, normalizeKey(link.target.trim().split('#', 1)[0]), source)
+        if (resolution.kind !== 'resolved') {
+          this.addToMap(this.unresolvedLinks, normalizeKey(link.target), source)
+          continue
+        }
+        const targets = this.resolvedLinks.get(source) ?? new Map<string, number>()
+        targets.set(resolution.path, (targets.get(resolution.path) ?? 0) + 1)
+        this.resolvedLinks.set(source, targets)
+        const sources = this.backlinks.get(resolution.path) ?? new Map<string, WikiLinkInfo[]>()
+        const links = sources.get(source) ?? []
+        links.push(link)
+        sources.set(source, links)
+        this.backlinks.set(resolution.path, sources)
+      }
+    }
+    this.dirtyLinkSources.clear()
+  }
+
   private async loadCache(): Promise<void> {
     if (this.cacheLoaded) return
     this.cacheLoaded = true
@@ -1129,7 +1182,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       const metadata = entry.hash ? this.contents.get(entry.hash) : undefined
       this.commitPathMetadata(file, metadata)
     }
-    this.rebuildDerivedIndexes()
+    this.rebuildDerivedIndexes(true)
     this.trigger('resolved')
   }
 
