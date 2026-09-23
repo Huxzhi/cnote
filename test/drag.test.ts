@@ -5,6 +5,35 @@ import {
   findAcceptingDropZone,
 } from '../src/drag/DragManager.ts'
 import { parseDragPayload } from '../src/drag/types.ts'
+import { attachContentDropTarget, attachStripDropTarget } from '../src/workspace/interactions.ts'
+
+test('pane edges split tabs only; file drops remain accepted on the tab strip', () => {
+  let zone
+  const manager = { register(_element, value) { zone = value } }
+  const calls = []
+  const workspace = { splitLeaf(...args) { calls.push(args) } }
+  const element = {
+    ownerDocument: {createElement:()=>({style:{}})},
+    appendChild() {},
+    getBoundingClientRect:()=>({left:0,top:0,width:400,height:400}),
+  }
+  const node = {id:'tabs',children:[]}
+  attachContentDropTarget(manager,workspace,element,node)
+  const file = {kind:'vault-entry',entry:{kind:'file',path:'A.md',name:'A.md'}}
+  assert.equal(zone.accepts(file),false)
+  assert.equal(zone.accepts({kind:'view-type',viewType:'search',title:'Search'}),false)
+  const tab = {kind:'leaf',leafId:'leaf'}
+  assert.equal(zone.accepts(tab),true)
+  for (const [clientX,clientY,edge] of [[200,5,'top'],[200,395,'bottom'],[5,200,'left'],[395,200,'right']]) {
+    const intent = zone.resolve({clientX,clientY},tab)
+    zone.drop(intent,file)
+    assert.equal(calls.length,0)
+    zone.drop(intent,tab)
+    assert.deepEqual(calls.pop(),['leaf','tabs',edge])
+  }
+  attachStripDropTarget(manager,workspace,element,node)
+  assert.equal(zone.accepts(file),true)
+})
 
 function memoryTransfer() {
   const values = new Map()

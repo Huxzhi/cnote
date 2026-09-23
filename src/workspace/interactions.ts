@@ -101,7 +101,7 @@ export function attachContentDropTarget(
   overlay.className = 'pane-tabs__drop-overlay'
   content.appendChild(overlay)
   manager.register(content, {
-    accepts: isWorkspaceOrFilePayload,
+    accepts: (payload) => payload.kind === 'leaf',
     resolve(event): DropIntent {
       const edge = contentDropEdge(content, event.clientX, event.clientY)
       return edge
@@ -142,30 +142,6 @@ export function attachContentDropTarget(
           workspace.splitLeaf(payload.leafId, node.id, intent.edge)
         else if (intent.kind === 'insert-tab')
           workspace.moveLeaf(payload.leafId, node.id, intent.index)
-      } else if (payload.kind === 'view-type') {
-        const view = {
-          type: payload.viewType,
-          title: payload.title,
-          state: payload.state,
-        }
-        if (intent.kind === 'split-pane')
-          workspace.createLeaf(view, { tabsId: node.id, split: intent.edge })
-        else if (intent.kind === 'insert-tab')
-          workspace.createLeaf(view, { tabsId: node.id, index: intent.index })
-      } else if (
-        payload.kind === 'vault-entry' &&
-        payload.entry.kind === 'file'
-      ) {
-        if (intent.kind === 'split-pane')
-          void workspace.openFile(payload.entry.path, {
-            tabsId: node.id,
-            split: intent.edge,
-          })
-        else if (intent.kind === 'insert-tab')
-          void workspace.openFile(payload.entry.path, {
-            tabsId: node.id,
-            index: intent.index,
-          })
       }
     },
     dropEffect: dropEffectForWorkspace,

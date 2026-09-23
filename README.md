@@ -1,5 +1,7 @@
 # Cnote
 
+拖拽工作区时，只有从 tab 栏拖出的标签页会触发内容区分屏或移动标签。文件树拖到 CM6 由编辑器插入 WikiLink，不会触发分屏；拖到 tab 栏仍可打开文件。
+
 ### 数据能力与动态插件
 
 链接解析使用去重来源队列：每批最多处理 64 个来源文件，每个文件每解析 256 条引用让出一次主线程；同一来源因多个名称命中也只排队一次。等待更新完成的接口会等待该队列，全部处理完成后才发布 `resolved`。`metadataCache.getIndexingStatus()`（插件为 `ctx.metadata.getIndexingStatus()`，需 metadata.read）返回只读快照：`initialized`、`phase`（idle/scanning/resolving/updating/disposed）、`remainingScanFiles`（本次扫描尚未处理的文件数）、`pendingUpdates`（包含正在执行的更新任务及排队的前台任务数）、`pendingLinkSources`（未完成出链更新的来源数）。这些是待办数量，不是固定总量的百分比；idle 也不等于首次初始化完成，初始化请检查 initialized。
