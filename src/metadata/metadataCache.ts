@@ -571,17 +571,14 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
         const stat = entry.stat
         if (stat.kind !== 'file') continue
         nextPaths.add(entry.path)
-        // A sparse OPFS entry is already represented by the synchronized
-        // archive. Rebuilding it must not download the file body in background.
-        if (stat.availability !== 'remote')
-          changed =
-            (await this.cacheFile(
-              vault,
-              entry.path,
-              stat,
-              parser,
-              preferWorker,
-            )) || changed
+        changed =
+          (await this.cacheFile(
+            vault,
+            entry.path,
+            stat,
+            parser,
+            preferWorker,
+          )) || changed
         // A foreground file open only waits for the current scan item. Its
         // exact snapshot is committed before the scan continues.
         await this.drainForegroundUpdates()
@@ -843,6 +840,13 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
   ): Promise<boolean> {
     const file = this.buildCachedFile(path, stat)
     const previous = this.files.get(path)
+    // The catalog alone establishes a link target. Preserve imported metadata
+    // when available, but never fetch a sparse file just to discover its name.
+    if (stat.availability === 'remote') {
+      if (previous) return false
+      this.commitPathMetadata(file)
+      return true
+    }
     const markdownPath = isMarkdownPath(path)
     const prepared = markdownPath
       ? this.preparedEditorMetadata.get(path)

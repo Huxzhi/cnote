@@ -16,6 +16,45 @@ class MemoryStorage {
   setItem(key, value) { this.store.set(key, value); }
 }
 
+test('remote catalog files resolve links before download and update targets incrementally', async () => {
+  const adapter = new TestOpfsVault({ 'Home.md': '[[Target]] [[folder/Target]] [[Nick]]' });
+  let paths = ['folder/Target.md'];
+  const reads: string[] = [];
+  adapter.setRemoteSource({
+    id: 'remote-links', readOnly: true,
+    listFiles: async () => paths.map(path => ({ path, size: 0, revision: 'v1' })),
+    readFile: async path => {
+      reads.push(path);
+      return new TextEncoder().encode('---\naliases: [Nick]\n---\n[[Home]]');
+    },
+  });
+  const vault = new Vault(adapter);
+  await vault.initialize();
+  await vault.refreshFileTree();
+  const cache = await MetadataCache.create(vault);
+  try {
+    await cache.rebuild();
+    assert.equal(cache.resolveLink('Target').kind, 'resolved');
+    assert.deepEqual(cache.resolveLink('folder/Target'), { kind: 'resolved', path: 'folder/Target.md', via: 'path' });
+    assert.equal(cache.resolveLink('Nick').kind, 'missing');
+    assert.equal(cache.getBacklinksForFile('folder/Target.md').sources.get('Home.md')?.length, 2);
+    assert.deepEqual(reads, []);
+    paths = ['folder/Target.md', 'other/Target.md'];
+    await vault.refreshFileTree();
+    await cache.whenSettled();
+    assert.equal(cache.resolveLink('Target').kind, 'ambiguous');
+    paths = ['folder/Target.md'];
+    await vault.refreshFileTree();
+    await cache.whenSettled();
+    assert.equal(cache.resolveLink('Target').kind, 'resolved');
+    assert.deepEqual(reads, []);
+    await vault.read('folder/Target.md');
+    await cache.whenSettled();
+    assert.equal(cache.resolveLink('Nick').kind, 'resolved');
+    assert.deepEqual(reads, ['folder/Target.md']);
+  } finally { cache.dispose(); vault.dispose(); }
+});
+
 test('link resolution yields, deduplicates affected sources and reports settled progress', async () => {
   const seed = Object.fromEntries(Array.from({length:150}, (_, index)=>[
     `Source${index}.md`, '[[Target]] [[Nick]]',
