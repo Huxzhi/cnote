@@ -31,6 +31,8 @@ export abstract class FileView extends ItemView {
   file: string | null = null
   allowNoFile = false
   private loadVersion = 0
+  private loadingVersion = 0
+  private readonly downloadStatusEl: HTMLElement
   private viewState: FileViewState = {
     mode: 'view',
     embedded: false,
@@ -66,6 +68,13 @@ export abstract class FileView extends ItemView {
       this.saveStatusEl,
     )
     this.containerEl.insertBefore(navigationEl, this.contentEl)
+    this.downloadStatusEl = document.createElement('div')
+    this.downloadStatusEl.className = 'file-view-download-status'
+    this.downloadStatusEl.setAttribute('role', 'status')
+    this.downloadStatusEl.setAttribute('aria-live', 'polite')
+    this.downloadStatusEl.textContent = '正在下载中…'
+    this.downloadStatusEl.hidden = true
+    this.containerEl.insertBefore(this.downloadStatusEl, this.contentEl)
     this.updateNavigationButtons()
     this.register(this.app.vault.on('modify', (path) => {
       if (path === this.file) this.onExternalFileModify(path)
@@ -135,6 +144,8 @@ export abstract class FileView extends ItemView {
   protected async openFile(file: string | null): Promise<void> {
     if (file === this.file) return
     const version = ++this.loadVersion
+    this.loadingVersion++
+    this.setDownloading(false)
     const previous = this.file
     if (previous !== null) await this.onUnloadFile(previous)
     if (version !== this.loadVersion) return
@@ -145,13 +156,33 @@ export abstract class FileView extends ItemView {
     this.updateNavigationButtons()
     if (file !== null) {
       this.stopWatchingFile = this.app.vault.watchFile(file)
-      await this.onLoadFile(file)
+      await this.loadFileWithStatus(file)
     }
   }
 
   protected reloadFile(): void {
     const file = this.file
-    if (file !== null) void this.onLoadFile(file)
+    if (file !== null) void this.loadFileWithStatus(file)
+  }
+
+  private async loadFileWithStatus(file: string): Promise<void> {
+    const version = ++this.loadingVersion
+    this.setDownloading(this.app.vault.getEntry(file)?.stat.availability === 'remote')
+    try {
+      await this.onLoadFile(file)
+    } catch (error) {
+      if (version === this.loadingVersion && this.file === file)
+        this.onFileError(error instanceof Error ? error.message : `无法读取文件: ${file}`)
+    } finally {
+      if (version === this.loadingVersion) this.setDownloading(false)
+    }
+  }
+
+  private setDownloading(downloading: boolean): void {
+    this.downloadStatusEl.hidden = !downloading
+    this.containerEl.classList.toggle('workspace-file-view--downloading', downloading)
+    this.contentEl.inert = downloading
+    this.contentEl.setAttribute('aria-busy', String(downloading))
   }
 
   protected abstract onLoadFile(file: string): void | Promise<void>
@@ -220,6 +251,8 @@ export abstract class FileView extends ItemView {
 
   override onClose(): void {
     this.loadVersion++
+    this.loadingVersion++
+    this.setDownloading(false)
     const file = this.file
     if (file !== null) void this.onUnloadFile(file)
     this.stopWatchingFile?.()

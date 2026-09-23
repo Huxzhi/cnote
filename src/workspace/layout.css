@@ -349,6 +349,21 @@ body {
   cursor: default;
 }
 
+.file-view-download-status {
+  flex: 1 1 auto;
+  min-height: 100px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  color: var(--color-text-muted);
+}
+
+.file-view-download-status[hidden],
+.workspace-file-view--downloading > .workspace-view-content {
+  display: none !important;
+}
+
 .file-view-navigation__button svg {
   width: 16px;
   height: 16px;

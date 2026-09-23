@@ -19,7 +19,7 @@ interface ImageLeafState {
 
 export class ImageView extends FileView {
   override readonly presentation = 'image' as const
-  private setStateHandler: (state: unknown) => void = () => {}
+  private setStateHandler: (state: unknown) => void | Promise<void> = () => {}
   private closeHandler: () => void = () => {}
 
   constructor(leaf: WorkspaceLeaf) {
@@ -77,7 +77,7 @@ export class ImageView extends FileView {
 
     this.setStateHandler = (state: unknown) => {
       const s = state as ImageLeafState | null
-      if (s && typeof s.path === 'string' && s.path !== '') void load(s.path)
+      if (s && typeof s.path === 'string' && s.path !== '') return load(s.path)
       else showMessage('无效的图片路径')
     }
     this.closeHandler = () => {
@@ -90,8 +90,8 @@ export class ImageView extends FileView {
     return 'image'
   }
 
-  protected onLoadFile(file: string): void {
-    this.setStateHandler({ path: file })
+  protected onLoadFile(file: string): void | Promise<void> {
+    return this.setStateHandler({ path: file })
   }
 
   protected override onFileError(_message: string): void {
