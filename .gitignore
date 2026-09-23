@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Independent public sample Vault repository (has its own Git history).
+/cnote-demo-vault/
