@@ -120,7 +120,7 @@ class GitHubProvider implements RemoteFileSource {
       { headers: this.headers('application/vnd.github+json') },
     )
     if (!response.ok)
-      throw new Error(`GitHub 文件列表请求失败（HTTP ${response.status}）`)
+      throw await githubResponseError(response, 'GitHub 文件列表请求失败')
     const value = await response.json() as unknown
     if (!isRecord(value) || !Array.isArray(value.tree))
       throw new Error('GitHub 返回了无效的文件列表')
@@ -151,7 +151,7 @@ class GitHubProvider implements RemoteFileSource {
       { headers: this.headers('application/vnd.github.raw') },
     )
     if (!response.ok)
-      throw new Error(`下载 ${path} 失败（HTTP ${response.status}）`)
+      throw await githubResponseError(response, `下载 ${path} 失败`)
     return new Uint8Array(await response.arrayBuffer())
   }
 
@@ -174,7 +174,7 @@ class GitHubProvider implements RemoteFileSource {
         `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/git/trees/${encodeURIComponent(directory.ref)}`,
         { headers: this.headers('application/vnd.github+json') },
       )
-      if (!response.ok) throw new Error(`GitHub 文件列表请求失败（HTTP ${response.status}）`)
+      if (!response.ok) throw await githubResponseError(response, 'GitHub 文件列表请求失败')
       const value: unknown = await response.json()
       if (!isRecord(value) || !Array.isArray(value.tree) || value.truncated === true)
         throw new Error('GitHub 返回了不完整的子目录，已保留上次同步目录')
@@ -193,6 +193,40 @@ class GitHubProvider implements RemoteFileSource {
     }
     return files.sort((a, b) => a.path.localeCompare(b.path))
   }
+}
+
+async function githubResponseError(response: Response, operation: string): Promise<Error> {
+  let message = ''
+  try {
+    const body: unknown = await response.json()
+    if (isRecord(body) && typeof body.message === 'string') message = body.message
+  } catch {
+    // Proxies may return HTML or an empty body instead of GitHub JSON.
+  }
+  let hint = ''
+  if (response.status === 403 || response.status === 429) {
+    if (response.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(message) || response.status === 429) {
+      hint = 'GitHub API 请求已被限流，请稍后重试；未配置 Token 时可在同步设置中添加 Token'
+      const retryAfter = response.headers.get('retry-after')
+      const reset = response.headers.get('x-ratelimit-reset')
+      if (retryAfter && /^\d+$/.test(retryAfter)) hint += `；请至少等待 ${retryAfter} 秒`
+      else if (reset && /^\d+$/.test(reset)) {
+        const time = new Date(Number(reset) * 1000)
+        if (Number.isFinite(time.getTime())) hint += `；额度重置时间：${time.toLocaleString()}`
+      }
+    } else if (/resource not accessible/i.test(message)) {
+      hint = 'Token 权限不足，请确认已授权目标仓库，并具有 Contents: Read-only 权限'
+    } else {
+      hint = 'GitHub 拒绝访问，请检查 Token 的仓库授权、权限或组织访问限制'
+    }
+  } else if (response.status === 401) {
+    hint = 'Token 无效或已过期，请在同步设置中更新'
+  } else if (response.status === 404) {
+    hint = '请检查仓库名、分支和文件路径；私有仓库还需检查 Token 访问权限'
+  }
+  return new Error([
+    `${operation}（HTTP ${response.status}）`, hint, message.slice(0, 500),
+  ].filter(Boolean).join('：'))
 }
 
 function parseWebDavListing(

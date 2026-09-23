@@ -41,6 +41,27 @@ test('default remote fetch preserves the browser receiver for GitHub and WebDAV'
   assert.equal(requests.length, 3)
 })
 
+test('GitHub errors distinguish rate limits, permissions and non-JSON responses', async () => {
+  const cases = [
+    { status: 403, message: 'API rate limit exceeded', headers: { 'x-ratelimit-remaining': '0', 'retry-after': '60' }, expected: /限流.*等待 60 秒/ },
+    { status: 403, message: 'Resource not accessible by personal access token', expected: /Contents: Read-only/ },
+    { status: 403, message: 'Forbidden', expected: /GitHub 拒绝访问.*Forbidden/ },
+    { status: 401, message: 'Bad credentials', expected: /Token 无效或已过期/ },
+    { status: 404, message: 'Not Found', expected: /仓库名、分支和文件路径/ },
+    { status: 429, message: 'secondary rate limit', expected: /限流/ },
+    { status: 502, message: null, expected: /HTTP 502/ },
+  ]
+  for (const item of cases) {
+    const provider = createRemoteProvider({
+      provider: 'github', owner: 'owner', repository: 'notes', branch: 'main', rootPath: '', token: '',
+    }, async () => item.message === null
+      ? new Response('<html>Bad Gateway</html>', { status: item.status })
+      : Response.json({ message: item.message }, { status: item.status, headers: item.headers }))
+    await assert.rejects(provider.listFiles(), item.expected)
+    await assert.rejects(provider.readFile('A.md'), item.expected)
+  }
+})
+
 test('sync credentials are device-local and isolated by OPFS Vault cache key', async () => {
   const first = new SyncConfigStore(`opfs:first-${Date.now()}`)
   const second = new SyncConfigStore(`opfs:second-${Date.now()}`)
