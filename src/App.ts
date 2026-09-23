@@ -2,6 +2,7 @@ import { Download, Settings } from 'lucide'
 import { CommandManager } from './commands.ts'
 import { EditableFileView } from './components/FileView.ts'
 import { Notice } from './components/Notice.ts'
+import { watchIndexingNotice } from './components/IndexingNotice.ts'
 import { openCommandPalette } from './components/CommandPalette.ts'
 import { DragManager } from './drag/DragManager.ts'
 import { Events } from './events.ts'
@@ -156,6 +157,7 @@ export class App extends Events<AppEvents> {
       archivePath: this.config.metadataCachePath,
     })
     this.disposers.push(this.metadataCache.on('export-status', message => { new Notice(message) }))
+    this.disposers.push(watchIndexingNotice(() => this.metadataCache.getIndexingStatus()))
 
     // 3. 创建并绑定本次 Vault 独占的 Workspace 服务。
     this.container.innerHTML = ''
