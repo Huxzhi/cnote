@@ -30,6 +30,7 @@ import {
   setLastVaultKind,
 } from './local.ts'
 import { canObserveFileSystem, observeFileSystem } from './observer.ts'
+import { isSwapPath, writeFileContent } from './fileSystemWrite.ts'
 import type {
   RemoteFileEntry,
   RemoteFileSource,
@@ -155,6 +156,7 @@ export class OpfsVault extends VaultAdapter {
       const entries = await source.listFiles()
       const next = new Map<string, RemoteFileEntry>()
       for (const entry of entries) {
+        if (isSwapPath(entry.path)) continue
         this.assertPath(entry.path)
         if (!entry.revision)
           throw new Error(`远程文件缺少 revision：${entry.path}`)
@@ -163,7 +165,7 @@ export class OpfsVault extends VaultAdapter {
         next.set(entry.path, { ...entry })
       }
       if (this.remoteSource !== source) throw new Error('远程文件源已切换，请重新刷新目录')
-      await writeRemoteFileCatalog(this.cacheKey, source.id, entries)
+      await writeRemoteFileCatalog(this.cacheKey, source.id, [...next.values()])
       this.remoteFiles.clear()
       for (const [path, entry] of next) this.remoteFiles.set(path, entry)
       this.remoteProviderId = source.id
@@ -186,7 +188,7 @@ export class OpfsVault extends VaultAdapter {
     this.remoteFiles.clear()
     this.remoteProviderId = catalog?.providerId ?? null
     for (const entry of catalog?.entries ?? [])
-      this.remoteFiles.set(entry.path, { ...entry })
+      if (!isSwapPath(entry.path)) this.remoteFiles.set(entry.path, { ...entry })
     this.pendingFiles.clear()
     for (const entry of pending) this.pendingFiles.set(entry.path, entry)
   }
@@ -256,6 +258,7 @@ export class OpfsVault extends VaultAdapter {
             handle: FileSystemHandle
           }> = []
           for await (const [name, childHandle] of handle.entries()) {
+            if (isSwapPath(name)) continue
             const entry: VaultEntry = {
               name,
               path: joinPath(path, name),
@@ -708,11 +711,7 @@ export class OpfsVault extends VaultAdapter {
   ): Promise<void> {
     if (createParents) await this.dirHandle(dirname(path), true)
     const file = await this.fileHandle(path, true)
-    const writable = await file.createWritable()
-    await writable.write(
-      typeof content === 'string' ? content : Uint8Array.from(content).buffer,
-    )
-    await writable.close()
+    await writeFileContent(file, content)
   }
 
   private async createDirectory(path: string): Promise<void> {

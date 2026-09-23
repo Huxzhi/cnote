@@ -15,6 +15,7 @@ import {
   splitPath,
 } from './VaultAdapter.ts'
 import { canObserveFileSystem, observeFileSystem } from './observer.ts'
+import { isSwapPath, writeFileContent } from './fileSystemWrite.ts'
 import {
   requestResult,
   transactionComplete,
@@ -206,6 +207,7 @@ class FsAccessVault extends VaultAdapter {
     const folders: VaultEntry[] = []
     const files: VaultEntry[] = []
     for await (const [name, handle] of dir.entries()) {
+      if (isSwapPath(name)) continue
       const entry: VaultEntry = {
         name,
         path: joinPath(dirPath, name),
@@ -246,6 +248,7 @@ class FsAccessVault extends VaultAdapter {
             handle: FileSystemHandle
           }> = []
           for await (const [name, childHandle] of handle.entries()) {
+            if (isSwapPath(name)) continue
             const entry: VaultEntry = {
               name,
               path: joinPath(path, name),
@@ -324,11 +327,7 @@ class FsAccessVault extends VaultAdapter {
   ): Promise<void> {
     const existed = (await this.stat(path)) !== null
     const fh = await this.fileHandle(path, true)
-    const writable = await fh.createWritable()
-    await writable.write(
-      typeof content === 'string' ? content : Uint8Array.from(content).buffer,
-    )
-    await writable.close()
+    await writeFileContent(fh, content)
     this.trigger(existed ? 'modify' : 'create', path)
   }
 

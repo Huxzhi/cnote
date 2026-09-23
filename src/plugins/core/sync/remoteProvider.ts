@@ -8,6 +8,8 @@ import type {
   WebDavSyncConfig,
 } from './syncConfig.ts'
 
+import { isSwapPath } from '../../../vault/adapters/fileSystemWrite.ts'
+
 export type { RemoteFileEntry, RemoteFileSource }
 
 export type FetchLike = (
@@ -295,6 +297,7 @@ function resolveRemotePath(root: URL, path: string): URL {
 
 function isRemoteFilePath(path: string): boolean {
   return path !== '' && !path.startsWith('/') &&
+    !isSwapPath(path) &&
     !path.split('/').some((part) => !part || part === '.' || part === '..') &&
     path !== '.cnote/opfs-staging' &&
     !path.startsWith('.cnote/opfs-staging/')

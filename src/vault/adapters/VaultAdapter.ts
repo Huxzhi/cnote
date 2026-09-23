@@ -1,4 +1,5 @@
 import { Events } from '../../events.ts'
+import { isSwapPath } from './fileSystemWrite.ts'
 
 // Raw file storage. Paths are POSIX-style and relative to the Vault root.
 export interface VaultEntry {
@@ -138,9 +139,17 @@ export abstract class VaultAdapter extends Events<VaultEvents> {
         case 'create':
         case 'modify':
         case 'delete':
+          if (isSwapPath(change.path)) break
           this.trigger(change.type, change.path)
           break
         case 'rename':
+          if (isSwapPath(change.oldPath) || isSwapPath(change.newPath)) {
+            // A swap committed to its destination can replace an existing file.
+            // Rescan instead of publishing a rename from a hidden source.
+            if (isSwapPath(change.oldPath) !== isSwapPath(change.newPath))
+              this.trigger('rescan')
+            break
+          }
           this.trigger('rename', change.oldPath, change.newPath)
           break
         case 'rescan':
