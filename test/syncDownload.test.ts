@@ -16,6 +16,31 @@ import {
 } from '../src/plugins/core/sync/syncStorage.ts'
 import { TestOpfsVault } from './support/opfs.ts'
 
+test('default remote fetch preserves the browser receiver for GitHub and WebDAV', async (t) => {
+  const requests: string[] = []
+  t.mock.method(globalThis, 'fetch', async function (this: unknown, input: RequestInfo | URL) {
+    assert.equal(this, globalThis, 'native Window.fetch requires the global receiver')
+    requests.push(String(input))
+    if (String(input).includes('/git/trees/')) {
+      return Response.json({ truncated: false, tree: [
+        { path: 'A.md', type: 'blob', sha: 'a', size: 3 },
+      ] })
+    }
+    return new Response('# A')
+  })
+  const github = createRemoteProvider({
+    provider: 'github', owner: 'owner', repository: 'notes', branch: 'main', rootPath: '', token: '',
+  })
+  assert.deepEqual(await github.listFiles(), [{ path: 'A.md', revision: 'a', size: 3 }])
+  assert.equal(new TextDecoder().decode(await github.readFile('A.md')), '# A')
+  const webdav = createRemoteProvider({
+    provider: 'webdav', endpoint: 'https://dav.example.test/', rootPath: '',
+    username: '', secret: '', authMode: 'basic',
+  })
+  assert.equal(new TextDecoder().decode(await webdav.readFile('A.md')), '# A')
+  assert.equal(requests.length, 3)
+})
+
 test('sync credentials are device-local and isolated by OPFS Vault cache key', async () => {
   const first = new SyncConfigStore(`opfs:first-${Date.now()}`)
   const second = new SyncConfigStore(`opfs:second-${Date.now()}`)

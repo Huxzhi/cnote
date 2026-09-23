@@ -49,6 +49,8 @@ Markdown 的 CM6 网页链接扩展会识别 `http://`、`https://`、`www.` 裸
 
 ### 离线文件树与应用启动
 
+GitHub / WebDAV 同步通过保留浏览器上下文的 `fetch` 调用读取目录与下载正文，避免出现 `Failed to execute 'fetch' on 'Window': Illegal invocation`。
+
 文件视图统一使用 `Vault`，无需判断本地文件夹或 OPFS：
 
 - `refreshFileTree()`：刷新适配器支持的远端目录，再扫描文件树；远端失败时保留历史目录及本地文件，并向调用方报告错误。

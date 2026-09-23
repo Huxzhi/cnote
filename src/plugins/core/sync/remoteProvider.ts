@@ -17,7 +17,8 @@ export type FetchLike = (
 
 export function createRemoteProvider(
   config: Exclude<SyncConfig, { provider: 'none' }>,
-  fetcher: FetchLike = fetch,
+  // Native Window.fetch must not receive a provider instance as its receiver.
+  fetcher: FetchLike = (input, init) => globalThis.fetch(input, init),
 ): RemoteFileSource {
   return config.provider === 'webdav'
     ? new WebDavProvider(config, fetcher)
