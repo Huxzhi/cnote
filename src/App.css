@@ -876,7 +876,7 @@ button.calendar-view__day-item:hover {
   flex: 0 0 14px;
   place-items: center;
   color: inherit;
-  pointer-events: none;
+  pointer-events: auto;
 }
 
 .file-tree__name {

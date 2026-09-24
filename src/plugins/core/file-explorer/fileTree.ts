@@ -429,9 +429,11 @@ export class FileTreeView extends ItemView {
         row.append(status)
       }
 
-      row.addEventListener('click', () => {
+      row.addEventListener('click', (event) => {
         selectPath(entry.path)
         if (entry.kind === 'folder') {
+          if (!(event.target instanceof Element && event.target.closest('.file-tree__folder-icon')) &&
+            app.workspace.openFolderNote(entry.path)) return
           toggleFolder(entry.path)
         } else {
           app.workspace.openFile(entry.path)

@@ -70,6 +70,7 @@ export type WorkspaceEvents = {
   'tab-menu-mode': (menu: Menu, leaf: WorkspaceLeaf) => void
   'tab-menu': (menu: Menu, leaf: WorkspaceLeaf) => void
   'file-menu': (menu: Menu, entry: VaultEntry) => void
+  'folder-open': (request: { path: string; handled: boolean }) => void
   'file-view-registry-change': () => void
   'layout-change': (change: LayoutChange) => void
 }
@@ -850,6 +851,13 @@ export class Workspace extends Events<WorkspaceEvents> {
   /** 让可选插件向文件树右键菜单追加操作，而不让文件树依赖具体插件。 */
   buildFileMenu(menu: Menu, entry: VaultEntry): void {
     this.trigger('file-menu', menu, entry)
+  }
+
+  /** Plugins may handle a folder-name click; the disclosure arrow stays native. */
+  openFolderNote(path: string): boolean {
+    const request = { path, handled: false }
+    this.trigger('folder-open', request)
+    return request.handled
   }
 
   private findInitialActiveLeafId(): string | null {

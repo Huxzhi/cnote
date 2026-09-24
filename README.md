@@ -537,6 +537,8 @@ Markdown 编辑器右键菜单的“更改格式”只替换每行的块格式�
 
 ### 项目插件
 
+独立的“文件夹笔记”（`folder-notes`）插件支持点击文件树中的文件夹名称打开 `<文件夹>/<同名>.md`，包括尚未下载的远端笔记；点击左侧箭头仍展开/折叠，没有同名笔记时点击名称也按原行为展开。文件夹右键“设为项目文件夹”会创建同名 Markdown，或更新已有笔记的 YAML 为 `type: project`、`status: active`，保留其他字段和正文。无效 YAML、未保存修改或保存冲突会阻止更新并显示提示。关闭该插件即可恢复文件夹原有点击行为，Projects 插件继续独立保留。
+
 Projects 是独立的可选插件，但不建立自己的项目或任务索引。它每次从 `Vault.getFolders()` 取得实际目录结构，从 `MetadataCache.values()` 取得项目 frontmatter、Tag 和 List 任务，再用纯查询函数生成 Project View。默认项目根目录是 `200-Projects`，可以在设置的“项目”页配置多个相对 Vault 的根目录；设置和当前过滤条件保存在 `.cnote/plugins/projects/data.json`。
 
 每个项目根目录的一级子文件夹都会成为候选。插件依次查找文件夹范围内声明 `type: project` 的 Markdown、文件夹直属的同名 `.md` 和 `README.md`；找到说明文件才是正式项目，没有找到时仅显示为“未配置候选”。位于配置根目录之外、但显式声明 `type: project` 的 Markdown 也会作为独立项目出现。项目身份不由 Tag 决定。
