@@ -307,7 +307,7 @@ function makeWs() {
 
 test('file clicks reuse a clean same-type main view even when a sidebar has focus', async () => {
   const { ws } = makeWs()
-  ws.attachApp({ vault: { on: () => () => {}, watchFile: () => () => {} } } as never)
+  ws.attachApp({ vault: { on: () => () => {}, watchFile: () => () => {}, getEntry: () => null } } as never)
   ws.registerFileViewType('canvas', 'canvas')
   ws.registerView('canvas', leaf => new TestEditableFileView(leaf))
   const first = await ws.openFile('a.canvas')
@@ -339,7 +339,7 @@ test('file clicks reuse a clean same-type main view even when a sidebar has focu
 
 test('an in-flight save prevents automatic tab reuse even when dirty is already clear', async () => {
   const { ws } = makeWs()
-  ws.attachApp({ vault: { on: () => () => {}, watchFile: () => () => {} } } as never)
+  ws.attachApp({ vault: { on: () => () => {}, watchFile: () => () => {}, getEntry: () => null } } as never)
   ws.registerFileViewType('canvas', 'canvas')
   ws.registerView('canvas', leaf => new TestEditableFileView(leaf))
   const first = await ws.openFile('saving.canvas')
@@ -388,7 +388,7 @@ test('registered FileViews expose a normalized view state to embeds', () => {
   const { ws } = makeWs()
   const changes = []
   ws.attachApp({
-    vault: { on: () => () => {}, watchFile: () => () => {} },
+    vault: { on: () => () => {}, watchFile: () => () => {}, getEntry: () => null },
   } as never)
   ws.on('file-view-registry-change', () => changes.push(true))
   ws.registerView('canvas', (runtimeLeaf) => new TestFileView(runtimeLeaf))
@@ -421,7 +421,7 @@ test('registered FileViews expose a normalized view state to embeds', () => {
 test('FileView classes expose their default mode before Leaf state arrives', () => {
   const { ws } = makeWs()
   ws.attachApp({
-    vault: { on: () => () => {}, watchFile: () => () => {} },
+    vault: { on: () => () => {}, watchFile: () => () => {}, getEntry: () => null },
   } as never)
   const leaf = new WorkspaceLeaf(ws, 'detached-file-view')
   const readOnly = new TestFileView(leaf)
@@ -435,7 +435,7 @@ test('FileView classes expose their default mode before Leaf state arrives', () 
 test('an editable file tab switches mode on the same View instance', async () => {
   const { ws, storage } = makeWs()
   ws.attachApp({
-    vault: { on: () => () => {}, watchFile: () => () => {} },
+    vault: { on: () => () => {}, watchFile: () => () => {}, getEntry: () => null },
   } as never)
   ws.registerView(
     'canvas',

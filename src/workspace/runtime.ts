@@ -39,6 +39,8 @@ export class WorkspaceLeaf {
 
   /** 仅由 Workspace 管理 View 生命周期。 */
   setView(view: View | null): void {
+    if (this.viewInstance === view &&
+      (!this.container || (view ? this.container.firstChild === view.containerEl : !this.container.firstChild))) return
     this.viewInstance = view
     if (this.container) this.container.replaceChildren(
       ...(view ? [view.containerEl] : []),

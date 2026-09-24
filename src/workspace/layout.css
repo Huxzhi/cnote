@@ -359,6 +359,14 @@ body {
   color: var(--color-text-muted);
 }
 
+.workspace-leaf-content[hidden] {
+  display: none !important;
+}
+
+.pane-tabs__content[data-empty="true"]::after {
+  content: '没有打开的标签页';
+}
+
 .file-view-download-status[hidden],
 .workspace-file-view--downloading > .workspace-view-content {
   display: none !important;

@@ -41,8 +41,30 @@ function icon(node: IconNode): SVGElement {
   return el
 }
 
+const paneElements = new WeakMap<Workspace, Map<string, HTMLElement>>()
+
+function paneElement(ws: Workspace, id: string, className: string): HTMLElement {
+  let elements = paneElements.get(ws)
+  if (!elements) paneElements.set(ws, elements = new Map())
+  let element = elements.get(id)
+  if (!element) elements.set(id, element = div(className))
+  element.className = className
+  return element
+}
+
+/** Leave matching nodes connected, especially iframe browsing contexts. */
+function reconcileChildren(parent: HTMLElement, children: HTMLElement[]): void {
+  for (const child of [...parent.children]) {
+    if (!children.includes(child as HTMLElement)) child.remove()
+  }
+  children.forEach((child, index) => {
+    const current = parent.children[index] ?? null
+    if (current !== child) parent.insertBefore(child, current)
+  })
+}
+
 // =====================================================================
-// 挂载 — 构建静态骨架，订阅 layout-change 做全量重渲染
+// 挂载 — 保留内容节点，订阅 layout-change 更新布局和标签栏
 // =====================================================================
 
 export function mountWorkspace(
@@ -79,6 +101,14 @@ export function mountWorkspace(
     if (has('right')) renderRegion(dragManager, ws, rightEl, 'right')
     if (has('statusbar')) renderStatusBar(ws, statusEl)
     switcher.render()
+    const live = new Set<string>()
+    const visit = (node: PaneNode) => {
+      live.add(node.id)
+      if (node.type === 'split') node.children.forEach(visit)
+    }
+    for (const kind of ['left', 'main', 'right'] as const) visit(ws.getRegionState(kind).root)
+    for (const id of paneElements.get(ws)?.keys() ?? [])
+      if (!live.has(id)) paneElements.get(ws)!.delete(id)
   }
   const unwatchLayout = ws.on('layout-change', render)
   render()
@@ -86,6 +116,7 @@ export function mountWorkspace(
     unwatchLayout()
     switcher.dispose()
     shell.remove()
+    paneElements.delete(ws)
   }
 }
 
@@ -166,12 +197,16 @@ function renderRegion(
   kind: RegionKind,
 ): void {
   const state = ws.getRegionState(kind)
-  root.innerHTML = ''
   if (kind !== 'main') {
     root.classList.toggle('workspace-region--collapsed', state.collapsed)
     root.style.setProperty('--region-width', `${state.width}px`)
   }
-  const body = div('workspace-region__body')
+  let body = root.querySelector<HTMLElement>(':scope > .workspace-region__body')
+  if (!body) {
+    body = div('workspace-region__body')
+    body.appendChild(div('pane-tree'))
+    root.appendChild(body)
+  }
   // 右侧栏折叠钮放在主区最右上角那个 tab 组的标签条末端（对齐 Obsidian）
   const topRightTabsId = kind === 'main' ? findTopRightTabsId(state.root) : null
   const pane = renderPane(
@@ -183,12 +218,10 @@ function renderRegion(
   )
   pane.classList.add('pane-split__child')
   pane.style.flexBasis = '100%'
-  const tree = div('pane-tree')
-  tree.appendChild(pane)
-  body.appendChild(tree)
-  root.appendChild(body)
+  const tree = body.firstElementChild as HTMLElement
+  reconcileChildren(tree, [pane])
 
-  if (kind !== 'main') {
+  if (kind !== 'main' && !root.querySelector(':scope > .workspace-region__resizer')) {
     const resizer = div('workspace-region__resizer')
     resizer.addEventListener('pointerdown', (e) =>
       startSidebarResize(ws, kind as SidebarKind, root, resizer, e),
@@ -230,7 +263,8 @@ function renderSplit(
   node: SplitNode,
   topRightTabsId: string | null,
 ): HTMLElement {
-  const el = div(`pane-split pane-split--${node.direction}`)
+  const el = paneElement(ws, node.id, `pane-split pane-split--${node.direction}`)
+  const children: HTMLElement[] = []
   node.children.forEach((child, index) => {
     const childEl = renderPane(
       dragManager,
@@ -241,7 +275,7 @@ function renderSplit(
     )
     childEl.classList.add('pane-split__child')
     childEl.style.flexBasis = `${node.sizes[index] * 100}%`
-    el.appendChild(childEl)
+    children.push(childEl)
     if (index < node.children.length - 1) {
       const handle = div(
         `pane-split__handle pane-split__handle--${node.direction}`,
@@ -249,9 +283,10 @@ function renderSplit(
       handle.addEventListener('pointerdown', (e) =>
         startSplitResize(ws, kind, node, index, handle, e),
       )
-      el.appendChild(handle)
+      children.push(handle)
     }
   })
+  reconcileChildren(el, children)
   return el
 }
 
@@ -262,7 +297,7 @@ function renderTabs(
   node: TabsNode,
   showRightToggle: boolean,
 ): HTMLElement {
-  const container = div('pane-tabs')
+  const container = paneElement(ws, node.id, 'pane-tabs')
   container.classList.toggle('pane-tabs--sidebar', kind !== 'main')
   const bar = div('pane-tabs__bar')
   const strip = div('pane-tabs__strip')
@@ -295,12 +330,22 @@ function renderTabs(
     bar.appendChild(toggle)
   }
 
-  const content = div('pane-tabs__content')
-  const activeLeaf = node.children.find((leaf) => leaf.id === node.activeId)
-  if (activeLeaf) {
-    const focusLeaf = () => ws.setActiveLeaf(activeLeaf.id)
+  let content = container.querySelector<HTMLElement>(':scope > .pane-tabs__content')
+  if (!content) {
+    content = div('pane-tabs__content')
+    container.appendChild(content)
+    const focusLeaf = () => {
+      const id = content!.dataset.activeLeaf
+      if (id) ws.setActiveLeaf(id)
+    }
     content.addEventListener('pointerdown', focusLeaf)
     content.addEventListener('focusin', focusLeaf)
+  }
+  content.querySelector(':scope > .pane-tabs__drop-overlay')?.remove()
+  attachContentDropTarget(dragManager, ws, content, node)
+  const activeLeaf = node.children.find((leaf) => leaf.id === node.activeId)
+  content.dataset.activeLeaf = activeLeaf?.id ?? ''
+  if (activeLeaf) {
     const leaf = ws.getOrCreateRuntimeLeaf(activeLeaf.id)!
     const leafContent = leaf.containerEl
     leafContent.setAttribute('aria-label', activeLeaf.view.title)
@@ -310,15 +355,22 @@ function renderTabs(
     } else {
       leafContent.textContent = `占位内容区 - "${activeLeaf.view.title}" 尚未接入编辑器`
     }
-    content.appendChild(leafContent)
-  } else {
-    content.textContent = '没有打开的标签页'
+    if (leafContent.parentElement !== content) content.appendChild(leafContent)
   }
-
-  attachContentDropTarget(dragManager, ws, content, node)
+  const ids = new Set(node.children.map(leaf => leaf.id))
+  for (const child of [...content.children] as HTMLElement[]) {
+    if (!child.classList.contains('workspace-leaf-content')) continue
+    if (!ids.has(child.dataset.leafId ?? '')) { child.remove(); continue }
+    child.hidden = child.dataset.leafId !== activeLeaf?.id
+    child.inert = child.hidden
+    child.setAttribute('aria-hidden', String(child.hidden))
+  }
+  content.dataset.empty = String(!activeLeaf)
 
   bar.prepend(strip)
-  container.append(bar, content)
+  const previousBar = container.querySelector(':scope > .pane-tabs__bar')
+  if (previousBar) previousBar.replaceWith(bar)
+  else container.insertBefore(bar, content)
   return container
 }
 

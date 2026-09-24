@@ -136,6 +136,10 @@ export abstract class FileView extends ItemView {
     return false
   }
 
+  override getCachePolicy(): 'keep-alive' {
+    return 'keep-alive'
+  }
+
   /** Workspace 创建临时嵌入 View 时注入；普通标签页保持为空操作。 */
   setRequestLayout(callback: () => void): void {
     this.requestLayoutCallback = callback
