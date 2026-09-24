@@ -58,5 +58,25 @@ try {
     hidden: window.testFrame.closest('.workspace-leaf-content').hidden,
   })), { loads: 1, value: 'preserved', sameView: true, hidden: false })
   assert.deepEqual(errors, [])
+  await page.evaluate(() => {
+    const ws = window.cnoteApp.workspace
+    for (let i = 0; i < 18; i++) ws.createLeaf({ type: 'placeholder', title: `Long tab title ${i}` })
+    ws.setActiveLeaf(window.frameId)
+    window.savedTab = document.querySelector(`.pane-tabs__tab[data-leaf-id="${window.frameId}"]`)
+    window.savedStrip = window.savedTab.parentElement
+    window.savedBar = window.savedStrip.parentElement
+    window.savedStrip.scrollLeft = 250
+    window.savedScroll = window.savedStrip.scrollLeft
+    window.savedTab.focus({ preventScroll: true })
+  })
+  await page.evaluate(() => window.cnoteApp.workspace.setActiveLeaf(window.mdLeaf.id))
+  assert.deepEqual(await page.evaluate(() => ({
+    tab: document.querySelector(`.pane-tabs__tab[data-leaf-id="${window.frameId}"]`) === window.savedTab,
+    strip: window.savedStrip.isConnected && window.savedStrip.parentElement === window.savedBar,
+    scroll: window.savedStrip.scrollLeft === window.savedScroll && window.savedScroll > 0,
+    focus: document.activeElement === window.savedTab,
+    selected: window.savedTab.getAttribute('aria-selected'),
+  })), { tab: true, strip: true, scroll: true, focus: true, selected: 'false' })
   console.log('PASS: tab switching preserves iframe document, DOM connection and file view even at cache limit zero')
+  console.log('PASS: overflowing tab bar retains nodes, horizontal scroll and keyboard focus')
 } finally { await browser?.close(); await server.close() }

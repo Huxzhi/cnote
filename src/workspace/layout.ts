@@ -299,35 +299,70 @@ function renderTabs(
 ): HTMLElement {
   const container = paneElement(ws, node.id, 'pane-tabs')
   container.classList.toggle('pane-tabs--sidebar', kind !== 'main')
-  const bar = div('pane-tabs__bar')
-  const strip = div('pane-tabs__strip')
-  attachHorizontalWheelScroll(strip)
+  let bar = container.querySelector<HTMLElement>(':scope > .pane-tabs__bar')
+  if (!bar) {
+    bar = div('pane-tabs__bar')
+    const strip = div('pane-tabs__strip')
+    attachHorizontalWheelScroll(strip)
+    bar.appendChild(strip)
+    container.prepend(bar)
+  }
+  const strip = bar.querySelector<HTMLElement>('.pane-tabs__strip')!
+  const scrollLeft = strip.scrollLeft
+  const existingTabs = new Map([...strip.querySelectorAll<HTMLElement>('.pane-tabs__tab')]
+    .map(tab => [tab.dataset.leafId, tab]))
+  const tabs: HTMLElement[] = []
 
   for (const leaf of node.children) {
-    const tabEl = createTab(ws, kind, leaf, leaf.id === node.activeId)
+    const tabEl = existingTabs.get(leaf.id) ?? createTab(ws, kind, leaf, leaf.id === node.activeId)
+    tabEl.dataset.leafId = leaf.id
+    tabEl.classList.toggle('pane-tabs__tab--active', leaf.id === node.activeId)
+    tabEl.setAttribute('aria-selected', String(leaf.id === node.activeId))
+    const title = ws.getViewOfLeaf(leaf.id)?.getDisplayText() ?? leaf.view.title
+    tabEl.title = title
+    const titleEl = tabEl.querySelector('.pane-tabs__tab-title')!
+    if (titleEl.textContent !== title) titleEl.textContent = title
+    const iconEl = tabEl.querySelector('.pane-tabs__tab-icon')
+    const iconKey = JSON.stringify([leaf.view.type, leaf.view.title, ws.getViewIcon(leaf.view.type)])
+    if (iconEl && tabEl.dataset.iconKey !== iconKey) {
+      iconEl.replaceChildren(icon(ws.getViewIcon(leaf.view.type) ?? fallbackTabIcon(leaf)))
+      tabEl.dataset.iconKey = iconKey
+    }
     makeTabDraggable(dragManager, tabEl, leaf.id)
-    strip.appendChild(tabEl)
+    tabs.push(tabEl)
   }
 
   attachStripDropTarget(dragManager, ws, strip, node)
 
-  const addBtn = document.createElement('button')
-  addBtn.type = 'button'
-  addBtn.className = 'pane-tabs__add'
-  addBtn.textContent = '+'
-  addBtn.title = '新建占位标签页'
-  addBtn.addEventListener('click', () => ws.addPlaceholderLeaf(node.id))
-  strip.appendChild(addBtn)
+  let addBtn = strip.querySelector<HTMLButtonElement>('.pane-tabs__add')
+  if (!addBtn) {
+    addBtn = document.createElement('button')
+    addBtn.type = 'button'
+    addBtn.className = 'pane-tabs__add'
+    addBtn.textContent = '+'
+    addBtn.title = '新建占位标签页'
+    addBtn.addEventListener('click', () => ws.addPlaceholderLeaf(node.id))
+  }
+  reconcileChildren(strip, [...tabs, addBtn])
+  strip.scrollLeft = scrollLeft
 
   if (showRightToggle) {
     const rightCollapsed = ws.getRegionState('right').collapsed
-    const toggle = document.createElement('button')
-    toggle.type = 'button'
-    toggle.className = 'pane-tabs__right-toggle'
-    toggle.title = '折叠/展开右侧栏'
-    toggle.appendChild(icon(rightCollapsed ? PanelRightOpen : PanelRightClose))
-    toggle.addEventListener('click', () => ws.toggleSidebar('right'))
-    bar.appendChild(toggle)
+    let toggle = bar.querySelector<HTMLButtonElement>('.pane-tabs__right-toggle')
+    if (!toggle) {
+      toggle = document.createElement('button')
+      toggle.type = 'button'
+      toggle.className = 'pane-tabs__right-toggle'
+      toggle.title = '折叠/展开右侧栏'
+      toggle.addEventListener('click', () => ws.toggleSidebar('right'))
+      bar.appendChild(toggle)
+    }
+    if (toggle.dataset.collapsed !== String(rightCollapsed)) {
+      toggle.replaceChildren(icon(rightCollapsed ? PanelRightOpen : PanelRightClose))
+      toggle.dataset.collapsed = String(rightCollapsed)
+    }
+  } else {
+    bar.querySelector('.pane-tabs__right-toggle')?.remove()
   }
 
   let content = container.querySelector<HTMLElement>(':scope > .pane-tabs__content')
@@ -367,10 +402,6 @@ function renderTabs(
   }
   content.dataset.empty = String(!activeLeaf)
 
-  bar.prepend(strip)
-  const previousBar = container.querySelector(':scope > .pane-tabs__bar')
-  if (previousBar) previousBar.replaceWith(bar)
-  else container.insertBefore(bar, content)
   return container
 }
 
