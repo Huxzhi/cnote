@@ -70,7 +70,13 @@ async function requestVaultSwitch(_kind: 'local' | 'opfs'): Promise<void> {
 }
 
 function showVaultGate(): void {
-  renderVaultGate(appRoot, (vault, kind) => void queueApp(vault, kind))
+  renderVaultGate(appRoot, async (vault, kind, initialFile) => {
+    await queueApp(vault, kind)
+    if (initialFile && activeApp) {
+      await activeApp.metadataCache.whenReady()
+      await activeApp.workspace.openFile(initialFile)
+    }
+  })
 }
 
 async function bootstrap(): Promise<void> {
