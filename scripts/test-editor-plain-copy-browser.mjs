@@ -25,7 +25,7 @@ try {
     cm.focus()
   })
   await page.locator('.cm-content').click({ button: 'right' })
-  await page.getByRole('menuitem', { name: '复制纯文本（保留换行）', exact: true }).click()
+  await page.getByRole('menuitem', { name: '复制预览文本', exact: true }).click()
   assert.equal((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n'), 'Title\n\nBold and Alias')
   for (const prefix of ['- - ', '- = ', '- ~ ']) {
     await page.evaluate(prefix => {
@@ -37,4 +37,26 @@ try {
     assert.equal(await page.evaluate(() => window.cnoteApp.workspace.activeLeaf.getView().cm.state.doc.toString()), `${prefix}内容\n${prefix}`)
   }
   console.log('PASS: actual context menu copies plain text and Enter continues journal prefixes')
+  await page.evaluate(async () => {
+    const leaf = window.cnoteApp.workspace.activeLeaf
+    const view = leaf.getView()
+    const text = '- - 事件\n- = 心情\n- ~ 想法\n- ! 重要\n- & 关注'
+    view.cm.dispatch({ changes: { from: 0, to: view.cm.state.doc.length, insert: text } })
+    await view.save()
+    leaf.setPreview(true)
+  })
+  await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf.getView().cm.state.readOnly)
+  const preview = page.locator('.cm-content')
+  assert.equal((await preview.textContent()).includes('- ='), false)
+  assert.equal((await preview.textContent()).includes('- -'), false)
+  assert.equal(await page.locator('.cm-bujo-mood').count(), 1)
+  assert.equal(await page.locator('.cm-bujo-event').count(), 1)
+  await page.evaluate(() => {
+    const cm = window.cnoteApp.workspace.activeLeaf.getView().cm
+    cm.dispatch({ selection: { anchor: 0, head: cm.state.doc.length } })
+    cm.focus()
+  })
+  await page.keyboard.press('Control+c')
+  assert.equal((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n'), '事件\n心情\n想法\n重要\n关注')
+  console.log('PASS: preview hides journal markers, keeps colors and copies only visible text')
 } finally { await browser?.close(); await server.close() }

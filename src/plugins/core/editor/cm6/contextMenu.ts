@@ -311,7 +311,7 @@ function defaultCommands(): MarkdownEditorContextMenuCommand[] {
       run: copySelection,
     },
     {
-      id: 'core:copy-plain-text', name: '复制纯文本（保留换行）',
+      id: 'core:copy-plain-text', name: '复制预览文本',
       section: 'clipboard', order: 21, icon: Copy, check: hasSelection,
       run: async context => {
         const text = markdownPlainText(context.selection.text)
@@ -472,7 +472,8 @@ async function copySelection(
   if (!context.selection.text) return
   const clipboard = getClipboard(context.view)
   if (clipboard?.writeText) {
-    await clipboard.writeText(context.selection.text)
+    await clipboard.writeText(context.view.state.readOnly
+      ? markdownPlainText(context.selection.text) : context.selection.text)
   } else {
     context.view.focus()
     context.view.dom.ownerDocument.execCommand('copy')

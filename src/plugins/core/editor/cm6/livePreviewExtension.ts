@@ -25,6 +25,7 @@ import type { LinkResolution } from '../../../../metadata/metadataCache.ts'
 import { refreshEmbedPreviews } from './embedExtension.ts'
 import { createTableEditorExtension } from './tableEditorExtension.ts'
 import { webLinkExtension } from './webLinkExtension.ts'
+import { markdownPlainText } from './plainText.ts'
 import { TASK_STATUSES } from '../../../../lib/taskStatus.ts'
 
 // ── Shared decorations ──────────────────────────────────────────────────────
@@ -351,6 +352,7 @@ function buildInlineDecos(
   // that case, disabling all live-preview decorations. Collect first and let
   // Decoration.set sort the ranges after traversal.
   const ranges: Range<Decoration>[] = []
+  const hiddenJournalPrefixes = new Map<number, number>()
   const builder = {
     add(from: number, to: number, decoration: Decoration): void {
       ranges.push(decoration.range(from, to))
@@ -386,6 +388,17 @@ function buildInlineDecos(
           case 'ListMark': {
             const mark = state.doc.sliceString(node.from, node.to)
             const line = state.doc.lineAt(node.to)
+            if (previewOnly) {
+              const prefix = /^[ \t]*[-+*][ \t]+(?:[-=~!&][ \t]+)+/.exec(line.text)
+              if (prefix && node.from < line.from + prefix[0].length) {
+                if (!hiddenJournalPrefixes.has(line.from)) {
+                  const end = line.from + prefix[0].length
+                  hiddenJournalPrefixes.set(line.from, end)
+                  builder.add(line.from, end, hide)
+                }
+                break
+              }
+            }
             const rest = state.doc.sliceString(node.to, line.to)
             const task = /^(\s+)\[([ xX/<>-])\]/.exec(rest)
             if (task) {
@@ -617,6 +630,14 @@ export function createLivePreviewExtension(
 ) {
   const previewOnly = options.previewOnly === true
   return [
+    ...(previewOnly ? [EditorView.domEventHandlers({ copy(event, view) {
+      if (!event.clipboardData || view.state.selection.main.empty) return false
+      const text = view.state.selection.ranges.map(range =>
+        markdownPlainText(view.state.sliceDoc(range.from, range.to))).join('\n')
+      event.clipboardData.setData('text/plain', text)
+      event.preventDefault()
+      return true
+    } })] : []),
     webLinkExtension,
     listsField,
     createInlinePreviewPlugin(resolveLink, previewOnly),

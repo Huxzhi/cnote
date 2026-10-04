@@ -6,6 +6,9 @@ import { markdownPlainText } from '../src/plugins/core/editor/cm6/plainText.ts'
 import { continueJournalPrefix } from '../src/plugins/core/editor/cm6/markdownShortcuts.ts'
 
 test('plain copy removes Markdown syntax but preserves text, newlines and code punctuation', () => {
+  assert.equal(markdownPlainText('---\ncreated: today\n---\n\n- = 内容'), '内容')
+  assert.equal(markdownPlainText('- - 事件\n- = 心情\n- ~ 想法\n- ! 重要\n- & 关注'), '事件\n心情\n想法\n重要\n关注')
+  assert.equal(markdownPlainText('```\n- = 原样保留\n```'), '\n- = 原样保留\n')
   assert.equal(markdownPlainText('# Title\n\n- **bold** and *italic*\n> ~~old~~ ==new=='), 'Title\n\nbold and italic\nold new')
   assert.equal(markdownPlainText('[label](https://example.com) [[Note|Alias]] ![picture](image.png)'), 'label Alias picture')
   assert.equal(markdownPlainText('- [x] done\n- [>] later\n- [-] cancelled'), 'done\nlater\ncancelled')
