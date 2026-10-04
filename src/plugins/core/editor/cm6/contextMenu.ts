@@ -33,6 +33,7 @@ import { TASK_STATUSES, changeTaskStatus } from '../../../../lib/taskStatus.ts'
 import type { WorkspaceLeaf } from '../../../../workspace/runtime.ts'
 import { linePrefixChange } from './lineFormat.ts'
 import { toggleMarker } from './markdownShortcuts.ts'
+import { markdownPlainText } from './plainText.ts'
 
 export type MarkdownEditorContextMenuSection =
   | 'insert'
@@ -308,6 +309,26 @@ function defaultCommands(): MarkdownEditorContextMenuCommand[] {
       shortcut: 'Ctrl+C',
       check: hasSelection,
       run: copySelection,
+    },
+    {
+      id: 'core:copy-plain-text', name: '复制纯文本（保留换行）',
+      section: 'clipboard', order: 21, icon: Copy, check: hasSelection,
+      run: async context => {
+        const text = markdownPlainText(context.selection.text)
+        const clipboard = getClipboard(context.view)
+        if (clipboard?.writeText) await clipboard.writeText(text)
+        else {
+          const doc = context.view.dom.ownerDocument
+          const input = doc.createElement('textarea')
+          input.value = text
+          input.style.cssText = 'position:fixed;opacity:0;pointer-events:none'
+          doc.body.append(input)
+          try {
+            input.select()
+            if (!doc.execCommand('copy')) throw new Error('无法写入剪贴板')
+          } finally { input.remove(); context.view.focus() }
+        }
+      },
     },
     {
       id: 'core:paste',

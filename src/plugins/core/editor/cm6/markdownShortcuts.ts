@@ -1,5 +1,6 @@
 import { EditorSelection, Prec, type EditorState, type TransactionSpec } from '@codemirror/state'
 import { keymap, type Command } from '@codemirror/view'
+import { syntaxTree } from '@codemirror/language'
 import {
   defaultKeymap,
   history,
@@ -93,9 +94,31 @@ function toggleCommand(marker: string): Command {
 export const toggleBold = toggleCommand('**')
 export const toggleItalic = toggleCommand('*')
 
+export const continueJournalPrefix: Command = view => {
+  if (view.state.readOnly || view.state.selection.ranges.length !== 1) return false
+  const range = view.state.selection.main
+  if (!range.empty) return false
+  const line = view.state.doc.lineAt(range.head)
+  const match = /^([ \t]*[-+*][ \t]+(?:[-=~][ \t]+)+)/.exec(line.text)
+  if (!match || range.head < line.from + match[0].length) return false
+  for (let node = syntaxTree(view.state).resolveInner(range.head, -1); node; node = node.parent!) {
+    if (['FencedCode', 'CodeBlock', 'InlineCode', 'Table'].includes(node.name)) return false
+  }
+  const empty = !line.text.slice(match[0].length).trim()
+  const from = empty ? line.from : range.head
+  const insert = empty ? '' : `\n${match[0]}`
+  view.dispatch(view.state.update({
+    changes: { from, to: empty ? line.to : range.head, insert },
+    selection: EditorSelection.cursor(from + insert.length),
+    scrollIntoView: true, userEvent: 'input',
+  }))
+  return true
+}
+
 /** 编辑器键位:历史(撤销/重做)+ 标准编辑键 + Markdown 加粗/斜体。 */
 export const editorKeymap = [
   history(),
+  Prec.highest(keymap.of([{ key: 'Enter', run: continueJournalPrefix }])),
   Prec.high(keymap.of([
     { key: 'Tab', run: indentListItem },
     { key: 'Shift-Tab', run: outdentListItem },
