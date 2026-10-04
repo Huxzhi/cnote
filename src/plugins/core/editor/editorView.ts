@@ -13,6 +13,7 @@ import {
 } from './cm6/embedExtension.ts'
 import { frontmatterField, frontmatterSuggestions } from './cm6/frontmatterField.ts'
 import { hideFrontmatterExtension } from './cm6/hideFrontmatterExtension.ts'
+import { previewCopyFactory, previewCopyHandler } from './cm6/previewCopy.ts'
 import { frontmatterStateField } from '../../../lib/cm6/frontmatterState.ts'
 import { headingsField } from '../../../lib/cm6/headingsField.ts'
 import { createLivePreviewExtension } from './cm6/livePreviewExtension.ts'
@@ -229,6 +230,8 @@ export class MarkdownView extends TextFileView {
           embedStack: context.embedStack,
         }
         return [
+          previewCopyFactory.of(() => createNestedMarkdownExtensions(context)),
+          previewCopyHandler,
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
           editorMarkdownSyntaxExtension,
@@ -286,6 +289,9 @@ export class MarkdownView extends TextFileView {
         doc: data,
         selection: { anchor: data.length },
         extensions: [
+          previewCopyFactory.of(() => createNestedMarkdownExtensions({
+            sourcePath: this.file ?? '', embedStack: [],
+          })),
           EditorView.editorAttributes.of({ class: 'cnote-main-editor' }),
           frontmatterSuggestions.of({
             getKeys: () => this.app.metadataCache.initialized ? this.app.metadataCache.getFrontmatterKeys() : [],

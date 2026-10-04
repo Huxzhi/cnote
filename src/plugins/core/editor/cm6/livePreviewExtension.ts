@@ -25,7 +25,6 @@ import type { LinkResolution } from '../../../../metadata/metadataCache.ts'
 import { refreshEmbedPreviews } from './embedExtension.ts'
 import { createTableEditorExtension } from './tableEditorExtension.ts'
 import { webLinkExtension } from './webLinkExtension.ts'
-import { markdownPlainText } from './plainText.ts'
 import { TASK_STATUSES } from '../../../../lib/taskStatus.ts'
 
 // ── Shared decorations ──────────────────────────────────────────────────────
@@ -630,14 +629,6 @@ export function createLivePreviewExtension(
 ) {
   const previewOnly = options.previewOnly === true
   return [
-    ...(previewOnly ? [EditorView.domEventHandlers({ copy(event, view) {
-      if (!event.clipboardData || view.state.selection.main.empty) return false
-      const text = view.state.selection.ranges.map(range =>
-        markdownPlainText(view.state.sliceDoc(range.from, range.to))).join('\n')
-      event.clipboardData.setData('text/plain', text)
-      event.preventDefault()
-      return true
-    } })] : []),
     webLinkExtension,
     listsField,
     createInlinePreviewPlugin(resolveLink, previewOnly),

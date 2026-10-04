@@ -33,7 +33,7 @@ import { TASK_STATUSES, changeTaskStatus } from '../../../../lib/taskStatus.ts'
 import type { WorkspaceLeaf } from '../../../../workspace/runtime.ts'
 import { linePrefixChange } from './lineFormat.ts'
 import { toggleMarker } from './markdownShortcuts.ts'
-import { markdownPlainText } from './plainText.ts'
+import { copyPreviewText } from './previewCopy.ts'
 
 export type MarkdownEditorContextMenuSection =
   | 'insert'
@@ -311,24 +311,9 @@ function defaultCommands(): MarkdownEditorContextMenuCommand[] {
       run: copySelection,
     },
     {
-      id: 'core:copy-plain-text', name: '复制预览文本',
+      id: 'core:copy-preview-text', name: '复制预览文本',
       section: 'clipboard', order: 21, icon: Copy, check: hasSelection,
-      run: async context => {
-        const text = markdownPlainText(context.selection.text)
-        const clipboard = getClipboard(context.view)
-        if (clipboard?.writeText) await clipboard.writeText(text)
-        else {
-          const doc = context.view.dom.ownerDocument
-          const input = doc.createElement('textarea')
-          input.value = text
-          input.style.cssText = 'position:fixed;opacity:0;pointer-events:none'
-          doc.body.append(input)
-          try {
-            input.select()
-            if (!doc.execCommand('copy')) throw new Error('无法写入剪贴板')
-          } finally { input.remove(); context.view.focus() }
-        }
-      },
+      run: context => copyPreviewText(context.view),
     },
     {
       id: 'core:paste',
@@ -470,10 +455,10 @@ async function copySelection(
   context: MarkdownEditorContextMenuContext,
 ): Promise<void> {
   if (!context.selection.text) return
+  if (context.view.state.readOnly) return copyPreviewText(context.view)
   const clipboard = getClipboard(context.view)
   if (clipboard?.writeText) {
-    await clipboard.writeText(context.view.state.readOnly
-      ? markdownPlainText(context.selection.text) : context.selection.text)
+    await clipboard.writeText(context.selection.text)
   } else {
     context.view.focus()
     context.view.dom.ownerDocument.execCommand('copy')
