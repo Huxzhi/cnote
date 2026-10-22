@@ -21,7 +21,7 @@ import {
   THEME_SIZE_CONTROLS,
 } from '../themeExtension.ts'
 import type { StorageLike } from '../workspace/model.ts'
-import { Setting, SettingNotice } from './controls.ts'
+import { Setting, SettingNotice, type PathSuggestionSource } from './controls.ts'
 import type { SettingsRegistry, SettingTab } from './registry.ts'
 import {
   DEFAULT_FILE_EXCLUDE_PATTERNS,
@@ -49,6 +49,7 @@ export interface AppearanceSettingsController {
 }
 
 export interface EditorSettingsController {
+  getFolderSuggestionSource(): PathSuggestionSource
   getDateIgnoredFolders(): readonly string[]
   setDateIgnoredFolders(folders: readonly string[]): void
   isDefaultBacklinksAtBottomEnabled(): boolean
@@ -566,13 +567,40 @@ export class SettingsModal extends Modal {
 
   private renderEditor(): void {
     this.addHeading('编辑', '设置新 Markdown 视图的默认显示方式。')
-    new Setting(this.contentEl_)
+    const dateSetting = new Setting(this.contentEl_)
       .setName('自动日期忽略文件夹')
-      .setDesc('每行一个相对 Vault 根目录的文件夹路径，例如 Templates 或 资源/模板，包含子目录，区分大小写，不支持通配符。修改后立即保存到 Vault 设置；留空表示不忽略。保存这些目录中的 Markdown 时，不自动添加或更新 created、updated、dated，也不会删除已有字段。此设置独立于模板目录和文件排除规则。')
-      .addTextArea(text => text
-        .setPlaceholder('Templates\n资源/模板')
-        .setValue(this.editorSettings.getDateIgnoredFolders().join('\n'))
-        .onChange(value => this.editorSettings.setDateIgnoredFolders(value.split(/\r?\n/))))
+      .setDesc('选择或输入相对 Vault 根目录的文件夹路径，支持自动补全，点击 ＋ 添加更多目录。包含子目录，区分大小写，不支持通配符。更改立即保存；空条目不生效。保存这些目录中的 Markdown 时，不自动添加或更新 created、updated、dated，已有字段保持原样。此设置独立于模板目录和文件排除规则。')
+    const folderRows = document.createElement('div')
+    folderRows.className = 'settings-date-folders'
+    this.contentEl_.append(folderRows)
+    const entries: Array<{ value: string; input: HTMLInputElement }> = []
+    const saveFolders = () => this.editorSettings.setDateIgnoredFolders(entries.map(entry => entry.value))
+    const addFolder = (value = '', focus = false) => {
+      const row = new Setting(folderRows).setName('忽略目录')
+      row.addPathInput(input => {
+        const entry = { value, input: input.inputEl }
+        entries.push(entry)
+        input.setSource(this.editorSettings.getFolderSuggestionSource())
+          .setPathKind('folder')
+          .setPlaceholder('选择或输入文件夹')
+          .setValue(value)
+          .onChange(value => { entry.value = value; saveFolders() })
+        input.inputEl.setAttribute('aria-label', '自动日期忽略目录')
+        row.addButton(button => button.setButtonText('删除').onClick(() => {
+          const index = entries.indexOf(entry)
+          entries.splice(index, 1)
+          row.clear()
+          saveFolders()
+          if (entries.length === 0) addFolder('', true)
+          else entries[Math.min(index, entries.length - 1)].input.focus()
+        }))
+        if (focus) input.inputEl.focus()
+      })
+    }
+    dateSetting.addButton(button => button.setButtonText('＋').onClick(() => addFolder('', true)))
+    dateSetting.controlEl.querySelector('button')?.setAttribute('aria-label', '添加忽略目录')
+    const folders = this.editorSettings.getDateIgnoredFolders()
+    for (const folder of folders.length ? folders : ['']) addFolder(folder)
     new Setting(this.contentEl_)
       .setName('在文档底部显示正向和反向链接')
       .setDesc('新打开的 Markdown leaf 默认在正文后显示当前文章链接到的页面，以及链接到当前文章的页面。')

@@ -258,6 +258,10 @@ export class App extends Events<AppEvents> {
     return [...this.config.dateIgnoredFolders]
   }
 
+  getFolderSuggestionSource(): Vault {
+    return this.vault
+  }
+
   setDateIgnoredFolders(folders: readonly string[]): void {
     this.config = { ...this.config, dateIgnoredFolders: normalizeDateIgnoredFolders(folders) }
     if (this.configStore) writeVaultSettings(this.configStore, this.config)
