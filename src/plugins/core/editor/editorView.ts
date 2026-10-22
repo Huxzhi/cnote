@@ -162,7 +162,9 @@ export class MarkdownView extends TextFileView {
   }
 
   protected override beforeSave(file: string): void {
-    if (this.cm?.state.field(frontmatterStateField, false)) applyManagedFrontmatter(this.cm, file)
+    if (this.cm?.state.field(frontmatterStateField, false)) {
+      applyManagedFrontmatter(this.cm, file, new Date(), this.app.getDateIgnoredFolders())
+    }
   }
 
   protected override acceptLoadedContent(

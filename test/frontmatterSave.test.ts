@@ -9,8 +9,24 @@ import {
   managedFrontmatterChanges,
 } from '../src/plugins/core/editor/cm6/frontmatterSave.ts'
 import { dateFromFilePrefix } from '../src/metadata/fileDate.ts'
+import { normalizeDateIgnoredFolders } from '../src/settings/managedDates.ts'
 
 const now = new Date(2026, 6, 19, 16, 30)
+
+test('ignored folders preserve template frontmatter and match whole root-relative folder paths', () => {
+  const folders = normalizeDateIgnoredFolders([' /Templates/ ', '资源\\模板', 'Templates', '', '../bad', '/', '*.md', null])
+  assert.deepEqual(folders, ['Templates', '资源/模板'])
+  for (const doc of ['# Template', '---\ncreated: "{{date}}"\nupdated: old\ndated: placeholder\n---\n\nBody']) {
+    const state = stateWithFrontmatter(doc)
+    for (const path of ['Templates/20261022.md', 'Templates/nested/note.md', '资源/模板/笔记.md']) {
+      assert.deepEqual(managedFrontmatterChanges(state, path, now, folders), [])
+    }
+    for (const path of ['Templates-other/note.md', 'Other/Templates/note.md', 'Note.md']) {
+      assert.ok(managedFrontmatterChanges(state, path, now, folders).length > 0)
+    }
+    assert.ok(managedFrontmatterChanges(state, 'Templates/note.md', now, []).length > 0)
+  }
+})
 
 function stateWithFrontmatter(doc, anchor = 0) {
   return EditorState.create({

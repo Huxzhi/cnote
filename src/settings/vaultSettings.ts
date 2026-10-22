@@ -1,4 +1,5 @@
 import type { StorageLike } from '../workspace/model.ts'
+import { normalizeDateIgnoredFolders } from './managedDates.ts'
 import {
   DEFAULT_FILE_EXCLUDE_PATTERNS,
   normalizeFileExcludePatterns,
@@ -7,11 +8,13 @@ import {
 export const VAULT_SETTINGS_STORAGE_KEY = 'cnote:settings'
 
 export interface VaultSettings {
+  dateIgnoredFolders: string[]
   fileExcludePatterns: string[]
   metadataCachePath: string
 }
 
 export const DEFAULT_VAULT_SETTINGS: Readonly<VaultSettings> = {
+  dateIgnoredFolders: [],
   fileExcludePatterns: [...DEFAULT_FILE_EXCLUDE_PATTERNS],
   metadataCachePath: '.cnote/metadataCache',
 }
@@ -23,6 +26,7 @@ export function readVaultSettings(storage: StorageLike): VaultSettings {
     ) as unknown
     if (!isRecord(value)) return cloneDefaults()
     return {
+      dateIgnoredFolders: normalizeDateIgnoredFolders(value.dateIgnoredFolders),
       fileExcludePatterns: Array.isArray(value.fileExcludePatterns)
         ? normalizeFileExcludePatterns(
             value.fileExcludePatterns.filter(
@@ -46,6 +50,7 @@ export function writeVaultSettings(
 
 function cloneDefaults(): VaultSettings {
   return {
+    dateIgnoredFolders: [],
     fileExcludePatterns: [...DEFAULT_VAULT_SETTINGS.fileExcludePatterns],
     metadataCachePath: DEFAULT_VAULT_SETTINGS.metadataCachePath,
   }

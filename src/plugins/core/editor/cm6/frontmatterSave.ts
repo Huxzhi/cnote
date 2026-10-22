@@ -4,6 +4,7 @@ import { parseDocument } from 'yaml'
 import { formatTimestamp } from '../../../../metadata/parseFrontmatter.ts'
 import { dateFromFilePrefix } from '../../../../metadata/fileDate.ts'
 import { frontmatterStateField } from '../../../../lib/cm6/frontmatterState.ts'
+import { isDateIgnored } from '../../../../settings/managedDates.ts'
 
 /** 标记保存流程内部的 frontmatter 同步，避免再次触发自动保存。 */
 export const frontmatterSaveSync = Annotation.define<boolean>()
@@ -18,7 +19,9 @@ export function managedFrontmatterChanges(
   state: EditorState,
   path: string,
   now: Date = new Date(),
+  ignoredFolders: readonly string[] = [],
 ): ManagedChange[] {
+  if (isDateIgnored(path, ignoredFolders)) return []
   const frontmatter = state.field(frontmatterStateField)
   const timestamp = formatTimestamp(now.getTime())
   const dated = dateFromFilePrefix(path)
@@ -85,8 +88,9 @@ export function applyManagedFrontmatter(
   view: EditorView,
   path: string,
   now: Date = new Date(),
+  ignoredFolders: readonly string[] = [],
 ): boolean {
-  const changes = managedFrontmatterChanges(view.state, path, now)
+  const changes = managedFrontmatterChanges(view.state, path, now, ignoredFolders)
   if (changes.length === 0) return false
   view.dispatch({
     changes,

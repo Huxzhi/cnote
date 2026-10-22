@@ -16,6 +16,7 @@ import {
   writeDeviceSettings,
 } from './settings/deviceSettings.ts'
 import { openSettingsModal, SettingsRegistry } from './settings/index.ts'
+import { normalizeDateIgnoredFolders } from './settings/managedDates.ts'
 import {
   DEFAULT_VAULT_SETTINGS,
   normalizeMetadataCachePath,
@@ -86,6 +87,7 @@ export class App extends Events<AppEvents> {
   private unmountWorkspace: (() => void) | null = null
   private deviceSettings: DeviceSettings = readDeviceSettings()
   config: VaultSettings = {
+    dateIgnoredFolders: [],
     fileExcludePatterns: [...DEFAULT_VAULT_SETTINGS.fileExcludePatterns],
     metadataCachePath: DEFAULT_VAULT_SETTINGS.metadataCachePath,
   }
@@ -250,6 +252,15 @@ export class App extends Events<AppEvents> {
 
   getFileExcludePatterns(): readonly string[] {
     return [...this.config.fileExcludePatterns]
+  }
+
+  getDateIgnoredFolders(): readonly string[] {
+    return [...this.config.dateIgnoredFolders]
+  }
+
+  setDateIgnoredFolders(folders: readonly string[]): void {
+    this.config = { ...this.config, dateIgnoredFolders: normalizeDateIgnoredFolders(folders) }
+    if (this.configStore) writeVaultSettings(this.configStore, this.config)
   }
 
   setFileExcludePatterns(patterns: readonly string[]): void {

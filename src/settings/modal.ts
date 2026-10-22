@@ -49,6 +49,8 @@ export interface AppearanceSettingsController {
 }
 
 export interface EditorSettingsController {
+  getDateIgnoredFolders(): readonly string[]
+  setDateIgnoredFolders(folders: readonly string[]): void
   isDefaultBacklinksAtBottomEnabled(): boolean
   setDefaultBacklinksAtBottom(enabled: boolean): void
   isDefaultSameTagFilesAtBottomEnabled(): boolean
@@ -564,6 +566,13 @@ export class SettingsModal extends Modal {
 
   private renderEditor(): void {
     this.addHeading('编辑', '设置新 Markdown 视图的默认显示方式。')
+    new Setting(this.contentEl_)
+      .setName('自动日期忽略文件夹')
+      .setDesc('每行一个相对 Vault 根目录的文件夹路径，例如 Templates 或 资源/模板，包含子目录，区分大小写，不支持通配符。修改后立即保存到 Vault 设置；留空表示不忽略。保存这些目录中的 Markdown 时，不自动添加或更新 created、updated、dated，也不会删除已有字段。此设置独立于模板目录和文件排除规则。')
+      .addTextArea(text => text
+        .setPlaceholder('Templates\n资源/模板')
+        .setValue(this.editorSettings.getDateIgnoredFolders().join('\n'))
+        .onChange(value => this.editorSettings.setDateIgnoredFolders(value.split(/\r?\n/))))
     new Setting(this.contentEl_)
       .setName('在文档底部显示正向和反向链接')
       .setDesc('新打开的 Markdown leaf 默认在正文后显示当前文章链接到的页面，以及链接到当前文章的页面。')
