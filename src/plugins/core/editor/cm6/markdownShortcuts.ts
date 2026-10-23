@@ -1,6 +1,7 @@
 import { EditorSelection, Prec, type EditorState, type TransactionSpec } from '@codemirror/state'
 import { keymap, type Command } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
+import { insertNewlineContinueMarkup } from '@codemirror/lang-markdown'
 import {
   defaultKeymap,
   history,
@@ -118,7 +119,11 @@ export const continueJournalPrefix: Command = view => {
 /** 编辑器键位:历史(撤销/重做)+ 标准编辑键 + Markdown 加粗/斜体。 */
 export const editorKeymap = [
   history(),
-  Prec.highest(keymap.of([{ key: 'Enter', run: continueJournalPrefix }])),
+  // Run Markdown continuation before defaultKeymap's generic newline handler.
+  Prec.highest(keymap.of([
+    { key: 'Enter', run: continueJournalPrefix },
+    { key: 'Enter', run: insertNewlineContinueMarkup },
+  ])),
   Prec.high(keymap.of([
     { key: 'Tab', run: indentListItem },
     { key: 'Shift-Tab', run: outdentListItem },
