@@ -5,6 +5,7 @@ import {
   type Range,
   RangeSetBuilder,
   StateField,
+  countColumn,
 } from '@codemirror/state'
 import {
   Decoration,
@@ -352,6 +353,7 @@ function buildInlineDecos(
   // Decoration.set sort the ranges after traversal.
   const ranges: Range<Decoration>[] = []
   const hiddenJournalPrefixes = new Map<number, number>()
+  const indentedLines = new Set<number>()
   const builder = {
     add(from: number, to: number, decoration: Decoration): void {
       ranges.push(decoration.range(from, to))
@@ -387,13 +389,33 @@ function buildInlineDecos(
           case 'ListMark': {
             const mark = state.doc.sliceString(node.from, node.to)
             const line = state.doc.lineAt(node.to)
+            const prefix = /^([ \t]*)(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX/<>-]\][ \t]+|(?:[-=~!&][ \t]+)+)?/.exec(line.text)
+            if (prefix && !indentedLines.has(line.from)) {
+              indentedLines.add(line.from)
+              let width = `${countColumn(prefix[0], state.tabSize)}ch`
+              const journal = /^[ \t]*[-+*][ \t]+(?:[-=~!&][ \t]+)+/.test(line.text)
+              const taskPrefix = /^([ \t]*)([-+*]|\d+[.)])([ \t]+)\[[ xX/<>-]\]([ \t]+)/.exec(line.text)
+              if (previewOnly && journal) width = `${countColumn(prefix[1], state.tabSize)}ch`
+              else if (taskPrefix) {
+                const markerTo = line.from + taskPrefix[0].length - taskPrefix[4].length
+                if (previewOnly || sel.from > markerTo || sel.to < node.from) {
+                  const before = /^[-+*]$/.test(taskPrefix[2]) ? taskPrefix[1] : taskPrefix[1] + taskPrefix[2] + taskPrefix[3]
+                  width = `calc(${countColumn(before + taskPrefix[4], state.tabSize)}ch + 1em + 4px)`
+                }
+              }
+              builder.add(line.from, line.from, Decoration.line({
+                class: 'cm-list-wrapped',
+                attributes: { style: `padding-left: ${width}; text-indent: calc(-1 * ${width});` },
+              }))
+            }
             if (previewOnly) {
               const prefix = /^[ \t]*[-+*][ \t]+(?:[-=~!&][ \t]+)+/.exec(line.text)
               if (prefix && node.from < line.from + prefix[0].length) {
                 if (!hiddenJournalPrefixes.has(line.from)) {
                   const end = line.from + prefix[0].length
                   hiddenJournalPrefixes.set(line.from, end)
-                  builder.add(line.from, end, hide)
+                  const indent = /^[ \t]*/.exec(line.text)![0].length
+                  builder.add(line.from + indent, end, hide)
                 }
                 break
               }
