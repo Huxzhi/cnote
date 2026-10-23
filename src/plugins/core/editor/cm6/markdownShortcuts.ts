@@ -95,6 +95,27 @@ function toggleCommand(marker: string): Command {
 export const toggleBold = toggleCommand('**')
 export const toggleItalic = toggleCommand('*')
 
+/** Empty list items leave one indentation level per Enter, then leave the list. */
+export const exitEmptyListItem: Command = view => {
+  const { state } = view
+  if (state.readOnly || state.selection.ranges.length !== 1) return false
+  const range = state.selection.main
+  if (!range.empty) return false
+  const line = state.doc.lineAt(range.head)
+  const match = /^([ \t]*)(?:[-+*]|\d+[.)])(?:[ \t]+(?:\[[ xX/<>-]\]|[-=~!&](?:[ \t]+[-=~!&])*))?[ \t]*$/.exec(line.text)
+  if (!match || range.head < line.from + line.text.trimEnd().length) return false
+  for (let node = syntaxTree(state).resolveInner(range.head, -1); node; node = node.parent!) {
+    if (['FencedCode', 'CodeBlock', 'InlineCode', 'Table'].includes(node.name)) return false
+  }
+  if (match[1]) return indentLess(view)
+  view.dispatch(state.update({
+    changes: { from: line.from, to: line.to, insert: '' },
+    selection: EditorSelection.cursor(line.from),
+    scrollIntoView: true, userEvent: 'input',
+  }))
+  return true
+}
+
 export const continueJournalPrefix: Command = view => {
   if (view.state.readOnly || view.state.selection.ranges.length !== 1) return false
   const range = view.state.selection.main
@@ -106,10 +127,11 @@ export const continueJournalPrefix: Command = view => {
     if (['FencedCode', 'CodeBlock', 'InlineCode', 'Table'].includes(node.name)) return false
   }
   const empty = !line.text.slice(match[0].length).trim()
-  const from = empty ? line.from : range.head
-  const insert = empty ? '' : `\n${match[0]}`
+  if (empty) return exitEmptyListItem(view)
+  const from = range.head
+  const insert = `\n${match[0]}`
   view.dispatch(view.state.update({
-    changes: { from, to: empty ? line.to : range.head, insert },
+    changes: { from, to: range.head, insert },
     selection: EditorSelection.cursor(from + insert.length),
     scrollIntoView: true, userEvent: 'input',
   }))
@@ -121,6 +143,7 @@ export const editorKeymap = [
   history(),
   // Run Markdown continuation before defaultKeymap's generic newline handler.
   Prec.highest(keymap.of([
+    { key: 'Enter', run: exitEmptyListItem },
     { key: 'Enter', run: continueJournalPrefix },
     { key: 'Enter', run: insertNewlineContinueMarkup },
   ])),

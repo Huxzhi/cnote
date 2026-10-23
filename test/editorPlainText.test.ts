@@ -16,7 +16,7 @@ function enter(doc: string, anchor = doc.length) {
 test('Enter continues journal prefixes, preserves indentation and exits empty lines', () => {
   for (const prefix of ['- - ', '- = ', '- ~ ', '  - = ', '- - ~ ']) {
     assert.deepEqual(enter(`${prefix}内容`), { handled: true, text: `${prefix}内容\n${prefix}` })
-    assert.deepEqual(enter(prefix), { handled: true, text: '' })
+    assert.deepEqual(enter(prefix), { handled: true, text: prefix.startsWith('  ') ? prefix.slice(2) : '' })
   }
   assert.deepEqual(enter('- = abcd', 6), { handled: true, text: '- = ab\n- = cd' })
   assert.equal(enter('- normal').handled, false)
