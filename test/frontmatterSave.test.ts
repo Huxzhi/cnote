@@ -7,11 +7,26 @@ import {
 import {
   frontmatterSaveSync,
   managedFrontmatterChanges,
+  applyManagedFrontmatter,
 } from '../src/plugins/core/editor/cm6/frontmatterSave.ts'
 import { dateFromFilePrefix } from '../src/metadata/fileDate.ts'
 import { normalizeDateIgnoredFolders } from '../src/settings/managedDates.ts'
 
 const now = new Date(2026, 6, 19, 16, 30)
+
+test('automatic frontmatter updates keep first-body cursors and skip unchanged timestamps', () => {
+  for (const doc of ['Body', '---\ncreated: old\nupdated: old\n---\n\nBody']) {
+    let state = stateWithFrontmatter(doc, doc.indexOf('Body'))
+    let dispatches = 0
+    const view = { get state() { return state }, dispatch(spec) { dispatches++; state = state.update(spec).state } }
+    assert.equal(applyManagedFrontmatter(view, 'Note.md', now), true)
+    assert.equal(state.selection.main.head, state.doc.toString().indexOf('Body'))
+    assert.equal(applyManagedFrontmatter(view, 'Note.md', now), false)
+    assert.equal(dispatches, 1)
+    assert.equal(applyManagedFrontmatter(view, 'Note.md', new Date(2026, 6, 19, 16, 31)), true)
+    assert.equal(state.selection.main.head, state.doc.toString().indexOf('Body'))
+  }
+})
 
 test('ignored folders preserve template frontmatter and match whole root-relative folder paths', () => {
   const folders = normalizeDateIgnoredFolders([' /Templates/ ', '资源\\模板', 'Templates', '', '../bad', '/', '*.md', null])

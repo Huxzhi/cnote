@@ -17,11 +17,13 @@ export const frontmatterSuggestions = Facet.define<FrontmatterSuggestions, Front
   combine: values => values[0] ?? { getKeys: () => [], getValues: () => [] },
 })
 
+const updateFrontmatterDOM = new WeakMap<HTMLElement, (widget: FrontmatterWidget) => boolean>()
+
 class FrontmatterWidget extends WidgetType {
-  readonly yaml: string
-  readonly yamlFrom: number
-  readonly yamlTo: number
-  readonly fields: Record<string, unknown>
+  yaml: string
+  yamlFrom: number
+  yamlTo: number
+  fields: Record<string, unknown>
 
   constructor(
     yaml: string,
@@ -40,6 +42,10 @@ class FrontmatterWidget extends WidgetType {
     return other.yaml === this.yaml &&
       other.yamlFrom === this.yamlFrom &&
       other.yamlTo === this.yamlTo
+  }
+
+  updateDOM(dom: HTMLElement): boolean {
+    return updateFrontmatterDOM.get(dom)?.(this) ?? false
   }
 
   toDOM(view: EditorView): HTMLElement {
@@ -149,6 +155,22 @@ class FrontmatterWidget extends WidgetType {
       )
     }
 
+    updateFrontmatterDOM.set(block, next => {
+      const entries = Object.entries(next.fields)
+      if (entries.length !== fields.length || entries.some(([key, value], index) =>
+        fields[index].keyInput.value !== key || fields[index].isArray !== Array.isArray(value))) return false
+      entries.forEach(([, value], index) => {
+        const input = fields[index].valueInput
+        const text = Array.isArray(value) ? value.join(', ') : String(value ?? '')
+        if (input !== block.ownerDocument.activeElement && input.value !== text) input.value = text
+      })
+      // Existing blur handlers must use the latest YAML and offsets after DOM reuse.
+      this.yaml = next.yaml
+      this.yamlFrom = next.yamlFrom
+      this.yamlTo = next.yamlTo
+      this.fields = next.fields
+      return true
+    })
     return block
   }
 }

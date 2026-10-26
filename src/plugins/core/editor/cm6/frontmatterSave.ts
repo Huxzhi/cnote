@@ -1,4 +1,4 @@
-import { Annotation, type EditorState } from '@codemirror/state'
+import { Annotation, Transaction, type EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { parseDocument } from 'yaml'
 import { formatTimestamp } from '../../../../metadata/parseFrontmatter.ts'
@@ -13,6 +13,20 @@ interface ManagedChange {
   from: number
   to?: number
   insert: string
+}
+
+/** Keep unchanged delimiters/body boundaries out of automatic save transactions. */
+function minimalChanges(state: EditorState, changes: ManagedChange[]): ManagedChange[] {
+  return changes.flatMap(change => {
+    const old = state.sliceDoc(change.from, change.to ?? change.from)
+    let start = 0
+    while (start < old.length && start < change.insert.length && old[start] === change.insert[start]) start++
+    let end = old.length, insertEnd = change.insert.length
+    while (end > start && insertEnd > start && old[end - 1] === change.insert[insertEnd - 1]) { end--; insertEnd-- }
+    return start === end && start === insertEnd ? [] : [{
+      from: change.from + start, to: change.from + end, insert: change.insert.slice(start, insertEnd),
+    }]
+  })
 }
 
 export function managedFrontmatterChanges(
@@ -44,11 +58,11 @@ export function managedFrontmatterChanges(
     if (dated) document.set('dated', dated)
     const yaml = document.toString({ lineWidth: 0 }).trimEnd()
     const separator = bodyFrom < state.doc.length ? '\n\n' : '\n'
-    return [{
+    return minimalChanges(state, [{
       from: frontmatter.range.blockFrom,
       to: bodyFrom,
       insert: `---\n${yaml}\n---${separator}`,
-    }]
+    }])
   }
 
   const changes: ManagedChange[] = []
@@ -74,7 +88,7 @@ export function managedFrontmatterChanges(
     to: bodyFrom,
     insert: bodyFrom < state.doc.length ? '\n' : '',
   })
-  return changes.sort((left, right) => left.from - right.from)
+  return minimalChanges(state, changes.sort((left, right) => left.from - right.from))
 }
 
 function skipBlankLines(state: EditorState, from: number): number {
@@ -92,9 +106,12 @@ export function applyManagedFrontmatter(
 ): boolean {
   const changes = managedFrontmatterChanges(view.state, path, now, ignoredFolders)
   if (changes.length === 0) return false
+  const changeSet = view.state.changes(changes)
   view.dispatch({
-    changes,
-    annotations: frontmatterSaveSync.of(true),
+    changes: changeSet,
+    // A cursor at offset zero belongs to the body when frontmatter is first inserted.
+    selection: view.state.selection.map(changeSet, 1),
+    annotations: [frontmatterSaveSync.of(true), Transaction.addToHistory.of(false)],
   })
   return true
 }
