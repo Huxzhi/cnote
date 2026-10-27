@@ -27,6 +27,7 @@ import { refreshEmbedPreviews } from './embedExtension.ts'
 import { createTableEditorExtension } from './tableEditorExtension.ts'
 import { webLinkExtension } from './webLinkExtension.ts'
 import { TASK_STATUSES } from '../../../../lib/taskStatus.ts'
+import { mathPreviewExtension } from './mathPreview.ts'
 
 // ── Shared decorations ──────────────────────────────────────────────────────
 
@@ -652,6 +653,7 @@ export function createLivePreviewExtension(
   const previewOnly = options.previewOnly === true
   return [
     webLinkExtension,
+    mathPreviewExtension(previewOnly),
     listsField,
     createInlinePreviewPlugin(resolveLink, previewOnly),
     createWikiLinkNavigation(resolveLink, openLink),

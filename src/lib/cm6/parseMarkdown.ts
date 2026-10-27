@@ -2,6 +2,7 @@ import { markdown } from '@codemirror/lang-markdown'
 import { GFM } from '@lezer/markdown'
 import { matchCodeLanguage } from './codeLanguages.ts'
 import { wikiEmbedParser, wikiLinkParser } from './wikiLinkParser.ts'
+import { mathParser } from './mathParser.ts'
 
 export {
   createMarkdownParser,
@@ -16,5 +17,5 @@ export {
 // 因而不会把完整的代码语言目录打进后台脚本。
 export const editorMarkdownSyntaxExtension = markdown({
   codeLanguages: matchCodeLanguage,
-  extensions: [GFM, wikiLinkParser, wikiEmbedParser],
+  extensions: [GFM, mathParser, wikiLinkParser, wikiEmbedParser],
 })

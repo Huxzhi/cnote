@@ -10,6 +10,7 @@ import { inlineTagsField } from './inlineTagsField.ts'
 import { listsField } from './listsField.ts'
 import { outLinksField } from './outLinksField.ts'
 import { wikiEmbedParser, wikiLinkParser } from './wikiLinkParser.ts'
+import { mathParser } from './mathParser.ts'
 
 export interface ParseResult {
   outLinks: WikiLinkInfo[]
@@ -24,7 +25,7 @@ export interface MarkdownParser {
 
 /** Lightweight syntax used by MetadataCache and its Worker. */
 export const markdownSyntaxExtension = markdown({
-  extensions: [GFM, wikiLinkParser, wikiEmbedParser],
+  extensions: [GFM, mathParser, wikiLinkParser, wikiEmbedParser],
 })
 
 const EXTENSIONS = [
