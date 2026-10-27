@@ -4,15 +4,38 @@ import { EditorState } from '@codemirror/state'
 import { history, undo } from '@codemirror/commands'
 import { chineseBracketsExtension } from '../src/plugins/core/editor/cm6/chineseBrackets.ts'
 
+test('two identical Chinese punctuation marks are replaced by one English mark', () => {
+  const pairs = [
+    ['，', ','], ['。', '.'], ['、', '/'], ['；', ';'], ['：', ':'], ['！', '!'], ['？', '?'],
+    ['“', '"'], ['”', '"'], ['‘', "'"], ['’', "'"], ['￥', '$'], ['＄', '$'],
+    ['（', '('], ['）', ')'], ['《', '<'], ['》', '>'], ['【', '['], ['】', ']'],
+    ['—', '-'], ['…', '.'], ['＝', '='], ['～', '~'], ['＊', '*'], ['＃', '#'],
+  ]
+  for (const [input, output] of pairs) {
+    let state = EditorState.create({ extensions: chineseBracketsExtension(() => true) })
+    for (let i = 0; i < 2; i++) {
+      const from = state.doc.length
+      state = state.update({ changes: { from, insert: input! }, selection: { anchor: from + 1 }, userEvent: 'input.type' }).state
+      assert.equal(state.doc.toString(), i === 0 ? input : output)
+      assert.equal(state.selection.main.head, 1)
+    }
+  }
+})
+
+test('different punctuation, letters and existing English punctuation are preserved', () => {
+  const state = EditorState.create({ extensions: chineseBracketsExtension(() => true) })
+  const text = '“”‘’（），。ＡＡ１１中文,,..$$'
+  assert.equal(state.update({ changes: { from: 0, insert: text }, userEvent: 'input.type' }).newDoc.toString(), text)
+})
+
 test('typed bracket pairs convert and preserve the caret and undo', () => {
   let state = EditorState.create({ extensions: [history(), chineseBracketsExtension(() => true)] })
   for (const char of '【【笔记】】') {
     const from = state.selection.main.head
     state = state.update({ changes: { from, insert: char }, selection: { anchor: from + char.length }, userEvent: 'input.type' }).state
-    if (state.doc.length === 1) assert.equal(state.doc.toString(), '【')
   }
-  assert.equal(state.doc.toString(), '[[笔记]]')
-  assert.equal(state.selection.main.head, 6)
+  assert.equal(state.doc.toString(), '[笔记]')
+  assert.equal(state.selection.main.head, 4)
   assert.equal(undo({ state, dispatch: tr => { state = tr.state } }), true)
   assert.equal(state.doc.toString(), '')
 })
@@ -31,7 +54,7 @@ test('setting is read dynamically and existing brackets are untouched', () => {
   assert.equal(state.doc.toString(), '【【旧】】\n【【')
   enabled = true
   state = state.update({ changes: { from: state.doc.length, insert: '新】】' }, userEvent: 'input.type' }).state
-  assert.equal(state.doc.toString(), '【【旧】】\n【【新]]')
+  assert.equal(state.doc.toString(), '【【旧】】\n【【新]')
 })
 
 test('read-only editors do not convert', () => {

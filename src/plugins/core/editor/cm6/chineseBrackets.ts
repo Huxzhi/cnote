@@ -1,13 +1,37 @@
 import { EditorState, type ChangeSpec, type Transaction } from '@codemirror/state'
 import { ViewPlugin } from '@codemirror/view'
 
+// Keep the persisted setting key for compatibility with existing vaults.
+const punctuation: Readonly<Record<string, string>> = {
+  '，': ',', '。': '.', '、': '/', '；': ';', '：': ':', '！': '!', '？': '?',
+  '“': '"', '”': '"', '‘': "'", '’': "'",
+  '【': '[', '】': ']', '〔': '[', '〕': ']',
+  '「': '[', '」': ']', '『': '[', '』': ']',
+  '《': '<', '》': '>', '〈': '<', '〉': '>',
+  '￥': '$', '¥': '$', '—': '-', '…': '.',
+}
+
+function englishPunctuation(char: string): string | undefined {
+  if (punctuation[char]) return punctuation[char]
+  const code = char.charCodeAt(0) - 0xfee0
+  // Full-width ASCII punctuation only, never Chinese text, letters or numbers.
+  if ((code >= 0x21 && code <= 0x2f) || (code >= 0x3a && code <= 0x40)
+    || (code >= 0x5b && code <= 0x60) || (code >= 0x7b && code <= 0x7e)) {
+    return String.fromCharCode(code)
+  }
+}
+
 export function bracketChanges(text: string, from: number, to: number): ChangeSpec[] {
   const changes: ChangeSpec[] = []
   const start = Math.max(0, from - 1)
   const fragment = text.slice(start, Math.min(text.length, to + 1))
-  for (const match of fragment.matchAll(/【【|】】/g)) {
-    const at = start + match.index
-    if (at < to && at + 2 > from) changes.push({ from: at, to: at + 2, insert: match[0] === '【【' ? '[[' : ']]' })
+  for (let i = 0; i < fragment.length - 1; i++) {
+    if (fragment[i] !== fragment[i + 1]) continue
+    const replacement = englishPunctuation(fragment[i]!)
+    if (!replacement) continue
+    const at = start + i
+    if (at < to && at + 2 > from) changes.push({ from: at, to: at + 2, insert: replacement })
+    i++
   }
   return changes
 }
