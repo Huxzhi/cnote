@@ -135,7 +135,7 @@ export class App extends Events<AppEvents> {
         options.workspace,
         options.pluginData ?? null,
       )
-      this.fileManager.setVault(this.vault)
+      this.fileManager.setVault(this.vault, this.metadataCache)
       this.stopVaultWatching = this.vault.startWatching()
       void this.metadataCache.rebuild()
       return
@@ -167,7 +167,7 @@ export class App extends Events<AppEvents> {
     workspace.setStatusBar('left', 'cnote workspace')
     this.createWorkspaceServices(workspace, config)
     this.configStore = config
-    this.fileManager.setVault(this.vault)
+    this.fileManager.setVault(this.vault, this.metadataCache)
     this.stopVaultWatching = this.vault.startWatching()
 
     // 4. 插件加载完成后再挂载工作区，避免用户看到半初始化界面。

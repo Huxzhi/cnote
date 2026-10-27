@@ -5,6 +5,9 @@ import { basename, dirname, joinPath } from './vault/adapters/VaultAdapter.ts'
 import type { Vault } from './vault/vault.ts'
 import { PLACEHOLDER_VIEW_TYPE } from './workspace/model.ts'
 import type { Workspace } from './workspace/workspace.ts'
+import type { MetadataCache } from './metadata/metadataCache.ts'
+import { EditableFileView } from './components/FileView.ts'
+import { parseMarkdown } from './lib/cm6/parseMetadataMarkdown.ts'
 
 /**
  * 文件打开与文件生命周期协调。
@@ -18,14 +21,16 @@ export class FileManager {
   private readonly vaultSubscriptions = new Component()
   private readonly pendingRenameDeletes = new Set<string>()
   private vault: Vault | null = null
+  private metadata: MetadataCache | null = null
 
   constructor(workspace: Workspace) {
     this.workspace = workspace
   }
 
-  setVault(vault: Vault | null): void {
+  setVault(vault: Vault | null, metadata: MetadataCache | null = null): void {
     this.vaultSubscriptions.unload()
     this.vault = vault
+    this.metadata = metadata
     if (!vault) return
     this.vaultSubscriptions.register(
       vault.on('rename', (oldPath, newPath) =>
@@ -41,6 +46,7 @@ export class FileManager {
     this.vaultSubscriptions.unload()
     this.pendingRenameDeletes.clear()
     this.vault = null
+    this.metadata = null
   }
 
   /** Moves a Vault entry and lets Vault publish the resulting tree change. */
@@ -54,13 +60,71 @@ export class FileManager {
   async renameEntry(source: VaultEntry, nextPath: string): Promise<VaultEntry> {
     const vault = this.requireVault()
     if (source.path === nextPath) return source
+    const rewrites = await this.prepareLinkRenames(source.path, nextPath)
     this.beginRenameDeleteGuard(source.path)
     try {
       await vault.rename(source.path, nextPath)
     } finally {
       this.endRenameDeleteGuard(source.path)
     }
+    const failures: string[] = []
+    for (const rewrite of rewrites) {
+      const path = matchesPathOrDescendant(rewrite.path, source.path)
+        ? nextPath + rewrite.path.slice(source.path.length) : rewrite.path
+      try {
+        if (this.workspace.listViewInstances().some(view =>
+          view instanceof EditableFileView && view.file === path && view.isDirty())) {
+          throw new Error('文件正在编辑')
+        }
+        await vault.write(path, rewrite.content, { expectedContentHash: rewrite.contentHash })
+      } catch (error) { failures.push(`${path}：${String(error)}`) }
+    }
+    await this.metadata?.whenSettled()
+    if (failures.length) throw new Error(`文件已重命名，但以下双链未更新，请检查：\n${failures.join('\n')}`)
     return { ...source, name: basename(nextPath), path: nextPath }
+  }
+
+  private async prepareLinkRenames(oldPath: string, newPath: string) {
+    const metadata = this.metadata
+    const vault = this.requireVault()
+    const rewrites: Array<{ path: string; content: string; contentHash: string }> = []
+    if (!metadata) return rewrites
+    // Flush open drafts so newly added backlinks participate in the index snapshot.
+    for (const view of this.workspace.listViewInstances()) {
+      if (!(view instanceof EditableFileView) || !view.isDirty()) continue
+      await view.save()
+      if (view.isDirty()) throw new Error('请先处理未保存文件的冲突，再重命名')
+    }
+    await metadata.whenReady()
+    await metadata.whenSettled()
+    const sources = new Set<string>()
+    for (const path of Object.keys(metadata.getFileMetas())) {
+      if (!matchesPathOrDescendant(path, oldPath)) continue
+      for (const source of metadata.getBacklinksForFile(path).sources.keys()) sources.add(source)
+    }
+    for (const path of sources) {
+      if (!/\.md$/i.test(path)) continue
+      const snapshot = await vault.readTextSnapshot(path)
+      let content = snapshot.content
+      const edits: Array<{ from: number; to: number; insert: string }> = []
+      for (const link of parseMarkdown(content).outLinks) {
+        const resolution = metadata.resolveLink(link.target)
+        if (resolution.kind !== 'resolved' || !matchesPathOrDescendant(resolution.path, oldPath)) continue
+        const raw = content.slice(link.from, link.to)
+        const match = /^!?\[\[([^#|\]]+)/.exec(raw)
+        if (!match) continue
+        const target = newPath + resolution.path.slice(oldPath.length)
+        const replacement = /\.md$/i.test(match[1].trim()) ? target : target.replace(/\.md$/i, '')
+        const offset = raw.indexOf('[[') + 2
+        edits.push({ from: link.from + offset, to: link.from + offset + match[1].length,
+          insert: match[1].replace(/\S(?:[\s\S]*\S)?/, () => replacement) })
+      }
+      for (const edit of edits.sort((a, b) => b.from - a.from)) {
+        content = content.slice(0, edit.from) + edit.insert + content.slice(edit.to)
+      }
+      if (content !== snapshot.content) rewrites.push({ path, content, contentHash: snapshot.contentHash })
+    }
+    return rewrites
   }
 
   async createFile(path: string, content = ''): Promise<VaultEntry> {

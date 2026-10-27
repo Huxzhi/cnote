@@ -4,6 +4,30 @@ import { FileManager } from '../src/fileManager.ts'
 import { TestOpfsVault } from './support/opfs.ts'
 import { Vault } from '../src/vault/vault.ts'
 import { Workspace } from '../src/workspace/workspace.ts'
+import { MetadataCache } from '../src/metadata/metadataCache.ts'
+
+test('rename rewrites indexed backlinks and self-links while preserving anchors, aliases and code', async () => {
+  const vault = new Vault(new TestOpfsVault({
+    'notes/Old.md': '[[Old#Self]]',
+    'Ref.md': '[[Old]] [[notes/Old.md#Heading|Label]] [[Old#^block]] `[[Old]]`\n```\n[[Old]]\n```',
+    'Other.md': '[[Missing]]',
+  }))
+  await vault.initialize()
+  const cache = await MetadataCache.create(vault)
+  const manager = new FileManager(new Workspace(new MemoryStorage()))
+  manager.setVault(vault, cache)
+  try {
+    await cache.rebuild()
+    await manager.renameEntry({ kind: 'file', name: 'Old.md', path: 'notes/Old.md' }, 'notes/New.md')
+    assert.equal(await vault.read('notes/New.md'), '[[notes/New#Self]]')
+    assert.equal(await vault.read('Ref.md'), '[[notes/New]] [[notes/New.md#Heading|Label]] [[notes/New#^block]] `[[Old]]`\n```\n[[Old]]\n```')
+    assert.equal(await vault.read('Other.md'), '[[Missing]]')
+    assert.ok(cache.getBacklinksForFile('notes/New.md').sources.has('Ref.md'))
+    await manager.renameEntry({ kind: 'folder', name: 'notes', path: 'notes' }, 'archive')
+    assert.equal(await vault.read('archive/New.md'), '[[archive/New#Self]]')
+    assert.match(await vault.read('Ref.md'), /\[\[archive\/New\.md#Heading\|Label\]\]/)
+  } finally { manager.dispose(); cache.dispose(); vault.dispose() }
+})
 
 class MemoryStorage {
   private readonly values = new Map<string, string>()
@@ -16,6 +40,30 @@ class MemoryStorage {
     this.values.set(key, value)
   }
 }
+
+test('backlink rewrite preserves concurrent content and reports partial failure after rename', async () => {
+  const vault = new Vault(new TestOpfsVault({ 'Old.md': '', 'Ref.md': '[[Old]]' }))
+  await vault.initialize()
+  const cache = await MetadataCache.create(vault)
+  const manager = new FileManager(new Workspace(new MemoryStorage()))
+  manager.setVault(vault, cache)
+  try {
+    await cache.rebuild()
+    const write = vault.write.bind(vault)
+    let injected = false
+    vault.write = async (path, content, options) => {
+      if (path === 'Ref.md' && options?.expectedContentHash && !injected) {
+        injected = true
+        await write(path, 'Concurrent edit [[Old]]')
+      }
+      return write(path, content, options)
+    }
+    await assert.rejects(manager.renameEntry({ kind: 'file', name: 'Old.md', path: 'Old.md' }, 'New.md'), /文件已重命名.*\nRef.md/)
+    assert.equal(await vault.read('Ref.md'), 'Concurrent edit [[Old]]')
+    assert.ok(await vault.stat('New.md'))
+    assert.equal(await vault.stat('Old.md'), null)
+  } finally { manager.dispose(); cache.dispose(); vault.dispose() }
+})
 
 test('FileManager moves a Vault entry and Vault updates its canonical tree', async () => {
   const workspace = new Workspace(new MemoryStorage())
