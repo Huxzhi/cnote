@@ -13,6 +13,7 @@ import {
 } from './cm6/embedExtension.ts'
 import { frontmatterField, frontmatterSuggestions } from './cm6/frontmatterField.ts'
 import { hideFrontmatterExtension } from './cm6/hideFrontmatterExtension.ts'
+import { textHighlightExtension } from './cm6/textHighlight.ts'
 import { previewCopyFactory, previewCopyHandler } from './cm6/previewCopy.ts'
 import { frontmatterStateField } from '../../../lib/cm6/frontmatterState.ts'
 import { headingsField } from '../../../lib/cm6/headingsField.ts'
@@ -238,6 +239,7 @@ export class MarkdownView extends TextFileView {
           EditorView.editable.of(false),
           editorMarkdownSyntaxExtension,
           hideFrontmatterExtension,
+          textHighlightExtension(this.app, true),
           syntaxHighlighting(darkHighlightStyle),
           darkTheme,
           createLivePreviewExtension(resolveLink, openLink, {
@@ -302,6 +304,7 @@ export class MarkdownView extends TextFileView {
           basicSetup,
           [
             editorMarkdownSyntaxExtension,
+            textHighlightExtension(this.app, false),
             editorKeymap,
             syntaxHighlighting(darkHighlightStyle),
             darkTheme,

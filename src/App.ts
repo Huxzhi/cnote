@@ -46,6 +46,7 @@ import {
 } from './workspace/workspace.ts'
 
 export type AppEvents = {
+  'editor-highlight-change': () => void
   'plugin-api-change': (id: string, available: boolean) => void
   'vault-switch-request': (kind: 'local' | 'opfs') => void
 }
@@ -88,6 +89,7 @@ export class App extends Events<AppEvents> {
   private unmountWorkspace: (() => void) | null = null
   private deviceSettings: DeviceSettings = readDeviceSettings()
   config: VaultSettings = {
+    textHighlight: true,
     updateLinksOnRename: true,
     dateIgnoredFolders: [],
     fileExcludePatterns: [...DEFAULT_VAULT_SETTINGS.fileExcludePatterns],
@@ -258,6 +260,15 @@ export class App extends Events<AppEvents> {
 
   getDateIgnoredFolders(): readonly string[] {
     return [...this.config.dateIgnoredFolders]
+  }
+
+  isTextHighlightEnabled(): boolean { return this.config.textHighlight }
+
+  setTextHighlight(enabled: boolean): void {
+    if (this.config.textHighlight === enabled) return
+    this.config = { ...this.config, textHighlight: enabled }
+    if (this.configStore) writeVaultSettings(this.configStore, this.config)
+    this.trigger('editor-highlight-change')
   }
 
   isUpdateLinksOnRenameEnabled(): boolean {

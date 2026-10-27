@@ -51,6 +51,8 @@ export interface AppearanceSettingsController {
 }
 
 export interface EditorSettingsController {
+  isTextHighlightEnabled(): boolean
+  setTextHighlight(enabled: boolean): void
   getFolderSuggestionSource(): PathSuggestionSource
   getDateIgnoredFolders(): readonly string[]
   setDateIgnoredFolders(folders: readonly string[]): void
@@ -575,6 +577,11 @@ export class SettingsModal extends Modal {
 
   private renderEditor(): void {
     this.addHeading('编辑', '设置新 Markdown 视图的默认显示方式。')
+    new Setting(this.contentEl_)
+      .setName('双等号高亮')
+      .setDesc('将 ==文字== 显示为黄色背景高亮，默认开启。关闭后保留原始标记，不修改文件；编辑与预览立即生效。')
+      .addToggle(toggle => toggle.setValue(this.editorSettings.isTextHighlightEnabled())
+        .onChange(enabled => this.editorSettings.setTextHighlight(enabled)))
     const dateSetting = new Setting(this.contentEl_)
       .setName('自动日期忽略文件夹')
       .setDesc('选择或输入相对 Vault 根目录的文件夹路径，支持自动补全，点击 ＋ 添加更多目录。包含子目录，区分大小写，不支持通配符。更改立即保存；空条目不生效。保存这些目录中的 Markdown 时，不自动添加或更新 created、updated、dated，已有字段保持原样。此设置独立于模板目录和文件排除规则。')
