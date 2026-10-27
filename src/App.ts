@@ -87,6 +87,7 @@ export class App extends Events<AppEvents> {
   private unmountWorkspace: (() => void) | null = null
   private deviceSettings: DeviceSettings = readDeviceSettings()
   config: VaultSettings = {
+    updateLinksOnRename: true,
     dateIgnoredFolders: [],
     fileExcludePatterns: [...DEFAULT_VAULT_SETTINGS.fileExcludePatterns],
     metadataCachePath: DEFAULT_VAULT_SETTINGS.metadataCachePath,
@@ -258,6 +259,15 @@ export class App extends Events<AppEvents> {
     return [...this.config.dateIgnoredFolders]
   }
 
+  isUpdateLinksOnRenameEnabled(): boolean {
+    return this.config.updateLinksOnRename
+  }
+
+  setUpdateLinksOnRename(enabled: boolean): void {
+    this.config = { ...this.config, updateLinksOnRename: enabled }
+    if (this.configStore) writeVaultSettings(this.configStore, this.config)
+  }
+
   getFolderSuggestionSource(): Vault {
     return this.vault
   }
@@ -399,7 +409,7 @@ export class App extends Events<AppEvents> {
   ): void {
     workspace.attachApp(this)
     this.workspace = workspace
-    this.fileManager = new FileManager(workspace)
+    this.fileManager = new FileManager(workspace, () => this.isUpdateLinksOnRenameEnabled())
     this.commands = new CommandManager()
     this.settings = new SettingsRegistry()
     this.pluginData = pluginData
@@ -483,6 +493,8 @@ export class App extends Events<AppEvents> {
         this,
         {
           exportCache: () => this.metadataCache.exportCache(),
+          isUpdateLinksOnRenameEnabled: () => this.isUpdateLinksOnRenameEnabled(),
+          setUpdateLinksOnRename: enabled => this.setUpdateLinksOnRename(enabled),
           isBackgroundFileScanningEnabled: () =>
             this.isBackgroundFileScanningEnabled(),
           setBackgroundFileScanning: (enabled) =>

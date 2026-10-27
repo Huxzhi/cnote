@@ -32,6 +32,8 @@ type CoreSection = 'appearance' | 'editor' | 'files' | 'hotkeys' | 'plugins'
 type SectionId = CoreSection | `plugin:${string}`
 
 export interface FileSettingsController {
+  isUpdateLinksOnRenameEnabled(): boolean
+  setUpdateLinksOnRename(enabled: boolean): void
   exportCache(): Promise<void>
   isBackgroundFileScanningEnabled(): boolean
   setBackgroundFileScanning(enabled: boolean): void
@@ -458,7 +460,13 @@ export class SettingsModal extends Modal {
   }
 
   private renderFiles(): void {
-    this.addHeading('文件', '控制当前浏览器设备如何维护文件和 metadata。')
+    this.addHeading('文件', '管理文件操作、Vault 配置和当前浏览器的索引维护。')
+    new Setting(this.contentEl_)
+      .setName('重命名时自动更新双链')
+      .setDesc('默认开启。应用内重命名或移动文件、文件夹成功后，更新已索引 Markdown 中指向它们的双链。关闭后只重命名，不改写引用文件；已有链接可能失效。设置立即生效并保存在当前 Vault。')
+      .addToggle(toggle => toggle
+        .setValue(this.fileSettings.isUpdateLinksOnRenameEnabled())
+        .onChange(enabled => this.fileSettings.setUpdateLinksOnRename(enabled)))
     let cachePathDraft = this.fileSettings.getMetadataCachePath()
     let cachePathInput: HTMLInputElement | null = null
     new Setting(this.contentEl_)

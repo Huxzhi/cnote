@@ -22,9 +22,11 @@ export class FileManager {
   private readonly pendingRenameDeletes = new Set<string>()
   private vault: Vault | null = null
   private metadata: MetadataCache | null = null
+  private readonly shouldUpdateLinks: () => boolean
 
-  constructor(workspace: Workspace) {
+  constructor(workspace: Workspace, shouldUpdateLinks: () => boolean = () => true) {
     this.workspace = workspace
+    this.shouldUpdateLinks = shouldUpdateLinks
   }
 
   setVault(vault: Vault | null, metadata: MetadataCache | null = null): void {
@@ -60,7 +62,8 @@ export class FileManager {
   async renameEntry(source: VaultEntry, nextPath: string): Promise<VaultEntry> {
     const vault = this.requireVault()
     if (source.path === nextPath) return source
-    const rewrites = await this.prepareLinkRenames(source.path, nextPath)
+    const updateLinks = this.shouldUpdateLinks()
+    const rewrites = updateLinks ? await this.prepareLinkRenames(source.path, nextPath) : []
     this.beginRenameDeleteGuard(source.path)
     try {
       await vault.rename(source.path, nextPath)
@@ -79,7 +82,7 @@ export class FileManager {
         await vault.write(path, rewrite.content, { expectedContentHash: rewrite.contentHash })
       } catch (error) { failures.push(`${path}：${String(error)}`) }
     }
-    await this.metadata?.whenSettled()
+    if (updateLinks) await this.metadata?.whenSettled()
     if (failures.length) throw new Error(`文件已重命名，但以下双链未更新，请检查：\n${failures.join('\n')}`)
     return { ...source, name: basename(nextPath), path: nextPath }
   }

@@ -8,12 +8,14 @@ import {
 export const VAULT_SETTINGS_STORAGE_KEY = 'cnote:settings'
 
 export interface VaultSettings {
+  updateLinksOnRename: boolean
   dateIgnoredFolders: string[]
   fileExcludePatterns: string[]
   metadataCachePath: string
 }
 
 export const DEFAULT_VAULT_SETTINGS: Readonly<VaultSettings> = {
+  updateLinksOnRename: true,
   dateIgnoredFolders: [],
   fileExcludePatterns: [...DEFAULT_FILE_EXCLUDE_PATTERNS],
   metadataCachePath: '.cnote/metadataCache',
@@ -26,6 +28,7 @@ export function readVaultSettings(storage: StorageLike): VaultSettings {
     ) as unknown
     if (!isRecord(value)) return cloneDefaults()
     return {
+      updateLinksOnRename: typeof value.updateLinksOnRename === 'boolean' ? value.updateLinksOnRename : true,
       dateIgnoredFolders: normalizeDateIgnoredFolders(value.dateIgnoredFolders),
       fileExcludePatterns: Array.isArray(value.fileExcludePatterns)
         ? normalizeFileExcludePatterns(
@@ -50,6 +53,7 @@ export function writeVaultSettings(
 
 function cloneDefaults(): VaultSettings {
   return {
+    updateLinksOnRename: true,
     dateIgnoredFolders: [],
     fileExcludePatterns: [...DEFAULT_VAULT_SETTINGS.fileExcludePatterns],
     metadataCachePath: DEFAULT_VAULT_SETTINGS.metadataCachePath,

@@ -91,11 +91,13 @@ test('file exclude rules are stored in the Vault settings snapshot', () => {
   assert.deepEqual(readVaultSettings(storage), DEFAULT_VAULT_SETTINGS)
 
   writeVaultSettings(storage, {
+    updateLinksOnRename: false,
     fileExcludePatterns: ['node_modules', 'build', '*.tmp'],
     metadataCachePath: '.cnote/device-cache',
     dateIgnoredFolders: ['Templates'],
   })
   assert.deepEqual(readVaultSettings(storage), {
+    updateLinksOnRename: false,
     fileExcludePatterns: ['node_modules', 'build', '*.tmp'],
     metadataCachePath: '.cnote/device-cache',
     dateIgnoredFolders: ['Templates'],
@@ -104,6 +106,7 @@ test('file exclude rules are stored in the Vault settings snapshot', () => {
     JSON.parse(storage.getItem(VAULT_SETTINGS_STORAGE_KEY)!),
     {
       fileExcludePatterns: ['node_modules', 'build', '*.tmp'],
+      updateLinksOnRename: false,
       metadataCachePath: '.cnote/device-cache',
     dateIgnoredFolders: ['Templates'],
     },
@@ -117,6 +120,7 @@ test('metadata cache path stays inside .cnote', () => {
     metadataCachePath: '../outside',
   }))
   assert.deepEqual(readVaultSettings(storage).dateIgnoredFolders, [])
+  assert.equal(readVaultSettings(storage).updateLinksOnRename, true)
   assert.equal(
     readVaultSettings(storage).metadataCachePath,
     DEFAULT_VAULT_SETTINGS.metadataCachePath,

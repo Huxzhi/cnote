@@ -41,6 +41,24 @@ class MemoryStorage {
   }
 }
 
+test('rename link setting takes effect without recreating FileManager', async () => {
+  const vault = new Vault(new TestOpfsVault({ 'Old.md': '', 'Ref.md': '[[Old]]' }))
+  await vault.initialize()
+  const cache = await MetadataCache.create(vault)
+  let enabled = false
+  const manager = new FileManager(new Workspace(new MemoryStorage()), () => enabled)
+  manager.setVault(vault, cache)
+  try {
+    await cache.rebuild()
+    await manager.renameEntry({ kind: 'file', name: 'Old.md', path: 'Old.md' }, 'New.md')
+    assert.equal(await vault.read('Ref.md'), '[[Old]]')
+    await vault.write('Ref.md', '[[New]]')
+    enabled = true
+    await manager.renameEntry({ kind: 'file', name: 'New.md', path: 'New.md' }, 'Final.md')
+    assert.equal(await vault.read('Ref.md'), '[[Final]]')
+  } finally { manager.dispose(); cache.dispose(); vault.dispose() }
+})
+
 test('backlink rewrite preserves concurrent content and reports partial failure after rename', async () => {
   const vault = new Vault(new TestOpfsVault({ 'Old.md': '', 'Ref.md': '[[Old]]' }))
   await vault.initialize()
