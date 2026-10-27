@@ -1,5 +1,6 @@
 import '@excalidraw/excalidraw/index.css'
 import 'katex/dist/katex.min.css'
+import './plugins/core/editor/cm6/callout.css'
 import './App.css'
 import { App } from './App.ts'
 import './components/Notice.css'

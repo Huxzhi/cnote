@@ -34,6 +34,7 @@ import type { WorkspaceLeaf } from '../../../../workspace/runtime.ts'
 import { linePrefixChange } from './lineFormat.ts'
 import { toggleMarker } from './markdownShortcuts.ts'
 import { copyPreviewText } from './previewCopy.ts'
+import { wrapCallout } from '../../../../lib/cm6/callout.ts'
 
 export type MarkdownEditorContextMenuSection =
   | 'insert'
@@ -284,6 +285,8 @@ function defaultCommands(): MarkdownEditorContextMenuCommand[] {
       (context) => setLinePrefix(context.view, '### ')),
     formatCommand('quote', '引用', Quote, 90, undefined,
       (context) => setLinePrefix(context.view, '> ')),
+    formatCommand('callout', 'Callout 提示块', Quote, 95, undefined,
+      (context) => insertBlock(context.view, wrapCallout(context.selection.text), 9)),
     formatCommand('bullet-list', '无序列表', List, 100, undefined,
       (context) => setLinePrefix(context.view, '- ')),
     formatCommand('numbered-list', '有序列表', ListOrdered, 110, undefined,

@@ -28,6 +28,8 @@ import { createTableEditorExtension } from './tableEditorExtension.ts'
 import { webLinkExtension } from './webLinkExtension.ts'
 import { TASK_STATUSES } from '../../../../lib/taskStatus.ts'
 import { mathPreviewExtension } from './mathPreview.ts'
+import { calloutPreviewExtension } from './calloutPreview.ts'
+import { parseCalloutHeader } from '../../../../lib/cm6/callout.ts'
 
 // ── Shared decorations ──────────────────────────────────────────────────────
 
@@ -229,6 +231,7 @@ function buildBlockDecos(
     from: 0,
     to: state.doc.length,
     enter(node) {
+      if (node.name === 'Blockquote' && parseCalloutHeader(state.doc.lineAt(node.from).text)) return false
       // QuoteMark: add a line-level class for the left border.
       // Must be in StateField (not ViewPlugin) to avoid from-position conflicts
       // with the ViewPlugin's Decoration.replace for the same QuoteMark.
@@ -368,6 +371,7 @@ function buildInlineDecos(
       from,
       to,
       enter(node) {
+        if (node.name === 'Blockquote' && parseCalloutHeader(state.doc.lineAt(node.from).text)) return false
         const selOverlaps =
           !previewOnly && sel.from <= node.to && sel.to >= node.from
         switch (node.name) {
@@ -654,6 +658,7 @@ export function createLivePreviewExtension(
   return [
     webLinkExtension,
     mathPreviewExtension(previewOnly),
+    calloutPreviewExtension(previewOnly),
     listsField,
     createInlinePreviewPlugin(resolveLink, previewOnly),
     createWikiLinkNavigation(resolveLink, openLink),

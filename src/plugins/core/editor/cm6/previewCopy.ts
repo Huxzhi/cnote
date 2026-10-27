@@ -9,6 +9,8 @@ export const previewCopyFactory = Facet.define<() => Extension, (() => Extension
 })
 
 function renderedText(fragment: DocumentFragment): string {
+  fragment.querySelectorAll('.cm-callout-icon, [hidden]').forEach(node => node.remove())
+  fragment.querySelectorAll('.cm-callout .cm-line').forEach(node => node.append('\n'))
   // KaTeX includes both MathML and visual HTML; copy one readable source, not duplicates.
   fragment.querySelectorAll<HTMLElement>('.cm-math').forEach(node => node.replaceWith(node.dataset.mathSource ?? ''))
   fragment.querySelectorAll('button, input, select, textarea, .cm-task-control, .cm-list-bullet, .cm-fenced-top, .cm-fenced-bottom').forEach(node => node.remove())
