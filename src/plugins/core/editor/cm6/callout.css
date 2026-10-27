@@ -13,5 +13,21 @@
 .cm-callout .cm-editor, .cm-callout .cm-scroller { min-height: 0 !important; height: auto !important; background: transparent !important; }
 .cm-callout .cm-content { padding: 0 !important; margin: 0 !important; width: 100%; max-width: none !important; }
 .cm-callout-label .cm-content { color: inherit; }
-.cm-callout-title button { flex-shrink: 0; color: inherit; cursor: pointer; }
+.cm-callout-chevron {
+  display: inline-block;
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  box-sizing: border-box;
+  border-right: 1.8px solid currentColor;
+  border-bottom: 1.8px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 140ms ease;
+}
+.cm-callout-toggle[aria-expanded="true"] > .cm-callout-chevron { transform: rotate(45deg); }
+.cm-callout-toggle { cursor: pointer; border-radius: 5px; min-height: 28px; gap: 10px; }
+.cm-callout-toggle .cm-content { cursor: pointer; }
+.cm-callout-toggle:hover { background: color-mix(in srgb, var(--callout-color) 8%, transparent); }
+.cm-callout-toggle:focus-visible { outline: 2px solid var(--callout-color); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .cm-callout-chevron { transition: none; } }
 .cm-callout-editable { cursor: text; }

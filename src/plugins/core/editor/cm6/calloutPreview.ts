@@ -52,12 +52,34 @@ class CalloutWidget extends WidgetType {
     const bodyEditor = lines.length > 1
       ? render(lines.slice(1).map(line => line.replace(/^ {0,3}> ?/, '')).join('\n'), body) : null
     if (header.fold) {
-      const toggle = document.createElement('button')
-      toggle.type = 'button'
-      const update = () => { toggle.textContent = body.hidden ? '▸' : '▾'; toggle.setAttribute('aria-expanded', String(!body.hidden)) }
-      toggle.setAttribute('aria-label', '折叠或展开 Callout')
+      const toggle = document.createElement('span')
+      toggle.className = 'cm-callout-chevron'
+      toggle.setAttribute('aria-hidden', 'true')
+      title.classList.add('cm-callout-toggle')
+      title.setAttribute('role', 'button')
+      title.tabIndex = 0
+      const update = () => { title.setAttribute('aria-expanded', String(!body.hidden)) }
       update()
-      toggle.onclick = () => { body.hidden = !body.hidden; update(); editors.forEach(editor => editor.requestMeasure()); view.requestMeasure() }
+      const flip = () => { body.hidden = !body.hidden; update(); editors.forEach(editor => editor.requestMeasure()); view.requestMeasure() }
+      const isAction = (event: MouseEvent) => event.button === 0 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+        && !(event.target as Element).closest('a, button, input, textarea, select, .cm-wikilink, .cm-mdlink')
+      title.addEventListener('mousedown', event => {
+        if (!isAction(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+      }, { capture: true })
+      title.addEventListener('click', event => {
+        if (!isAction(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        flip()
+      }, { capture: true })
+      title.addEventListener('keydown', event => {
+        if (event.target !== title || (event.key !== 'Enter' && event.key !== ' ')) return
+        event.preventDefault()
+        event.stopPropagation()
+        flip()
+      })
       title.prepend(toggle)
     }
     if (!this.previewOnly) {
@@ -66,6 +88,7 @@ class CalloutWidget extends WidgetType {
       root.addEventListener('mousedown', event => {
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
         const target = event.target as Element
+        if (header.fold && title.contains(target)) return
         if (target.closest('button, a, input, textarea, select, .cm-wikilink, .cm-mdlink')) return
         let offset = 2
         if (body.contains(target) && bodyEditor) {
