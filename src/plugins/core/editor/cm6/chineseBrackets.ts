@@ -30,7 +30,9 @@ export function bracketChanges(text: string, from: number, to: number): ChangeSp
     const replacement = englishPunctuation(fragment[i]!)
     if (!replacement) continue
     const at = start + i
-    if (at < to && at + 2 > from) changes.push({ from: at, to: at + 2, insert: replacement })
+    // Chinese square brackets are a shortcut for wiki-link delimiters.
+    const insert = fragment[i] === '【' || fragment[i] === '】' ? replacement.repeat(2) : replacement
+    if (at < to && at + 2 > from) changes.push({ from: at, to: at + 2, insert })
     i++
   }
   return changes

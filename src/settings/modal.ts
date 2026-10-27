@@ -581,7 +581,7 @@ export class SettingsModal extends Modal {
     this.addHeading('编辑', '设置新 Markdown 视图的默认显示方式。')
     new Setting(this.contentEl_)
       .setName('连续中文符号替换为英文')
-      .setDesc('默认开启。连续输入两个相同中文符号时替换为一个英文符号，如 ，，→ ,、。。→ .、【【→ [、＄＄ / ￥￥→ $。支持引号、括号及常见全角标点。输入法确认后替换；不处理粘贴、已有内容或单个符号。')
+      .setDesc('默认开启。连续输入两个相同中文符号时替换为一个英文符号，如 ，，→ ,、。。→ .、＄＄ / ￥￥→ $。双链快捷输入例外：【【→ [[、】】→ ]]，成对输入时光标保留在中间。支持引号、括号及常见全角标点。输入法确认后替换；不处理粘贴、已有内容或单个符号。')
       .addToggle(toggle => toggle.setValue(this.editorSettings.isChineseBracketConversionEnabled())
         .onChange(enabled => this.editorSettings.setChineseBracketConversion(enabled)))
     new Setting(this.contentEl_)

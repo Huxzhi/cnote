@@ -8,7 +8,7 @@ test('two identical Chinese punctuation marks are replaced by one English mark',
   const pairs = [
     ['，', ','], ['。', '.'], ['、', '/'], ['；', ';'], ['：', ':'], ['！', '!'], ['？', '?'],
     ['“', '"'], ['”', '"'], ['‘', "'"], ['’', "'"], ['￥', '$'], ['＄', '$'],
-    ['（', '('], ['）', ')'], ['《', '<'], ['》', '>'], ['【', '['], ['】', ']'],
+    ['（', '('], ['）', ')'], ['《', '<'], ['》', '>'],
     ['—', '-'], ['…', '.'], ['＝', '='], ['～', '~'], ['＊', '*'], ['＃', '#'],
   ]
   for (const [input, output] of pairs) {
@@ -34,8 +34,8 @@ test('typed bracket pairs convert and preserve the caret and undo', () => {
     const from = state.selection.main.head
     state = state.update({ changes: { from, insert: char }, selection: { anchor: from + char.length }, userEvent: 'input.type' }).state
   }
-  assert.equal(state.doc.toString(), '[笔记]')
-  assert.equal(state.selection.main.head, 4)
+  assert.equal(state.doc.toString(), '[[笔记]]')
+  assert.equal(state.selection.main.head, 6)
   assert.equal(undo({ state, dispatch: tr => { state = tr.state } }), true)
   assert.equal(state.doc.toString(), '')
 })
@@ -54,7 +54,7 @@ test('setting is read dynamically and existing brackets are untouched', () => {
   assert.equal(state.doc.toString(), '【【旧】】\n【【')
   enabled = true
   state = state.update({ changes: { from: state.doc.length, insert: '新】】' }, userEvent: 'input.type' }).state
-  assert.equal(state.doc.toString(), '【【旧】】\n【【新]')
+  assert.equal(state.doc.toString(), '【【旧】】\n【【新]]')
 })
 
 test('read-only editors do not convert', () => {
