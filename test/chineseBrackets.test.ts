@@ -61,3 +61,11 @@ test('read-only editors do not convert', () => {
   const state = EditorState.create({ extensions: [EditorState.readOnly.of(true), chineseBracketsExtension(() => true)] })
   assert.equal(state.update({ changes: { from: 0, insert: '【【' }, userEvent: 'input.type' }).newDoc.toString(), '【【')
 })
+
+test('IME paired insertion waits for its subsequent caret placement', () => {
+  const state = EditorState.create({ doc: '【】', selection: { anchor: 1 }, extensions: chineseBracketsExtension(() => true) })
+  const tr = state.update({ changes: { from: 1, insert: '【】' }, userEvent: 'input.type' })
+  assert.equal(tr.newDoc.toString(), '【【】】')
+  const placed = tr.state.update({ selection: { anchor: 2 } }).state
+  assert.equal(placed.selection.main.head, 2)
+})

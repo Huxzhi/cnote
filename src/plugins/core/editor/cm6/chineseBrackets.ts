@@ -46,9 +46,19 @@ function typedChanges(tr: Transaction): ChangeSpec[] {
   return [...result.values()]
 }
 
+function hasPairedInput(tr: Transaction): boolean {
+  let paired = false
+  tr.changes.iterChanges((_a, _b, _from, _to, inserted) => {
+    // Some IMEs insert both delimiters, then move the DOM caret between them.
+    // Let that selection update finish before shortening the inserted text.
+    if (/【】|〔〕|「」|『』|（）|［］|｛｝|《》|〈〉|“”|‘’/.test(inserted.toString())) paired = true
+  })
+  return paired
+}
+
 export function chineseBracketsExtension(enabled: () => boolean) {
   return [EditorState.transactionFilter.of(tr => {
-    if (!enabled() || tr.startState.readOnly || !tr.docChanged || !tr.isUserEvent('input.type') || tr.isUserEvent('input.type.compose')) return tr
+    if (!enabled() || tr.startState.readOnly || !tr.docChanged || !tr.isUserEvent('input.type') || tr.isUserEvent('input.type.compose') || hasPairedInput(tr)) return tr
     const changes = typedChanges(tr)
     return changes.length ? [tr, { changes, sequential: true }] : tr
   }), ViewPlugin.define(view => {
@@ -75,7 +85,7 @@ export function chineseBracketsExtension(enabled: () => boolean) {
       update(update) {
         for (const tr of update.transactions) {
           if (pending) pending = { from: tr.changes.mapPos(pending.from, -1), to: tr.changes.mapPos(pending.to, 1) }
-          if (tr.docChanged && tr.isUserEvent('input.type.compose')) {
+          if (tr.docChanged && tr.isUserEvent('input.type') && (tr.isUserEvent('input.type.compose') || hasPairedInput(tr))) {
             tr.changes.iterChangedRanges((_a, _b, from, to) => {
               pending = { from: Math.min(pending?.from ?? from, from), to: Math.max(pending?.to ?? to, to) }
             })
