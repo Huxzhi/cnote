@@ -13,3 +13,4 @@
 .cm-callout .cm-content { padding: 0 !important; margin: 0 !important; width: 100%; max-width: none !important; }
 .cm-callout-label .cm-content { color: inherit; }
 .cm-callout-title button { flex-shrink: 0; color: inherit; cursor: pointer; }
+.cm-callout-editable { cursor: text; }

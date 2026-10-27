@@ -43,11 +43,14 @@ class CalloutWidget extends WidgetType {
     const editors: EditorView[] = []
     children.set(root, editors)
     const render = (text: string, parent: HTMLElement) => {
-      if (factory) editors.push(new EditorView({ parent, state: EditorState.create({ doc: text, extensions: factory() }) }))
-      else parent.textContent = text
+      if (!factory) { parent.textContent = text; return null }
+      const editor = new EditorView({ parent, state: EditorState.create({ doc: text, extensions: factory() }) })
+      editors.push(editor)
+      return editor
     }
-    render(header.title, label)
-    if (lines.length > 1) render(lines.slice(1).map(line => line.replace(/^ {0,3}> ?/, '')).join('\n'), body)
+    const titleEditor = render(header.title, label)
+    const bodyEditor = lines.length > 1
+      ? render(lines.slice(1).map(line => line.replace(/^ {0,3}> ?/, '')).join('\n'), body) : null
     if (header.fold) {
       const toggle = document.createElement('button')
       toggle.type = 'button'
@@ -58,12 +61,28 @@ class CalloutWidget extends WidgetType {
       title.prepend(toggle)
     }
     if (!this.previewOnly) {
-      const edit = document.createElement('button')
-      edit.type = 'button'
-      edit.textContent = '编辑'
-      edit.setAttribute('aria-label', '编辑 Callout 源码')
-      edit.onclick = () => { const from = view.posAtDOM(root); view.dispatch({ selection: { anchor: from + 2 }, scrollIntoView: true }); view.focus() }
-      title.append(edit)
+      root.classList.add('cm-callout-editable')
+      // Capture before the nested read-only editors consume the pointer event.
+      root.addEventListener('mousedown', event => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+        const target = event.target as Element
+        if (target.closest('button, a, input, textarea, select, .cm-wikilink, .cm-mdlink')) return
+        let offset = 2
+        if (body.contains(target) && bodyEditor) {
+          const pos = bodyEditor.posAtCoords({ x: event.clientX, y: event.clientY }) ?? 0
+          const line = bodyEditor.state.doc.lineAt(pos)
+          offset = lines.slice(0, line.number).reduce((sum, text) => sum + text.length + 1, 0)
+            + (/^ {0,3}> ?/.exec(lines[line.number])?.[0].length ?? 0) + pos - line.from
+        } else if (label.contains(target) && titleEditor) {
+          const titleStart = lines[0].indexOf(header.title)
+          if (titleStart >= 0) offset = titleStart + (titleEditor.posAtCoords({ x: event.clientX, y: event.clientY }) ?? 0)
+        }
+        const from = view.posAtDOM(root)
+        event.preventDefault()
+        event.stopPropagation()
+        view.dispatch({ selection: { anchor: from + Math.min(offset, this.raw.length) }, scrollIntoView: true })
+        view.focus()
+      }, { capture: true })
     }
     return root
   }
