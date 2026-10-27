@@ -93,6 +93,7 @@ test('file exclude rules are stored in the Vault settings snapshot', () => {
   writeVaultSettings(storage, {
     updateLinksOnRename: false,
     textHighlight: false,
+    chineseBracketConversion: false,
     fileExcludePatterns: ['node_modules', 'build', '*.tmp'],
     metadataCachePath: '.cnote/device-cache',
     dateIgnoredFolders: ['Templates'],
@@ -100,6 +101,7 @@ test('file exclude rules are stored in the Vault settings snapshot', () => {
   assert.deepEqual(readVaultSettings(storage), {
     updateLinksOnRename: false,
     textHighlight: false,
+    chineseBracketConversion: false,
     fileExcludePatterns: ['node_modules', 'build', '*.tmp'],
     metadataCachePath: '.cnote/device-cache',
     dateIgnoredFolders: ['Templates'],
@@ -110,6 +112,7 @@ test('file exclude rules are stored in the Vault settings snapshot', () => {
       fileExcludePatterns: ['node_modules', 'build', '*.tmp'],
       updateLinksOnRename: false,
     textHighlight: false,
+    chineseBracketConversion: false,
       metadataCachePath: '.cnote/device-cache',
     dateIgnoredFolders: ['Templates'],
     },
@@ -125,6 +128,7 @@ test('metadata cache path stays inside .cnote', () => {
   assert.deepEqual(readVaultSettings(storage).dateIgnoredFolders, [])
   assert.equal(readVaultSettings(storage).updateLinksOnRename, true)
   assert.equal(readVaultSettings(storage).textHighlight, true)
+  assert.equal(readVaultSettings(storage).chineseBracketConversion, true)
   assert.equal(
     readVaultSettings(storage).metadataCachePath,
     DEFAULT_VAULT_SETTINGS.metadataCachePath,

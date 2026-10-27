@@ -51,6 +51,8 @@ export interface AppearanceSettingsController {
 }
 
 export interface EditorSettingsController {
+  isChineseBracketConversionEnabled(): boolean
+  setChineseBracketConversion(enabled: boolean): void
   isTextHighlightEnabled(): boolean
   setTextHighlight(enabled: boolean): void
   getFolderSuggestionSource(): PathSuggestionSource
@@ -577,6 +579,11 @@ export class SettingsModal extends Modal {
 
   private renderEditor(): void {
     this.addHeading('编辑', '设置新 Markdown 视图的默认显示方式。')
+    new Setting(this.contentEl_)
+      .setName('中文双括号自动转换')
+      .setDesc('默认开启。输入 【【 转为 [[，输入 】】 转为 ]]，方便输入双链。输入法确认后再转换；不处理粘贴、已有内容或单个括号。')
+      .addToggle(toggle => toggle.setValue(this.editorSettings.isChineseBracketConversionEnabled())
+        .onChange(enabled => this.editorSettings.setChineseBracketConversion(enabled)))
     new Setting(this.contentEl_)
       .setName('双等号高亮')
       .setDesc('将 ==文字== 显示为黄色背景高亮，默认开启。关闭后保留原始标记，不修改文件；编辑与预览立即生效。')

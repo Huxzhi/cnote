@@ -89,6 +89,7 @@ export class App extends Events<AppEvents> {
   private unmountWorkspace: (() => void) | null = null
   private deviceSettings: DeviceSettings = readDeviceSettings()
   config: VaultSettings = {
+    chineseBracketConversion: true,
     textHighlight: true,
     updateLinksOnRename: true,
     dateIgnoredFolders: [],
@@ -263,6 +264,13 @@ export class App extends Events<AppEvents> {
   }
 
   isTextHighlightEnabled(): boolean { return this.config.textHighlight }
+
+  isChineseBracketConversionEnabled(): boolean { return this.config.chineseBracketConversion }
+
+  setChineseBracketConversion(enabled: boolean): void {
+    this.config = { ...this.config, chineseBracketConversion: enabled }
+    if (this.configStore) writeVaultSettings(this.configStore, this.config)
+  }
 
   setTextHighlight(enabled: boolean): void {
     if (this.config.textHighlight === enabled) return

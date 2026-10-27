@@ -8,6 +8,7 @@ import {
 export const VAULT_SETTINGS_STORAGE_KEY = 'cnote:settings'
 
 export interface VaultSettings {
+  chineseBracketConversion: boolean
   textHighlight: boolean
   updateLinksOnRename: boolean
   dateIgnoredFolders: string[]
@@ -16,6 +17,7 @@ export interface VaultSettings {
 }
 
 export const DEFAULT_VAULT_SETTINGS: Readonly<VaultSettings> = {
+  chineseBracketConversion: true,
   textHighlight: true,
   updateLinksOnRename: true,
   dateIgnoredFolders: [],
@@ -30,6 +32,7 @@ export function readVaultSettings(storage: StorageLike): VaultSettings {
     ) as unknown
     if (!isRecord(value)) return cloneDefaults()
     return {
+      chineseBracketConversion: typeof value.chineseBracketConversion === 'boolean' ? value.chineseBracketConversion : true,
       textHighlight: typeof value.textHighlight === 'boolean' ? value.textHighlight : true,
       updateLinksOnRename: typeof value.updateLinksOnRename === 'boolean' ? value.updateLinksOnRename : true,
       dateIgnoredFolders: normalizeDateIgnoredFolders(value.dateIgnoredFolders),
@@ -56,6 +59,7 @@ export function writeVaultSettings(
 
 function cloneDefaults(): VaultSettings {
   return {
+    chineseBracketConversion: true,
     textHighlight: true,
     updateLinksOnRename: true,
     dateIgnoredFolders: [],
