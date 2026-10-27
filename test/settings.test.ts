@@ -94,6 +94,7 @@ test('file exclude rules are stored in the Vault settings snapshot', () => {
     updateLinksOnRename: false,
     textHighlight: false,
     chineseBracketConversion: false,
+    pasteLinkTitle: false,
     fileExcludePatterns: ['node_modules', 'build', '*.tmp'],
     metadataCachePath: '.cnote/device-cache',
     dateIgnoredFolders: ['Templates'],
@@ -102,6 +103,7 @@ test('file exclude rules are stored in the Vault settings snapshot', () => {
     updateLinksOnRename: false,
     textHighlight: false,
     chineseBracketConversion: false,
+    pasteLinkTitle: false,
     fileExcludePatterns: ['node_modules', 'build', '*.tmp'],
     metadataCachePath: '.cnote/device-cache',
     dateIgnoredFolders: ['Templates'],
@@ -113,6 +115,7 @@ test('file exclude rules are stored in the Vault settings snapshot', () => {
       updateLinksOnRename: false,
     textHighlight: false,
     chineseBracketConversion: false,
+    pasteLinkTitle: false,
       metadataCachePath: '.cnote/device-cache',
     dateIgnoredFolders: ['Templates'],
     },
@@ -129,6 +132,7 @@ test('metadata cache path stays inside .cnote', () => {
   assert.equal(readVaultSettings(storage).updateLinksOnRename, true)
   assert.equal(readVaultSettings(storage).textHighlight, true)
   assert.equal(readVaultSettings(storage).chineseBracketConversion, true)
+  assert.equal(readVaultSettings(storage).pasteLinkTitle, true)
   assert.equal(
     readVaultSettings(storage).metadataCachePath,
     DEFAULT_VAULT_SETTINGS.metadataCachePath,

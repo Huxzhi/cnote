@@ -8,6 +8,7 @@ import {
 export const VAULT_SETTINGS_STORAGE_KEY = 'cnote:settings'
 
 export interface VaultSettings {
+  pasteLinkTitle: boolean
   chineseBracketConversion: boolean
   textHighlight: boolean
   updateLinksOnRename: boolean
@@ -17,6 +18,7 @@ export interface VaultSettings {
 }
 
 export const DEFAULT_VAULT_SETTINGS: Readonly<VaultSettings> = {
+  pasteLinkTitle: true,
   chineseBracketConversion: true,
   textHighlight: true,
   updateLinksOnRename: true,
@@ -32,6 +34,7 @@ export function readVaultSettings(storage: StorageLike): VaultSettings {
     ) as unknown
     if (!isRecord(value)) return cloneDefaults()
     return {
+      pasteLinkTitle: typeof value.pasteLinkTitle === 'boolean' ? value.pasteLinkTitle : true,
       chineseBracketConversion: typeof value.chineseBracketConversion === 'boolean' ? value.chineseBracketConversion : true,
       textHighlight: typeof value.textHighlight === 'boolean' ? value.textHighlight : true,
       updateLinksOnRename: typeof value.updateLinksOnRename === 'boolean' ? value.updateLinksOnRename : true,
@@ -59,6 +62,7 @@ export function writeVaultSettings(
 
 function cloneDefaults(): VaultSettings {
   return {
+    pasteLinkTitle: true,
     chineseBracketConversion: true,
     textHighlight: true,
     updateLinksOnRename: true,

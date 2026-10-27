@@ -51,6 +51,8 @@ export interface AppearanceSettingsController {
 }
 
 export interface EditorSettingsController {
+  isPasteLinkTitleEnabled(): boolean
+  setPasteLinkTitle(enabled: boolean): void
   isChineseBracketConversionEnabled(): boolean
   setChineseBracketConversion(enabled: boolean): void
   isTextHighlightEnabled(): boolean
@@ -579,6 +581,11 @@ export class SettingsModal extends Modal {
 
   private renderEditor(): void {
     this.addHeading('编辑', '设置新 Markdown 视图的默认显示方式。')
+    new Setting(this.contentEl_)
+      .setName('粘贴链接自动获取网站标题')
+      .setDesc('默认开启。粘贴单个 HTTP/HTTPS 网址时尝试获取网页标题，转成 Markdown 链接。将访问该网址；跨域限制、离线或获取失败时保留原网址，不使用第三方代理。')
+      .addToggle(toggle => toggle.setValue(this.editorSettings.isPasteLinkTitleEnabled())
+        .onChange(enabled => this.editorSettings.setPasteLinkTitle(enabled)))
     new Setting(this.contentEl_)
       .setName('连续中文符号替换为英文')
       .setDesc('默认开启。连续输入两个相同中文符号时替换为一个英文符号，如 ，，→ ,、。。→ .、＄＄ / ￥￥→ $。双链快捷输入例外：【【→ [[、】】→ ]]，成对输入时光标保留在中间。支持引号、括号及常见全角标点。输入法确认后替换；不处理粘贴、已有内容或单个符号。')

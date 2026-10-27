@@ -14,6 +14,7 @@ import {
 import { frontmatterField, frontmatterSuggestions } from './cm6/frontmatterField.ts'
 import { hideFrontmatterExtension } from './cm6/hideFrontmatterExtension.ts'
 import { textHighlightExtension } from './cm6/textHighlight.ts'
+import { pasteLinkTitleExtension } from './cm6/pasteLinkTitle.ts'
 import { chineseBracketsExtension } from './cm6/chineseBrackets.ts'
 import { previewCopyFactory, previewCopyHandler } from './cm6/previewCopy.ts'
 import { frontmatterStateField } from '../../../lib/cm6/frontmatterState.ts'
@@ -317,6 +318,7 @@ export class MarkdownView extends TextFileView {
           [
             editorMarkdownSyntaxExtension,
             textHighlightExtension(this.app, false),
+            pasteLinkTitleExtension(() => this.app.isPasteLinkTitleEnabled()),
             chineseBracketsExtension(() => this.app.isChineseBracketConversionEnabled()),
             editorKeymap,
             syntaxHighlighting(darkHighlightStyle),

@@ -89,6 +89,7 @@ export class App extends Events<AppEvents> {
   private unmountWorkspace: (() => void) | null = null
   private deviceSettings: DeviceSettings = readDeviceSettings()
   config: VaultSettings = {
+    pasteLinkTitle: true,
     chineseBracketConversion: true,
     textHighlight: true,
     updateLinksOnRename: true,
@@ -264,6 +265,13 @@ export class App extends Events<AppEvents> {
   }
 
   isTextHighlightEnabled(): boolean { return this.config.textHighlight }
+
+  isPasteLinkTitleEnabled(): boolean { return this.config.pasteLinkTitle }
+
+  setPasteLinkTitle(enabled: boolean): void {
+    this.config = { ...this.config, pasteLinkTitle: enabled }
+    if (this.configStore) writeVaultSettings(this.configStore, this.config)
+  }
 
   isChineseBracketConversionEnabled(): boolean { return this.config.chineseBracketConversion }
 
