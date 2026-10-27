@@ -298,6 +298,11 @@ export const darkTheme = EditorView.theme(
     '.cm-frontmatter-block, .cm-add-frontmatter-block': {
       display: 'block',
       paddingBottom: '16px',
+      minWidth: '0',
+      width: '100%',
+      boxSizing: 'border-box',
+      containerType: 'inline-size',
+      containerName: 'cnote-frontmatter',
     },
     '.cm-frontmatter-widget': {
       background: 'var(--color-surface-raised)',
@@ -305,9 +310,13 @@ export const darkTheme = EditorView.theme(
       borderRadius: '6px',
       padding: '10px 16px',
       display: 'block',
+      minWidth: '0',
+      maxWidth: '100%',
+      boxSizing: 'border-box',
     },
     '.cm-frontmatter-row': {
-      display: 'flex',
+      display: 'grid',
+      gridTemplateColumns: '110px minmax(0, 1fr)',
       alignItems: 'center',
       gap: '12px',
       padding: '3px 0',
@@ -315,8 +324,9 @@ export const darkTheme = EditorView.theme(
     '.cm-frontmatter-key': {
       color: 'var(--color-text-muted)',
       fontSize: '12px',
-      width: '110px',
-      flexShrink: '0',
+      width: '100%',
+      minWidth: '0',
+      boxSizing: 'border-box',
     },
     '.cm-frontmatter-key-input': {
       background: 'transparent',
@@ -335,7 +345,9 @@ export const darkTheme = EditorView.theme(
       color: 'var(--color-text)',
     },
     '.cm-frontmatter-value': {
-      flex: '1',
+      width: '100%',
+      minWidth: '0',
+      boxSizing: 'border-box',
       background: 'transparent',
       border: 'none',
       borderBottom: '1px solid transparent',
@@ -364,6 +376,13 @@ export const darkTheme = EditorView.theme(
       cursor: 'pointer',
       width: '100%',
       textAlign: 'left',
+      boxSizing: 'border-box',
+      whiteSpace: 'normal',
+      overflowWrap: 'anywhere',
+    },
+    '@container cnote-frontmatter (max-width: 320px)': {
+      '.cm-frontmatter-widget': { padding: '8px' },
+      '.cm-frontmatter-row': { gridTemplateColumns: 'minmax(0, 1fr)', gap: '2px', padding: '5px 0' },
     },
     '.cm-frontmatter-add-btn:hover': {
       borderColor: 'var(--color-accent)',
