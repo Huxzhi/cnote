@@ -40,13 +40,30 @@ export abstract class TextFileView extends EditableFileView {
     return this.app.vault.writeText(file, content, { expectedContentHash })
   }
 
-  protected requestSave(delay = 1500): void {
+  protected get autoSaveDelay(): number { return 1500 }
+
+  protected canAutoSave(): boolean { return true }
+
+  protected requestSave(delay = this.autoSaveDelay): void {
     this.dirty = true
     this.changeVersion++
     this.notifySaveStateChanged()
     this.cancelPendingSave()
+    this.scheduleAutoSave(delay)
+  }
+
+  private scheduleAutoSave(delay: number, waitingForInteraction = false): void {
     this.saveTimer = window.setTimeout(() => {
       this.saveTimer = null
+      if (!this.canAutoSave()) {
+        this.scheduleAutoSave(500, true)
+        return
+      }
+      // Resume with a fresh idle interval instead of saving immediately on dismissal.
+      if (waitingForInteraction) {
+        this.scheduleAutoSave(this.autoSaveDelay)
+        return
+      }
       void this.save()
     }, delay)
   }

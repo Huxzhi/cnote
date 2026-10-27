@@ -168,6 +168,17 @@ export class MarkdownView extends TextFileView {
     }
   }
 
+  protected override get autoSaveDelay(): number { return 5000 }
+
+  protected override canAutoSave(): boolean {
+    if (this.cm?.composing) return false
+    const doc = this.containerEl.ownerDocument
+    if (doc.querySelector('.modal-overlay, .menu[role="menu"]')) return false
+    const active = doc.activeElement
+    return !(active instanceof HTMLElement && this.containerEl.contains(active) &&
+      active.matches('input, textarea, select'))
+  }
+
   protected override acceptLoadedContent(
     file: string,
     snapshot: VaultTextSnapshot,
