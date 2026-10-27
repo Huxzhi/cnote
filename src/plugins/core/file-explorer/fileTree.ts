@@ -622,7 +622,8 @@ export class FileTreeView extends ItemView {
           // 尚未返回时重绘出第二个输入框。
           editing = null
           if (newPath !== renameTarget.path) {
-            await app.fileManager.renameEntry(renameTarget, newPath)
+            const renamed = await app.fileManager.renameEntry(renameTarget, newPath)
+            if (renamed.path !== newPath) return
             if (
               selectedPath === renameTarget.path ||
               selectedPath?.startsWith(`${renameTarget.path}/`)

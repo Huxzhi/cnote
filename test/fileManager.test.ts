@@ -41,6 +41,35 @@ class MemoryStorage {
   }
 }
 
+test('disabled automatic updates ask only for existing backlinks and honor all choices', async () => {
+  for (const choice of [true, false, null]) {
+    const vault = new Vault(new TestOpfsVault({ 'Old.md': '', 'Ref.md': '[[Old]] [[Old#heading]]', 'Unused.md': '' }))
+    await vault.initialize()
+    const cache = await MetadataCache.create(vault)
+    let calls = 0
+    const manager = new FileManager(new Workspace(new MemoryStorage()), () => false, async (path, count) => {
+      calls++
+      assert.equal(path, 'Old.md')
+      assert.equal(count, 1)
+      assert.ok(await vault.stat('Old.md'))
+      assert.equal(await vault.stat('New.md'), null)
+      return choice
+    })
+    manager.setVault(vault, cache)
+    try {
+      await cache.rebuild()
+      const result = await manager.renameEntry({ kind: 'file', name: 'Old.md', path: 'Old.md' }, 'New.md')
+      assert.equal(calls, 1)
+      assert.equal(result.path, choice === null ? 'Old.md' : 'New.md')
+      assert.equal(await vault.read('Ref.md'), choice ? '[[New]] [[New#heading]]' : '[[Old]] [[Old#heading]]')
+      if (choice === null) assert.equal(await vault.stat('New.md'), null)
+      await manager.renameEntry({ kind: 'file', name: 'Unused.md', path: 'Unused.md' }, 'Renamed.md')
+      assert.equal(calls, 1)
+      assert.ok(await vault.stat('Renamed.md'))
+    } finally { manager.dispose(); cache.dispose(); vault.dispose() }
+  }
+})
+
 test('rename link setting takes effect without recreating FileManager', async () => {
   const vault = new Vault(new TestOpfsVault({ 'Old.md': '', 'Ref.md': '[[Old]]' }))
   await vault.initialize()

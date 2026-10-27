@@ -23,10 +23,13 @@ export class FileManager {
   private vault: Vault | null = null
   private metadata: MetadataCache | null = null
   private readonly shouldUpdateLinks: () => boolean
+  private readonly askUpdateLinks: (path: string, count: number) => Promise<boolean | null>
 
-  constructor(workspace: Workspace, shouldUpdateLinks: () => boolean = () => true) {
+  constructor(workspace: Workspace, shouldUpdateLinks: () => boolean = () => true,
+    askUpdateLinks: (path: string, count: number) => Promise<boolean | null> = async () => false) {
     this.workspace = workspace
     this.shouldUpdateLinks = shouldUpdateLinks
+    this.askUpdateLinks = askUpdateLinks
   }
 
   setVault(vault: Vault | null, metadata: MetadataCache | null = null): void {
@@ -62,7 +65,17 @@ export class FileManager {
   async renameEntry(source: VaultEntry, nextPath: string): Promise<VaultEntry> {
     const vault = this.requireVault()
     if (source.path === nextPath) return source
-    const updateLinks = this.shouldUpdateLinks()
+    let updateLinks = this.shouldUpdateLinks()
+    if (!updateLinks && this.metadata) {
+      await this.metadata.whenReady()
+      await this.metadata.whenSettled()
+      const count = this.getLinkSources(source.path).size
+      if (count) {
+        const choice = await this.askUpdateLinks(source.path, count)
+        if (choice === null) return source
+        updateLinks = choice
+      }
+    }
     const rewrites = updateLinks ? await this.prepareLinkRenames(source.path, nextPath) : []
     this.beginRenameDeleteGuard(source.path)
     try {
@@ -100,11 +113,7 @@ export class FileManager {
     }
     await metadata.whenReady()
     await metadata.whenSettled()
-    const sources = new Set<string>()
-    for (const path of Object.keys(metadata.getFileMetas())) {
-      if (!matchesPathOrDescendant(path, oldPath)) continue
-      for (const source of metadata.getBacklinksForFile(path).sources.keys()) sources.add(source)
-    }
+    const sources = this.getLinkSources(oldPath)
     for (const path of sources) {
       if (!/\.md$/i.test(path)) continue
       const snapshot = await vault.readTextSnapshot(path)
@@ -128,6 +137,18 @@ export class FileManager {
       if (content !== snapshot.content) rewrites.push({ path, content, contentHash: snapshot.contentHash })
     }
     return rewrites
+  }
+
+  private getLinkSources(target: string): Set<string> {
+    const sources = new Set<string>()
+    if (!this.metadata) return sources
+    for (const path of Object.keys(this.metadata.getFileMetas())) {
+      if (!matchesPathOrDescendant(path, target)) continue
+      for (const source of this.metadata.getBacklinksForFile(path).sources.keys()) {
+        if (/\.md$/i.test(source)) sources.add(source)
+      }
+    }
+    return sources
   }
 
   async createFile(path: string, content = ''): Promise<VaultEntry> {

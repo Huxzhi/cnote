@@ -16,6 +16,7 @@ import {
   writeDeviceSettings,
 } from './settings/deviceSettings.ts'
 import { openSettingsModal, SettingsRegistry } from './settings/index.ts'
+import { askRenameLinks } from './components/RenameLinksModal.ts'
 import { normalizeDateIgnoredFolders } from './settings/managedDates.ts'
 import {
   DEFAULT_VAULT_SETTINGS,
@@ -409,7 +410,7 @@ export class App extends Events<AppEvents> {
   ): void {
     workspace.attachApp(this)
     this.workspace = workspace
-    this.fileManager = new FileManager(workspace, () => this.isUpdateLinksOnRenameEnabled())
+    this.fileManager = new FileManager(workspace, () => this.isUpdateLinksOnRenameEnabled(), askRenameLinks)
     this.commands = new CommandManager()
     this.settings = new SettingsRegistry()
     this.pluginData = pluginData
