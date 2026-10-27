@@ -137,6 +137,7 @@ if (ctx.metadata.initialized) refresh()
 - 视觉缩进、自动折行和标记隐藏不应改写 Markdown 文本。
 - 用最小 transaction 修改文本，保留选区、滚动和合理的撤销行为。
 - Widget 使用 `eq/updateDOM` 保持稳定；复用 DOM 时，事件处理器必须使用最新位置和状态。
+- CM6 块级 Widget 不使用外边距提供间距，避免其盒外空间干扰高度估算和滚动定位；间距放在 Widget 内部，用 padding 或内部布局实现。
 - 验证快捷键实际优先级，特别是列表 Enter/Tab、补全菜单和表格编辑之间的交互。
 - 不直接从 CM6 当前视口 DOM 推断整篇内容；编辑器有虚拟化，全文操作需覆盖全部文档。
 
