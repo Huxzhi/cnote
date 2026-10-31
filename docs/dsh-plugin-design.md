@@ -345,6 +345,93 @@ cnote 的 FileManager 不能直接搬；v1 只做读/建/追加，重命名回 c
 
 一条结论不超过 3 行；超出说明它其实是知识笔记，应该提升。
 
+### 6.11 收尾契约：让每轮回答自带一行可提取的总结
+
+「每次对话前插钩子要求总结」可以拆成两个职责，不要合成一个「每轮注入提醒」：
+
+| 位置 | 机制 | 作用 |
+| --- | --- | --- |
+| 常驻 | `ctx.systemPrompt.section` | 声明格式契约，内容不随轮次变化，请求前缀稳定 |
+| 收尾 | `ctx.on('agent/turn-stopping')` | 检查最后一条 assistant 消息，缺总结就 `agent.steer()` 补一次 |
+
+为什么不用 `agent/pre-step` 每轮注入：提醒内容不变却改变请求前缀，会打断 KV cache，还会在历史里堆一串重复消息。格式契约是**常驻**的，就该放在系统提示里。
+
+契约文本示例：
+
+```text
+每轮回答的最后一行必须是：
+小结：<一句话结论>｜<关键依据或改动>｜<未决或下一步>
+确实没有可总结的内容时写：小结：无
+```
+
+解析规则：取本轮最后一条 `assistant/message` 的文本块，匹配最后一个 `^小结[：:]` 行；忽略代码块内的同名行；匹配不到就回退到末段（截断 200 字）并标记 `fallback`。**不要用自然语言去「找那句话」**——模型措辞必然漂移，必须有固定前缀。
+
+闸门逻辑（每轮最多补一次，避免死循环）：
+
+```ts
+const nudged = new Set<string>()
+ctx.on('agent/turn-stopping', ({ agent, turn }) => {
+  if (agent.session.header.origin === 'subagent') return
+  const key = `${agent.id}:${turn}`
+  if (nudged.has(key)) return
+  if (hasSummary(lastAssistantText(agent.session))) return
+  nudged.add(key)
+  agent.steer({
+    content: [{ type: 'text', text: '按约定补一行：小结：<结论>｜<依据或改动>｜<未决或下一步>' }],
+    source: { kind: 'cnote' },
+  })
+})
+```
+
+成本说明：总结是**回答本身的一部分**，不额外调用模型，只多输出几十个 token；只有「缺总结被 steer」时才多一步。若不想付这个代价，可以关掉闸门，只保留解析回退。
+
+副作用要接受：每轮都总结会让简单回答也带一句套话。缓解办法是在每日汇总时过滤（`小结：无`、过短、与上一条重复），而不是在生成时放宽要求。
+
+### 6.12 日记侧：拉取重建，而不是逐条追加
+
+你描述的「查当天所有 session 的总结，再汇总进日记」是**拉取模型**，比 push 更适合日记：
+
+- **幂等**：同一份会话日志重放多少次都得到同一段；
+- **可补跑**：DSH 没开、崩溃、改了格式，都能重算；
+- **可回溯**：每条小结都带 `session#turn`。
+
+```ts
+const day = localDayRange(now, config.timeZone)       // 按本地时区切天
+const sessions = await ctx.sessionQuery.listSessions()
+const rows: SummaryRow[] = []
+for (const record of sessions) {
+  if (record.header.origin === 'subagent') continue
+  const { events } = await ctx.sessionQuery.readSession(record.id)
+  for (const event of events) {
+    if (event.type !== 'assistant/message') continue
+    if (event.time < day.from || event.time >= day.to) continue
+    const summary = extractSummary(event.data.message)
+    if (summary) rows.push({ time: event.time, session: record.id, turn: event.data.turn, summary })
+  }
+}
+```
+
+然后**整节替换** `## 对话小结`，其余小节原样保留。这比「追加一条」稳：重复运行不会产生重复条目，排序也自然。
+
+边界：
+
+- 只收 `turn/end.reason.kind === 'completed'` 的轮次；中断、报错、`max-tokens` 跳过或标灰。
+- 会话跨天按**事件时间**过滤，不能按 `created-at` 过滤会话——昨天创建、今天继续的会话会被漏掉。
+- 子智能体、工作流内部的 agent 默认排除。
+- 时区固定用本地，不要用 UTC 切日。
+- 可选再压缩：把 rows 交给模型压成 3–5 条「今日要点」。每天一次调用可以接受；保留 rows 原文，模型只负责压缩去重，不负责「发现」。
+
+### 6.13 触发时机
+
+| 入口 | 行为 |
+| --- | --- |
+| `/cnote-digest` | 重建今天的 `## 对话小结` |
+| `/cnote-digest 2026-10-30` | 补跑某一天 |
+| 每天 22:00 定时 | `ctx.schedule` 或 DSH 定时任务自动重建 |
+| 面板角标 | 显示「今日已记 N 条」，不必每次写盘 |
+
+依赖 `ctx.sessionQuery` 后端（`@deepseek-ai/dsh-session-query-sqlite`）。没有挂载时退化：在 `session/event` 的 `turn/end` 直接把小结 push 进当天文件——能用，但不可重算，也可能漏。
+
 ## 7. 知识检索
 
 ### 7.1 索引什么
