@@ -1,0 +1,10 @@
+{
+  "meta": {
+    "title": "Vault Index",
+    "description": "Read-only Vault file, tag and backlink index exposed to other DSH plugins."
+  },
+  "config": {
+    "title": "Vault Index",
+    "intro": "Configure the Vault this Host index reads. The plugin never writes to it."
+  }
+}

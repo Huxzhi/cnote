@@ -25,9 +25,11 @@ pnpm --dir dsh-vault-index build
 dsh plugin --profile <profile> add ./dsh-vault-index
 ```
 
-`package.json` 的 `dsh.bundle.patch` 会让 `dsh plugin add` 识别 `cordis.patch.yml`，在 profile 中插入 `vault-index` 行。安装后打开 DSH 设置 → 插件 → Vault Index，填写 Vault 绝对路径。
+`package.json` 的 `dsh.bundle.patch` 会让 `dsh plugin add` 识别 `cordis.patch.yml`，在 profile 中插入 `vault-index` 行。安装后重启应用，在侧栏 **Plugins → Installed plugins → Vault Index** 中点击该行的 **Configure**，填写 Vault 绝对路径。
 
-构建产物输出到 `lib/`；`lib/types` 在构建后会把声明中的相对 `.ts` 说明符改写为 `.js`。
+DSH `0.2.1-rc.3` 不会自动把 Host `Config` 生成设置表单；`Settings → Built-in plugins` 只提供只读清单。因此本包提供一个最小客户端半（`client.js`），在 `plugins.row.config` 注册 `dsh-vault-index#vault-index` 配置页，包含路径输入、目录浏览和其余索引选项。该页面只在侧栏 Plugins 页渲染。
+
+构建产物输出到 `lib/`；`client.js` 是无需构建的懒加载客户端模块。`lib/types` 在构建后会把声明中的相对 `.ts` 说明符改写为 `.js`。
 
 ## 配置
 
@@ -134,7 +136,7 @@ vault_index_v1_<sha256(normalizedPath).slice(0, 12)>
 
 - 只读：不写入、重命名或删除 Vault 文件；写能力应另立 `ctx.vault`。
 - 单活动 Vault：一个服务实例只服务一个 Vault。
-- Host only：首版不提供 client bundle；设置页使用 DSH Config 表单。
+- 客户端只负责配置页，不展示索引状态，也不建立第二套配置或数据存储。
 - 不提供全文检索、正文读取、Markdown 渲染或模型工具；这些应是独立消费者。
 - 解析失败只影响单个文件；配置/存储错误通过 status 和 `error` 事件暴露。
 
@@ -152,5 +154,6 @@ pnpm build
 ### 与设计稿的已知差异
 
 - domain 名使用 `vault_index_v1_<key>`（存储 unit 名称限制）。
+- 配置入口在侧栏 Plugins 的行配置页，而不是 Settings；`0.2.1-rc.3` 没有自动生成 Host Config 表单的界面。
 - 首版没有可选的客户端状态卡片。
 - 增量身份变化时会重新评估所有来源的出链（保证新增同名文件导致的歧义变化正确），而不是只重算 `dirtyLinkSources`；结果仍只广播真实变化。

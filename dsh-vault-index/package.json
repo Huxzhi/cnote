@@ -1,6 +1,6 @@
 {
   "name": "dsh-vault-index",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Read-only Vault index service for DeepSeek Harness: file metadata, tags, wiki/Markdown links and backlinks",
   "type": "module",
   "main": "lib/index.js",
@@ -10,11 +10,17 @@
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
+    "client.js",
     "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
     "README.md"
   ],
   "keywords": [
@@ -28,6 +34,11 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-plugin-manager"]
     }
   },
   "engines": {
