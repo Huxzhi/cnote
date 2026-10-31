@@ -23,6 +23,10 @@ export type VaultIndexErrorCode =
   | 'VAULT_STORAGE_FAILED'
   | 'VAULT_STORAGE_DEGRADED'
   | 'VAULT_CURSOR_STALE'
+  | 'VAULT_PATH_BLOCKED'
+  | 'VAULT_NOT_READY'
+  | 'VAULT_ALREADY_EXISTS'
+  | 'VAULT_VERSION_CONFLICT'
   | 'VAULT_DISPOSED'
 
 /** Non-fatal error attached to one file record. */
@@ -97,6 +101,9 @@ export function fsErrorCode(error: unknown): VaultIndexErrorCode {
         return 'VAULT_PERMISSION_DENIED'
       case 'FS_TOO_LARGE':
         return 'VAULT_LIMIT_EXCEEDED'
+      case 'FS_STALE_VERSION':
+      case 'FS_NOT_OBSERVED':
+        return 'VAULT_VERSION_CONFLICT'
       case 'FS_ABORTED':
         return 'VAULT_SCAN_ABORTED'
       case 'FS_NOT_TEXT':

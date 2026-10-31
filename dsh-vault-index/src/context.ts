@@ -23,8 +23,12 @@ export interface VaultHostContext {
   logger(name?: string): VaultHostLogger
   on(name: string, listener: (...args: any[]) => void): () => boolean
   effect(
-    execute: () => () => void | Promise<void>,
+    execute: () =>
+      | (() => void | Promise<void>)
+      | Iterable<() => void | Promise<void>>,
     label?: string,
   ): unknown
   emit(name: string, ...args: any[]): void
+  get(name: string): any
+  inject(deps: string[], callback: (ctx: VaultHostContext) => unknown): unknown
 }

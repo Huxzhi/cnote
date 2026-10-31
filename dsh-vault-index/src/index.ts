@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-storage-domain'
 import { Config as ConfigSchema } from './config.ts'
 import type { Config as VaultIndexConfig } from './config.ts'
 import type { VaultHostContext } from './context.ts'
+import { registerVaultRoutes } from './routes.ts'
 import { VaultIndexServiceImpl } from './service.ts'
 
 export { ConfigSchema as Config }
@@ -29,6 +30,7 @@ export const inject = ['fs', 'storageDomain']
 export function apply(ctx: VaultHostContext, config: VaultIndexConfig): void {
   // The service registers itself as `ctx.vaultIndex` in its constructor.
   const service = new VaultIndexServiceImpl(ctx, config)
+  registerVaultRoutes(ctx, service)
 
   ctx.on('loader/volatile-update', () => {
     service.onConfigUpdate()

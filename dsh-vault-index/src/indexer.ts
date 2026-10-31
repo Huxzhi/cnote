@@ -40,8 +40,11 @@ import {
   normalizeVaultPath,
 } from './paths.ts'
 import {
+  compileExclude,
+  isExcludedPath,
   scanSubtree,
   scanVault,
+  type Matcher,
   type ScanDirectory,
   type ScanFileEntry,
   type ScanResult,
@@ -113,6 +116,7 @@ export class VaultIndexer {
   private readonly dirtyWrites = new Set<string>()
   private readonly dirtyDeletes = new Set<string>()
   private readonly directoryTargets = new Map<string, FsTarget>()
+  private blockedMatchers: Matcher[]
   private linkIndex: LinkIndex
   private revision: number
   private queue: Promise<void> = Promise.resolve()
@@ -129,6 +133,7 @@ export class VaultIndexer {
     this.signal = options.signal
     this.hooks = options.hooks
     this.logger = options.logger
+    this.blockedMatchers = compileExclude(options.config.blockedPaths)
     this.revision = options.store.revision
     for (const record of options.store.records) {
       this.files.set(record.path, record)
@@ -174,6 +179,7 @@ export class VaultIndexer {
   /** Apply non-identity options (limits, excludes) for subsequent work. */
   updateConfig(config: VaultConfigSnapshot): void {
     this.config = config
+    this.blockedMatchers = compileExclude(config.blockedPaths)
   }
 
   records(): IterableIterator<VaultFileRecord> {
@@ -234,6 +240,13 @@ export class VaultIndexer {
             raw,
           )
         }
+        if (isExcludedPath(vaultPath, this.blockedMatchers)) {
+          throw new VaultIndexError(
+            'VAULT_PATH_BLOCKED',
+            `路径已被屏蔽：${vaultPath}`,
+            vaultPath,
+          )
+        }
         const absolute = path.join(this.rootPath, ...vaultPath.split('/'))
         const target = await this.fs.resolve(absolute, { signal: this.signal })
         if (!this.fs.contains(this.rootTarget, target)) {
@@ -284,6 +297,7 @@ export class VaultIndexer {
   refreshDirectory(directory: string, cause: BatchCause): Promise<void> {
     return this.enqueue(async () => {
       this.assertUsable()
+      if (isExcludedPath(directory, this.blockedMatchers)) return
       this.hooks.onPhase('updating')
       const absolute = path.join(this.rootPath, ...directory.split('/'))
       const target = await this.fs.resolve(absolute, { signal: this.signal })
@@ -664,6 +678,7 @@ export class VaultIndexer {
   private scanOptions() {
     return {
       exclude: this.config.exclude,
+      blocked: this.config.blockedPaths,
       maxFiles: this.config.maxFiles,
     }
   }

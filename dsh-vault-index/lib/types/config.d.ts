@@ -12,6 +12,7 @@ export type WatchMode = 'auto' | 'directories' | 'poll' | 'off';
 export interface Config {
     vaultPath: Volatile<string>;
     exclude: Volatile<string[]>;
+    blockedPaths: Volatile<string[]>;
     watchMode: Volatile<WatchMode>;
     debounceMs: Volatile<number>;
     pollIntervalMs: Volatile<number>;
@@ -21,9 +22,11 @@ export interface Config {
     parseImageDimensions: Volatile<boolean>;
 }
 export declare const DEFAULT_EXCLUDE: string[];
+export declare const DEFAULT_BLOCKED: string[];
 export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     vaultPath: z<string, string, "volatile-defined">;
     exclude: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
+    blockedPaths: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     watchMode: z<"auto" | "directories" | "poll" | "off", "auto" | "directories" | "poll" | "off", "volatile-defined">;
     debounceMs: z<number, number, "volatile-defined">;
     pollIntervalMs: z<number, number, "volatile-defined">;
@@ -34,6 +37,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
 }>>, Schemastery.ObjectT<NoInfer<{
     vaultPath: z<string, string, "volatile-defined">;
     exclude: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
+    blockedPaths: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     watchMode: z<"auto" | "directories" | "poll" | "off", "auto" | "directories" | "poll" | "off", "volatile-defined">;
     debounceMs: z<number, number, "volatile-defined">;
     pollIntervalMs: z<number, number, "volatile-defined">;
@@ -49,6 +53,7 @@ export interface VaultConfigSnapshot {
     /** Set when the configured path is syntactically unusable. */
     pathError: string | null;
     exclude: readonly string[];
+    blockedPaths: readonly string[];
     watchMode: WatchMode;
     debounceMs: number;
     pollIntervalMs: number;

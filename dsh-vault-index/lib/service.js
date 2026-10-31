@@ -5,12 +5,16 @@
  * parsing, persistence and link resolution live in {@link VaultIndexer}.
  * @module dsh-vault-index/service
  */
+import { createHash } from 'node:crypto';
+import path from 'node:path';
 import { Service } from '@deepseek-ai/cordis';
 import { readConfig } from "./config.js";
 import { VaultIndexError, describeCause, freezeErrorInfo, fsErrorCode, toErrorInfo, } from "./errors.js";
 import { summarizeRecord, VaultIndexer } from "./indexer.js";
+import { mimeForPath } from "./parser/files.js";
+import { parseMarkdown } from "./parser/markdown.js";
 import { normalizeVaultPath } from "./paths.js";
-import { scanVault } from "./scanner.js";
+import { compileExclude, isExcludedPath, scanVault, } from "./scanner.js";
 import { StatusTracker } from "./status.js";
 import { openVaultStore } from "./store.js";
 import { VaultWatcher } from "./watcher.js";
@@ -28,6 +32,8 @@ export class VaultIndexServiceImpl extends Service {
     watcherEpoch = 0;
     abort = null;
     activePath = null;
+    activeTarget = null;
+    blockedMatchers = [];
     lastDirectories = [];
     watchFallback = false;
     waiters = [];
@@ -44,6 +50,7 @@ export class VaultIndexServiceImpl extends Service {
         this.config = config;
         this.fs = ctx.fs;
         this.configSnapshot = readConfig(config);
+        this.blockedMatchers = compileExclude(this.configSnapshot.blockedPaths);
         this.logger = {
             warn: (message) => ctx.logger('vault-index').warn(message),
         };
@@ -189,6 +196,94 @@ export class VaultIndexServiceImpl extends Service {
         const record = this.readyRecord(path);
         return record ? freezeMetadata(record.metadata) : null;
     }
+    async readFile(filePath) {
+        const { normalized, target, info } = await this.resolveFileTarget(filePath);
+        if (!info || info.type !== 'file') {
+            throw new VaultIndexError('VAULT_NOT_FOUND', `文件不存在：${normalized}`, normalized);
+        }
+        const maxBytes = this.configSnapshot.maxNoteBytes;
+        if (info.size !== undefined && info.size > maxBytes) {
+            throw new VaultIndexError('VAULT_LIMIT_EXCEEDED', `文件超过 ${maxBytes} 字节上限`, normalized);
+        }
+        let content;
+        try {
+            content = await this.fs.readText(target, this.abort?.signal);
+        }
+        catch (error) {
+            throw fileOperationError(error, normalized, 'VAULT_UNSUPPORTED_FILE');
+        }
+        const record = this.indexer?.getRecord(normalized);
+        const metadata = record
+            ? freezeMetadata(record.metadata)
+            : this.metadataForContent(normalized, content);
+        const links = this.indexer?.links;
+        return Object.freeze({
+            path: normalized,
+            version: String(info.version),
+            size: info.size ?? Buffer.byteLength(content, 'utf8'),
+            contentHash: sha256(content),
+            content,
+            metadata,
+            outgoing: Object.freeze((links?.getOutgoing(normalized) ?? []).map((link) => Object.freeze({ ...link }))),
+            backlinks: freezeBacklinks(links?.getBacklinks(normalized) ?? []),
+        });
+    }
+    async writeFile(filePath, content, options = {}) {
+        if (typeof content !== 'string') {
+            throw new VaultIndexError('VAULT_IO_ERROR', '写入内容必须是字符串');
+        }
+        const maxBytes = this.configSnapshot.maxNoteBytes;
+        const size = Buffer.byteLength(content, 'utf8');
+        if (size > maxBytes) {
+            throw new VaultIndexError('VAULT_LIMIT_EXCEEDED', `写入内容超过 ${maxBytes} 字节上限`);
+        }
+        const { normalized, target, info } = await this.resolveFileTarget(filePath);
+        if (info && info.type !== 'file') {
+            throw new VaultIndexError('VAULT_UNSUPPORTED_FILE', `目标不是普通文件：${normalized}`, normalized);
+        }
+        if (info && options.create) {
+            throw new VaultIndexError('VAULT_ALREADY_EXISTS', `文件已存在：${normalized}`, normalized);
+        }
+        if (info) {
+            if (options.expectedVersion === undefined) {
+                throw new VaultIndexError('VAULT_VERSION_CONFLICT', '覆盖已有文件需要 expectedVersion', normalized);
+            }
+            if (String(info.version) !== options.expectedVersion) {
+                throw new VaultIndexError('VAULT_VERSION_CONFLICT', '文件在读取后已被修改，请重新加载', normalized);
+            }
+        }
+        else if (!options.create) {
+            throw new VaultIndexError('VAULT_NOT_FOUND', `文件不存在：${normalized}`, normalized);
+        }
+        let outcome;
+        try {
+            outcome = await this.fs.writeText(target, content, info
+                ? { kind: 'replaceIfVersion', version: info.version }
+                : { kind: 'createIfAbsent' }, this.abort?.signal);
+        }
+        catch (error) {
+            throw fileOperationError(error, normalized, 'VAULT_IO_ERROR');
+        }
+        let indexed = false;
+        let warning;
+        try {
+            await this.indexer?.refreshPaths([normalized], 'manual');
+            indexed = !!this.indexer?.getRecord(normalized);
+        }
+        catch (error) {
+            warning = describeCause(error);
+            this.logger.warn(`write committed but index refresh failed for ${normalized}: ${warning}`);
+        }
+        return Object.freeze({
+            path: normalized,
+            version: String(outcome.version),
+            size,
+            contentHash: sha256(content),
+            created: outcome.operation === 'create',
+            indexed,
+            ...(warning === undefined ? {} : { warning }),
+        });
+    }
     getOutgoingLinks(path) {
         const indexer = this.readyIndexer();
         const record = this.readyRecord(path);
@@ -205,14 +300,14 @@ export class VaultIndexServiceImpl extends Service {
             return Object.freeze([]);
         return freezeBacklinks(indexer.links.getBacklinks(record.path));
     }
-    resolveLink(target, from) {
+    resolveLink(target, from, kind = 'wiki') {
         const indexer = this.readyIndexer();
         if (!indexer)
             return { kind: 'missing' };
         const source = from === undefined ? undefined : normalizeVaultPath(from);
         if (source === null)
             return { kind: 'missing' };
-        return indexer.links.resolve(target, source ?? undefined);
+        return indexer.links.resolve(target, source ?? undefined, kind);
     }
     getTags() {
         const indexer = this.readyIndexer();
@@ -247,6 +342,8 @@ export class VaultIndexServiceImpl extends Service {
         }
         this.rejectWaiters(new VaultIndexError('VAULT_DISPOSED', 'Vault 索引已卸载'));
         await this.releaseGeneration();
+        this.activePath = null;
+        this.activeTarget = null;
         this.syncStatus({
             phase: 'disposed',
             ready: false,
@@ -261,6 +358,7 @@ export class VaultIndexServiceImpl extends Service {
         const snapshot = readConfig(this.config);
         const previous = this.configSnapshot;
         this.configSnapshot = snapshot;
+        this.blockedMatchers = compileExclude(snapshot.blockedPaths);
         this.configEpoch++;
         if (snapshot.pathError) {
             this.applyConfigError(new VaultIndexError('VAULT_PATH_INVALID', snapshot.pathError), snapshot);
@@ -289,7 +387,8 @@ export class VaultIndexServiceImpl extends Service {
         const indexer = this.indexer;
         if (indexer) {
             indexer.updateConfig(snapshot);
-            if (!sameStrings(previous.exclude, snapshot.exclude)) {
+            if (!sameStrings(previous.exclude, snapshot.exclude) ||
+                !sameStrings(previous.blockedPaths, snapshot.blockedPaths)) {
                 void indexer.refreshAll('config').catch((error) => {
                     this.reportRuntimeError(error);
                 });
@@ -321,6 +420,7 @@ export class VaultIndexServiceImpl extends Service {
         });
         this.rejectWaiters(new VaultIndexError('VAULT_NOT_CONFIGURED', 'Vault 路径已清空'));
         this.activePath = null;
+        this.activeTarget = null;
         this.lastDirectories = [];
         this.abort?.abort();
         await this.releaseGeneration();
@@ -348,6 +448,8 @@ export class VaultIndexServiceImpl extends Service {
         this.fatalError = null;
         this.watchFallback = false;
         this.activePath = validated.path;
+        this.activeTarget = validated.target;
+        this.blockedMatchers = compileExclude(snapshot.blockedPaths);
         this.syncStatus({
             generation,
             revision: 0,
@@ -467,6 +569,7 @@ export class VaultIndexServiceImpl extends Service {
             this.syncStatus({ phase: 'scanning', settled: false });
             const result = await scanVault(this.fs, validated.target, {
                 exclude: snapshot.exclude,
+                blocked: snapshot.blockedPaths,
                 maxFiles: snapshot.maxFiles,
             }, abort.signal);
             if (generation !== this.generation || this.disposed)
@@ -675,6 +778,55 @@ export class VaultIndexServiceImpl extends Service {
     readyIndexer() {
         return this.status.ready ? this.indexer : null;
     }
+    async resolveFileTarget(filePath) {
+        if (this.disposed) {
+            throw new VaultIndexError('VAULT_DISPOSED', 'Vault 索引已卸载');
+        }
+        if (!this.status.ready ||
+            !this.indexer ||
+            this.activePath === null ||
+            this.activeTarget === null) {
+            throw new VaultIndexError('VAULT_NOT_READY', 'Vault 索引尚未就绪');
+        }
+        const normalized = normalizeVaultPath(filePath);
+        if (normalized === null || normalized === '') {
+            throw new VaultIndexError('VAULT_PATH_INVALID', `无效的 Vault 相对路径：${filePath}`, filePath);
+        }
+        if (isExcludedPath(normalized, this.blockedMatchers)) {
+            throw new VaultIndexError('VAULT_PATH_BLOCKED', `路径已被屏蔽：${normalized}`, normalized);
+        }
+        const absolute = path.join(this.activePath, ...normalized.split('/'));
+        const target = await this.fs.resolve(absolute, {
+            signal: this.abort?.signal,
+        });
+        if (!this.fs.contains(this.activeTarget, target)) {
+            throw new VaultIndexError('VAULT_PATH_INVALID', `路径不在 Vault 内：${normalized}`, normalized);
+        }
+        const info = await this.fs.stat(target, this.abort?.signal);
+        return { normalized, target, info };
+    }
+    metadataForContent(filePath, content) {
+        const name = filePath.slice(filePath.lastIndexOf('/') + 1);
+        if (filePath.toLowerCase().endsWith('.md') || filePath.toLowerCase().endsWith('.markdown')) {
+            const note = parseMarkdown(content, filePath);
+            return freezeMetadata({
+                title: note.title,
+                aliases: note.aliases,
+                tags: note.tags,
+                frontmatter: note.frontmatter,
+                headings: note.headings,
+                attachment: null,
+            });
+        }
+        return freezeMetadata({
+            title: name,
+            aliases: [],
+            tags: [],
+            frontmatter: {},
+            headings: [],
+            attachment: { mime: mimeForPath(filePath) },
+        });
+    }
     readyRecord(path) {
         const indexer = this.readyIndexer();
         if (!indexer)
@@ -824,6 +976,13 @@ function pathError(error, vaultPath) {
         default:
             return new VaultIndexError('VAULT_IO_ERROR', `无法读取 Vault：${describeCause(error)}`, undefined, { cause: error });
     }
+}
+function sha256(text) {
+    return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+function fileOperationError(error, filePath, fallback) {
+    const code = fsErrorCode(error);
+    return new VaultIndexError(code === 'VAULT_IO_ERROR' ? fallback : code, describeCause(error), filePath, { cause: error });
 }
 function sameFsPath(a, b) {
     return process.platform === 'win32'

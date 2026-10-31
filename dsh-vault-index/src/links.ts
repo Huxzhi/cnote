@@ -189,12 +189,16 @@ export class LinkIndex {
     return count
   }
 
-  resolve(target: string, from?: string): LinkResolution {
+  resolve(
+    target: string,
+    from?: string,
+    kind: 'wiki' | 'markdown' | 'embed' = 'wiki',
+  ): LinkResolution {
     const anchorIndex = target.indexOf('#')
     const raw = anchorIndex < 0 ? target : target.slice(0, anchorIndex)
     const anchor =
       anchorIndex < 0 ? null : target.slice(anchorIndex + 1).trim() || null
-    const resolution = this.resolveTarget(raw, from, 'wiki')
+    const resolution = this.resolveTarget(raw, from, kind)
     if (resolution.kind !== 'resolved') return resolution
     return { ...resolution, anchor }
   }

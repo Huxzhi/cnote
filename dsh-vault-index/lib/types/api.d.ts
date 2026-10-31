@@ -113,6 +113,34 @@ export interface VaultFileSnapshot extends VaultFileSummary {
     metadata: VaultMetadata;
     outgoing: readonly VaultLink[];
 }
+/** Full text content plus the indexed context of one file. */
+export interface VaultFileContent {
+    path: string;
+    /** Opaque version token to send back with a write. */
+    version: string;
+    size: number;
+    contentHash: string;
+    content: string;
+    metadata: VaultMetadata;
+    outgoing: readonly VaultLink[];
+    backlinks: readonly VaultBacklink[];
+}
+export interface VaultWriteOptions {
+    /** Required for an existing file; comes from `readFile().version`. */
+    expectedVersion?: string;
+    /** Allow creating a new file and reject an existing one. */
+    create?: boolean;
+}
+export interface VaultWriteResult {
+    path: string;
+    version: string;
+    size: number;
+    contentHash: string;
+    created: boolean;
+    /** Whether the write was immediately reflected in the index. */
+    indexed: boolean;
+    warning?: string;
+}
 export type VaultIndexPhase = 'unconfigured' | 'opening' | 'scanning' | 'resolving' | 'ready' | 'updating' | 'error' | 'disposed';
 export interface VaultIndexStatus {
     apiVersion: 1;
@@ -152,9 +180,16 @@ export interface VaultIndexService {
     listFiles(query?: VaultQuery): VaultFilePage;
     getFile(path: string): VaultFileSnapshot | null;
     getMetadata(path: string): VaultMetadata | null;
+    /** Read text content and context. Blocked paths are refused. */
+    readFile(path: string): Promise<VaultFileContent>;
+    /**
+     * Write text through `ctx.fs`. Existing files require `expectedVersion`;
+     * creating a new file requires `create: true`.
+     */
+    writeFile(path: string, content: string, options?: VaultWriteOptions): Promise<VaultWriteResult>;
     getOutgoingLinks(path: string): readonly VaultLink[];
     getBacklinks(path: string): readonly VaultBacklink[];
-    resolveLink(target: string, from?: string): LinkResolution;
+    resolveLink(target: string, from?: string, kind?: LinkKind): LinkResolution;
     getTags(): readonly string[];
     findByTag(tag: string, query?: Omit<VaultQuery, 'tag'>): VaultFilePage;
     /**

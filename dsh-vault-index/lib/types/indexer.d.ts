@@ -64,6 +64,7 @@ export declare class VaultIndexer {
     private readonly dirtyWrites;
     private readonly dirtyDeletes;
     private readonly directoryTargets;
+    private blockedMatchers;
     private linkIndex;
     private revision;
     private queue;

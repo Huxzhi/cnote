@@ -10,10 +10,11 @@ function volatile<T>(value: T) {
   return { get: () => value }
 }
 
-function makeConfig(vaultPath: string): Config {
+function makeConfig(vaultPath: string, blockedPaths: string[] = []): Config {
   return {
     vaultPath: volatile(vaultPath),
     exclude: volatile([]),
+    blockedPaths: volatile(blockedPaths),
     watchMode: volatile('off'),
     debounceMs: volatile(300),
     pollIntervalMs: volatile(5000),
@@ -59,11 +60,18 @@ class FakeFacility {
   }
 }
 
-function createService(fs: FakeFs, vaultPath: string) {
+function createService(
+  fs: FakeFs,
+  vaultPath: string,
+  blockedPaths: string[] = [],
+) {
   const ctx = new Context()
   ctx.provide('fs', fs.asFileSystem())
   ctx.provide('storageDomain', new FakeFacility() as unknown as DomainFacility)
-  const service = new VaultIndexServiceImpl(ctx as never, makeConfig(vaultPath))
+  const service = new VaultIndexServiceImpl(
+    ctx as never,
+    makeConfig(vaultPath, blockedPaths),
+  )
   return { ctx, service }
 }
 
@@ -196,6 +204,87 @@ test('keeps serving the old index when a new path is invalid', async () => {
   assert.equal(service.status.configuredPath, 'C:\\missing-vault')
   assert.equal(service.status.configError?.code, 'VAULT_NOT_FOUND')
   assert.equal(service.listFiles().total, 1)
+  await service.dispose()
+})
+
+test('reads text with metadata, links and a version token', async () => {
+  const fs = new FakeFs()
+  fs.add('A.md', '# Alpha\n\n#tag\n[[B]]')
+  fs.add('B.md', '# Beta')
+  const { service } = createService(fs, fs.root)
+  await service.start()
+  await service.whenReady()
+
+  const content = await service.readFile('A.md')
+  assert.equal(content.content, '# Alpha\n\n#tag\n[[B]]')
+  assert.equal(content.version, 'v1')
+  assert.deepEqual(content.metadata.tags, ['tag'])
+  assert.equal(content.outgoing[0]?.targetPath, 'B.md')
+  assert.equal(content.backlinks.length, 0)
+  assert.equal(content.contentHash.length, 64)
+
+  await service.dispose()
+})
+
+test('writes with a version guard and refreshes the index', async () => {
+  const fs = new FakeFs()
+  fs.add('A.md', '# Alpha')
+  const { service } = createService(fs, fs.root)
+  await service.start()
+  await service.whenReady()
+  const before = await service.readFile('A.md')
+
+  const result = await service.writeFile('A.md', '# Alpha\n\n#new', {
+    expectedVersion: before.version,
+  })
+  assert.equal(result.indexed, true)
+  assert.equal(result.created, false)
+  assert.deepEqual(service.getMetadata('A.md')?.tags, ['new'])
+  assert.equal(service.status.revision, 2)
+
+  await assert.rejects(
+    service.writeFile('A.md', '# stale', { expectedVersion: 'v1' }),
+    /已被修改/,
+  )
+  await assert.rejects(
+    service.writeFile('A.md', '# no version'),
+    /expectedVersion/,
+  )
+  await service.dispose()
+})
+
+test('creates a new file and refuses to overwrite it as a create', async () => {
+  const fs = new FakeFs()
+  const { service } = createService(fs, fs.root)
+  await service.start()
+  await service.whenReady()
+
+  const created = await service.writeFile('New.md', '# New', { create: true })
+  assert.equal(created.created, true)
+  assert.equal(created.indexed, true)
+  assert.equal(service.listFiles().total, 1)
+
+  await assert.rejects(
+    service.writeFile('New.md', '# Again', { create: true }),
+    /已存在/,
+  )
+  await service.dispose()
+})
+
+test('blocks configured paths from index, read and write', async () => {
+  const fs = new FakeFs()
+  fs.add('Visible.md', '# Visible')
+  fs.add('secret/Hidden.md', '# Hidden')
+  const { service } = createService(fs, fs.root, ['secret'])
+  await service.start()
+  await service.whenReady()
+
+  assert.equal(service.listFiles().total, 1)
+  await assert.rejects(service.readFile('secret/Hidden.md'), /已被屏蔽/)
+  await assert.rejects(
+    service.writeFile('secret/Hidden.md', '# Edited', { expectedVersion: 'v1' }),
+    /已被屏蔽/,
+  )
   await service.dispose()
 })
 

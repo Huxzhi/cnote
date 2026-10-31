@@ -35,7 +35,7 @@ export declare class LinkIndex {
     allRecords(): IterableIterator<VaultFileRecord>;
     get linkCount(): number;
     get unresolvedLinkCount(): number;
-    resolve(target: string, from?: string): LinkResolution;
+    resolve(target: string, from?: string, kind?: 'wiki' | 'markdown' | 'embed'): LinkResolution;
     private computeOutgoing;
     private resolveTarget;
     private resolvePath;

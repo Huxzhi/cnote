@@ -35,12 +35,14 @@ export interface ScanResult {
 
 export interface ScanOptions {
   exclude: readonly string[]
+  /** Paths that are invisible to both the index and the file API. */
+  blocked?: readonly string[]
   maxFiles: number
   /** Parallel `listDir` calls; scanner-owned default keeps Host load bounded. */
   concurrency?: number
 }
 
-type Matcher = (value: string) => boolean
+export type Matcher = (value: string) => boolean
 
 export function compileExclude(patterns: readonly string[]): Matcher[] {
   return patterns.map((pattern) => picomatch(pattern, { dot: true }))
@@ -84,6 +86,7 @@ export async function scanSubtree(
   signal: AbortSignal,
 ): Promise<ScanResult> {
   const matchers = compileExclude(options.exclude)
+  const blocked = compileExclude(options.blocked ?? [])
   const concurrency = Math.max(1, Math.min(8, options.concurrency ?? 6))
   const files: ScanFileEntry[] = []
   const directories: ScanDirectory[] = [{ path: basePath, target: root }]
@@ -128,6 +131,7 @@ export async function scanSubtree(
         const childPath = listing.directory.path
           ? `${listing.directory.path}/${child.name}`
           : child.name
+        if (isExcludedPath(childPath, blocked)) continue
         if (isExcludedPath(childPath, matchers)) continue
         if (!fs.contains(root, child.target)) continue
 

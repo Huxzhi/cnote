@@ -23,11 +23,13 @@ export interface ScanResult {
 }
 export interface ScanOptions {
     exclude: readonly string[];
+    /** Paths that are invisible to both the index and the file API. */
+    blocked?: readonly string[];
     maxFiles: number;
     /** Parallel `listDir` calls; scanner-owned default keeps Host load bounded. */
     concurrency?: number;
 }
-type Matcher = (value: string) => boolean;
+export type Matcher = (value: string) => boolean;
 export declare function compileExclude(patterns: readonly string[]): Matcher[];
 /**
  * Match exclude patterns by path segment, so `.git` excludes the directory at
@@ -38,4 +40,3 @@ export declare function isExcludedPath(relativePath: string, matchers: readonly 
 export declare function scanVault(fs: FileSystem, root: FsTarget, options: ScanOptions, signal: AbortSignal): Promise<ScanResult>;
 /** Scan a Vault subdirectory; returned paths are prefixed with `basePath`. */
 export declare function scanSubtree(fs: FileSystem, root: FsTarget, basePath: string, options: ScanOptions, signal: AbortSignal): Promise<ScanResult>;
-export {};

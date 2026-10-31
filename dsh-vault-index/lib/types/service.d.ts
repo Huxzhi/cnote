@@ -6,7 +6,7 @@
  * @module dsh-vault-index/service
  */
 import { Service } from '@deepseek-ai/cordis';
-import type { LinkResolution, VaultBacklink, VaultFilePage, VaultFileSnapshot, VaultIndexService, VaultIndexStatus, VaultLink, VaultMetadata, VaultQuery } from './api.js';
+import type { LinkKind, LinkResolution, VaultBacklink, VaultFileContent, VaultFilePage, VaultFileSnapshot, VaultIndexService, VaultIndexStatus, VaultLink, VaultMetadata, VaultQuery, VaultWriteOptions, VaultWriteResult } from './api.js';
 import type { Config } from './config.js';
 import type { VaultHostContext } from './context.js';
 export declare class VaultIndexServiceImpl extends Service implements VaultIndexService {
@@ -22,6 +22,8 @@ export declare class VaultIndexServiceImpl extends Service implements VaultIndex
     private watcherEpoch;
     private abort;
     private activePath;
+    private activeTarget;
+    private blockedMatchers;
     private lastDirectories;
     private watchFallback;
     private waiters;
@@ -42,9 +44,11 @@ export declare class VaultIndexServiceImpl extends Service implements VaultIndex
     listFiles(query?: VaultQuery): VaultFilePage;
     getFile(path: string): VaultFileSnapshot | null;
     getMetadata(path: string): VaultMetadata | null;
+    readFile(filePath: string): Promise<VaultFileContent>;
+    writeFile(filePath: string, content: string, options?: VaultWriteOptions): Promise<VaultWriteResult>;
     getOutgoingLinks(path: string): readonly VaultLink[];
     getBacklinks(path: string): readonly VaultBacklink[];
-    resolveLink(target: string, from?: string): LinkResolution;
+    resolveLink(target: string, from?: string, kind?: LinkKind): LinkResolution;
     getTags(): readonly string[];
     findByTag(tag: string, query?: Omit<VaultQuery, 'tag'>): VaultFilePage;
     refresh(paths?: readonly string[]): Promise<void>;
@@ -64,6 +68,8 @@ export declare class VaultIndexServiceImpl extends Service implements VaultIndex
     private syncStatus;
     private revision;
     private readyIndexer;
+    private resolveFileTarget;
+    private metadataForContent;
     private readyRecord;
     private resolveWaiters;
     private rejectWaiters;

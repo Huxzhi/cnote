@@ -1,7 +1,7 @@
 {
   "name": "dsh-vault-index",
-  "version": "0.1.1",
-  "description": "Read-only Vault index service for DeepSeek Harness: file metadata, tags, wiki/Markdown links and backlinks",
+  "version": "0.2.0",
+  "description": "Vault index service for DeepSeek Harness: metadata, tags, wiki/Markdown links, backlinks and version-guarded text IO",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",

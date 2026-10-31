@@ -11,6 +11,7 @@ function config(maxNoteBytes = 1024 * 1024): VaultConfigSnapshot {
     vaultPath: 'C:\\vault',
     pathError: null,
     exclude: [],
+    blockedPaths: [],
     watchMode: 'off',
     debounceMs: 300,
     pollIntervalMs: 5000,

@@ -17,6 +17,7 @@ export type WatchMode = 'auto' | 'directories' | 'poll' | 'off'
 export interface Config {
   vaultPath: Volatile<string>
   exclude: Volatile<string[]>
+  blockedPaths: Volatile<string[]>
   watchMode: Volatile<WatchMode>
   debounceMs: Volatile<number>
   pollIntervalMs: Volatile<number>
@@ -33,6 +34,14 @@ export const DEFAULT_EXCLUDE = [
   '.trash',
 ]
 
+export const DEFAULT_BLOCKED = [
+  '.git',
+  '.obsidian',
+  'node_modules',
+  '.trash',
+  '.dsh',
+]
+
 export const Config = z.object({
   vaultPath: z
     .string()
@@ -42,7 +51,12 @@ export const Config = z.object({
   exclude: z
     .array(z.string())
     .default([...DEFAULT_EXCLUDE])
-    .description('按路径段匹配的排除规则；支持 * 和 ?')
+    .description('不进入索引的路径规则；支持 * 和 ?')
+    .volatile(),
+  blockedPaths: z
+    .array(z.string())
+    .default([...DEFAULT_BLOCKED])
+    .description('屏蔽读写的路径规则；命中后索引、读取和写入都拒绝')
     .volatile(),
   watchMode: z
     .union(['auto', 'directories', 'poll', 'off'])
@@ -98,6 +112,7 @@ export interface VaultConfigSnapshot {
   /** Set when the configured path is syntactically unusable. */
   pathError: string | null
   exclude: readonly string[]
+  blockedPaths: readonly string[]
   watchMode: WatchMode
   debounceMs: number
   pollIntervalMs: number
@@ -114,6 +129,9 @@ export function readConfig(config: Config): VaultConfigSnapshot {
     vaultPath: resolved.path,
     pathError: resolved.error,
     exclude: Object.freeze(sanitizeExclude(config.exclude?.get() ?? [])),
+    blockedPaths: Object.freeze(
+      sanitizeExclude(config.blockedPaths?.get() ?? []),
+    ),
     watchMode: normalizeWatchMode(config.watchMode?.get()),
     debounceMs: clamp(config.debounceMs?.get(), 100, 5000, 300),
     pollIntervalMs: clamp(

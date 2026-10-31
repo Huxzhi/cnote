@@ -18,12 +18,14 @@ window.__ModuleLoader__.load({
 
     const zh = {
       title: 'Vault 索引',
-      intro: '只读扫描 Vault，建立文件、标签与双链索引，供其他 DSH 插件查询。',
+      intro: '扫描并索引 Vault，提供只读查询和受版本保护的文本读写；屏蔽路径不会出现在索引或文件 API 中。',
       vaultPath: 'Vault 根目录',
-      vaultPathHint: '填写绝对路径；留空表示未配置。插件不会写入该目录。',
+      vaultPathHint: '填写绝对路径；留空表示未配置。',
       browse: '浏览…',
-      exclude: '排除路径',
+      exclude: '排除索引路径',
       excludeHint: '按路径段匹配，逗号分隔；支持 * 和 ?。',
+      blockedPaths: '屏蔽路径',
+      blockedPathsHint: '命中后索引、读取和写入都拒绝；逗号分隔，支持 * 和 ?。',
       watchMode: '变更检测',
       watchAuto: '自动',
       watchDirectories: '目录监听',
@@ -51,12 +53,14 @@ window.__ModuleLoader__.load({
 
     const en = {
       title: 'Vault Index',
-      intro: 'Read-only Vault scan for files, tags and backlinks, exposed to other DSH plugins.',
+      intro: 'Scan and index the Vault, then serve queries plus version-guarded text reads and writes. Blocked paths never reach the index or file API.',
       vaultPath: 'Vault root',
-      vaultPathHint: 'Absolute path; leave empty for unconfigured. The plugin never writes there.',
+      vaultPathHint: 'Absolute path; leave empty for unconfigured.',
       browse: 'Browse…',
-      exclude: 'Excluded paths',
+      exclude: 'Index-excluded paths',
       excludeHint: 'Matched by path segment, comma-separated; * and ? are supported.',
+      blockedPaths: 'Blocked paths',
+      blockedPathsHint: 'Index, reads and writes are refused here; comma-separated, * and ? are supported.',
       watchMode: 'Change detection',
       watchAuto: 'Auto',
       watchDirectories: 'Directory watchers',
@@ -154,6 +158,9 @@ window.__ModuleLoader__.load({
       return {
         vaultPath: typeof source.vaultPath === 'string' ? source.vaultPath : '',
         exclude: Array.isArray(source.exclude) ? source.exclude.join(', ') : '',
+        blockedPaths: Array.isArray(source.blockedPaths)
+          ? source.blockedPaths.join(', ')
+          : '',
         watchMode:
           source.watchMode === 'directories' ||
           source.watchMode === 'poll' ||
@@ -211,6 +218,13 @@ window.__ModuleLoader__.load({
       const currentExclude = Array.isArray(source.exclude) ? source.exclude : []
       if (!sameList(exclude, currentExclude)) {
         ops.push({ op: 'set', path: ['exclude'], value: exclude })
+      }
+      const blocked = splitExclude(draft.blockedPaths)
+      const currentBlocked = Array.isArray(source.blockedPaths)
+        ? source.blockedPaths
+        : []
+      if (!sameList(blocked, currentBlocked)) {
+        ops.push({ op: 'set', path: ['blockedPaths'], value: blocked })
       }
       if (draft.watchMode !== source.watchMode) {
         ops.push({ op: 'set', path: ['watchMode'], value: draft.watchMode })
@@ -309,7 +323,14 @@ window.__ModuleLoader__.load({
           const accepted = await form.mutate(ops, snapshot.revision)
           if (accepted) {
             setDirty(false)
-            setDraft(toDraft({ ...(snapshot.value || {}), ...draft, exclude: splitExclude(draft.exclude) }))
+            setDraft(
+              toDraft({
+                ...(snapshot.value || {}),
+                ...draft,
+                exclude: splitExclude(draft.exclude),
+                blockedPaths: splitExclude(draft.blockedPaths),
+              }),
+            )
             setMessage({ kind: 'success', text: t('saved') })
           } else {
             setMessage({ kind: 'error', text: t('saveFailed') })
@@ -393,6 +414,18 @@ window.__ModuleLoader__.load({
             onChange: (event) => change('exclude', event.target.value),
           }),
           t('excludeHint'),
+        ),
+        field(
+          t('blockedPaths'),
+          h('input', {
+            style: styles.input,
+            type: 'text',
+            value: draft.blockedPaths,
+            disabled,
+            spellCheck: false,
+            onChange: (event) => change('blockedPaths', event.target.value),
+          }),
+          t('blockedPathsHint'),
         ),
         field(
           t('watchMode'),

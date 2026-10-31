@@ -15,6 +15,13 @@ export const DEFAULT_EXCLUDE = [
     'node_modules',
     '.trash',
 ];
+export const DEFAULT_BLOCKED = [
+    '.git',
+    '.obsidian',
+    'node_modules',
+    '.trash',
+    '.dsh',
+];
 export const Config = z.object({
     vaultPath: z
         .string()
@@ -24,7 +31,12 @@ export const Config = z.object({
     exclude: z
         .array(z.string())
         .default([...DEFAULT_EXCLUDE])
-        .description('按路径段匹配的排除规则；支持 * 和 ?')
+        .description('不进入索引的路径规则；支持 * 和 ?')
+        .volatile(),
+    blockedPaths: z
+        .array(z.string())
+        .default([...DEFAULT_BLOCKED])
+        .description('屏蔽读写的路径规则；命中后索引、读取和写入都拒绝')
         .volatile(),
     watchMode: z
         .union(['auto', 'directories', 'poll', 'off'])
@@ -79,6 +91,7 @@ export function readConfig(config) {
         vaultPath: resolved.path,
         pathError: resolved.error,
         exclude: Object.freeze(sanitizeExclude(config.exclude?.get() ?? [])),
+        blockedPaths: Object.freeze(sanitizeExclude(config.blockedPaths?.get() ?? [])),
         watchMode: normalizeWatchMode(config.watchMode?.get()),
         debounceMs: clamp(config.debounceMs?.get(), 100, 5000, 300),
         pollIntervalMs: clamp(config.pollIntervalMs?.get(), 1000, 300_000, 5000),

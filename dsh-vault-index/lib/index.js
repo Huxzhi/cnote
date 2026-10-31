@@ -6,6 +6,7 @@
  * @module dsh-vault-index
  */
 import { Config as ConfigSchema } from "./config.js";
+import { registerVaultRoutes } from "./routes.js";
 import { VaultIndexServiceImpl } from "./service.js";
 export { ConfigSchema as Config };
 export * from "./api.js";
@@ -15,6 +16,7 @@ export const inject = ['fs', 'storageDomain'];
 export function apply(ctx, config) {
     // The service registers itself as `ctx.vaultIndex` in its constructor.
     const service = new VaultIndexServiceImpl(ctx, config);
+    registerVaultRoutes(ctx, service);
     ctx.on('loader/volatile-update', () => {
         service.onConfigUpdate();
     });

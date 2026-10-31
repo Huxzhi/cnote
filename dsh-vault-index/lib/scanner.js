@@ -33,6 +33,7 @@ export function scanVault(fs, root, options, signal) {
 /** Scan a Vault subdirectory; returned paths are prefixed with `basePath`. */
 export async function scanSubtree(fs, root, basePath, options, signal) {
     const matchers = compileExclude(options.exclude);
+    const blocked = compileExclude(options.blocked ?? []);
     const concurrency = Math.max(1, Math.min(8, options.concurrency ?? 6));
     const files = [];
     const directories = [{ path: basePath, target: root }];
@@ -73,6 +74,8 @@ export async function scanSubtree(fs, root, basePath, options, signal) {
                 const childPath = listing.directory.path
                     ? `${listing.directory.path}/${child.name}`
                     : child.name;
+                if (isExcludedPath(childPath, blocked))
+                    continue;
                 if (isExcludedPath(childPath, matchers))
                     continue;
                 if (!fs.contains(root, child.target))

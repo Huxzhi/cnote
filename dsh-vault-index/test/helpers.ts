@@ -16,6 +16,7 @@ export class FakeFs {
   readonly root = 'C:\\vault'
   private readonly files = new Map<string, FakeFile>()
   private readonly dirs = new Set<string>([''])
+  private versionCounter = 0
 
   add(path: string, content: string, version = 'v1'): void {
     this.files.set(path, { content, version })
@@ -110,6 +111,40 @@ export class FakeFs {
     return new Uint8Array()
   }
 
+  async writeText(
+    target: FsTarget,
+    content: string,
+    intent?: { kind: 'createIfAbsent' } | { kind: 'replaceIfVersion'; version: string },
+  ): Promise<{
+    operation: 'create' | 'update'
+    version: string
+    before: string | null
+    after: string
+  }> {
+    const path = target.targetKey as unknown as string
+    const previous = this.files.get(path)
+    if (intent?.kind === 'createIfAbsent' && previous) {
+      throw fakeFsError('FS_NOT_OBSERVED')
+    }
+    if (intent?.kind === 'replaceIfVersion') {
+      if (!previous) throw fakeFsError('FS_STALE_VERSION')
+      if (previous.version !== intent.version) {
+        throw fakeFsError('FS_STALE_VERSION')
+      }
+    }
+    if (!previous && intent === undefined) {
+      throw fakeFsError('FS_NOT_FOUND')
+    }
+    const version = `w${++this.versionCounter}`
+    this.files.set(path, { content, version })
+    return {
+      operation: previous ? 'update' : 'create',
+      version: version as never,
+      before: previous?.content ?? null,
+      after: content,
+    }
+  }
+
   asFileSystem(): FileSystem {
     return this as unknown as FileSystem
   }
@@ -158,3 +193,11 @@ export class FakeStore implements VaultStore {
 
   async close(): Promise<void> {}
 }
+
+function fakeFsError(code: string): Error {
+  const error = new Error(code)
+  error.name = 'FsError'
+  ;(error as Error & { code: string }).code = code
+  return error
+}
+

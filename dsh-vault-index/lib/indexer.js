@@ -14,7 +14,7 @@ import { LinkIndex } from "./links.js";
 import { parseAttachment, kindForPath } from "./parser/files.js";
 import { ParsedNoteCache, parseMarkdown, filenameStem, } from "./parser/markdown.js";
 import { extensionOf, fileNameOf, isUnder, normalizeVaultPath, } from "./paths.js";
-import { scanSubtree, scanVault, } from "./scanner.js";
+import { compileExclude, isExcludedPath, scanSubtree, scanVault, } from "./scanner.js";
 import { PARSER_VERSION } from "./constants.js";
 const PARSE_CONCURRENCY = 4;
 const HASH_CACHE_LIMIT = 256;
@@ -33,6 +33,7 @@ export class VaultIndexer {
     dirtyWrites = new Set();
     dirtyDeletes = new Set();
     directoryTargets = new Map();
+    blockedMatchers;
     linkIndex;
     revision;
     queue = Promise.resolve();
@@ -48,6 +49,7 @@ export class VaultIndexer {
         this.signal = options.signal;
         this.hooks = options.hooks;
         this.logger = options.logger;
+        this.blockedMatchers = compileExclude(options.config.blockedPaths);
         this.revision = options.store.revision;
         for (const record of options.store.records) {
             this.files.set(record.path, record);
@@ -89,6 +91,7 @@ export class VaultIndexer {
     /** Apply non-identity options (limits, excludes) for subsequent work. */
     updateConfig(config) {
         this.config = config;
+        this.blockedMatchers = compileExclude(config.blockedPaths);
     }
     records() {
         return this.files.values();
@@ -120,6 +123,9 @@ export class VaultIndexer {
                 const vaultPath = normalizeVaultPath(raw);
                 if (vaultPath === null || vaultPath === '') {
                     throw new VaultIndexError('VAULT_PATH_INVALID', `无效的 Vault 相对路径：${raw}`, raw);
+                }
+                if (isExcludedPath(vaultPath, this.blockedMatchers)) {
+                    throw new VaultIndexError('VAULT_PATH_BLOCKED', `路径已被屏蔽：${vaultPath}`, vaultPath);
                 }
                 const absolute = path.join(this.rootPath, ...vaultPath.split('/'));
                 const target = await this.fs.resolve(absolute, { signal: this.signal });
@@ -155,6 +161,8 @@ export class VaultIndexer {
     refreshDirectory(directory, cause) {
         return this.enqueue(async () => {
             this.assertUsable();
+            if (isExcludedPath(directory, this.blockedMatchers))
+                return;
             this.hooks.onPhase('updating');
             const absolute = path.join(this.rootPath, ...directory.split('/'));
             const target = await this.fs.resolve(absolute, { signal: this.signal });
@@ -483,6 +491,7 @@ export class VaultIndexer {
     scanOptions() {
         return {
             exclude: this.config.exclude,
+            blocked: this.config.blockedPaths,
             maxFiles: this.config.maxFiles,
         };
     }
