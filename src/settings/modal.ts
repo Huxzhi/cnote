@@ -593,7 +593,7 @@ export class SettingsModal extends Modal {
         .onChange(enabled => this.editorSettings.setChineseBracketConversion(enabled)))
     new Setting(this.contentEl_)
       .setName('双等号高亮')
-      .setDesc('将 ==文字== 显示为黄色背景高亮，默认开启。关闭后保留原始标记，不修改文件；编辑与预览立即生效。')
+      .setDesc('默认开启。==文字== 使用默认黄色高亮；在开头加入 🔴 🟠 🟡 🟢 🔵 🟣 可指定颜色，如 ==🔴重点==。关闭后保留原始标记，不修改文件；编辑与预览立即生效。')
       .addToggle(toggle => toggle.setValue(this.editorSettings.isTextHighlightEnabled())
         .onChange(enabled => this.editorSettings.setTextHighlight(enabled)))
     const dateSetting = new Setting(this.contentEl_)
