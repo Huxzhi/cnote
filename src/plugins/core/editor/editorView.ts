@@ -13,6 +13,7 @@ import {
 } from './cm6/embedExtension.ts'
 import { frontmatterField, frontmatterSuggestions } from './cm6/frontmatterField.ts'
 import { hideFrontmatterExtension } from './cm6/hideFrontmatterExtension.ts'
+import { coloredEmphasisExtension } from './cm6/coloredEmphasis.ts'
 import { textHighlightExtension } from './cm6/textHighlight.ts'
 import { pasteLinkTitleExtension } from './cm6/pasteLinkTitle.ts'
 import { chineseBracketsExtension } from './cm6/chineseBrackets.ts'
@@ -253,6 +254,7 @@ export class MarkdownView extends TextFileView {
           editorMarkdownSyntaxExtension,
           hideFrontmatterExtension,
           textHighlightExtension(this.app, true),
+          coloredEmphasisExtension(true),
           syntaxHighlighting(darkHighlightStyle),
           darkTheme,
           createLivePreviewExtension(resolveLink, openLink, {
@@ -318,6 +320,7 @@ export class MarkdownView extends TextFileView {
           [
             editorMarkdownSyntaxExtension,
             textHighlightExtension(this.app, false),
+            coloredEmphasisExtension(false),
             pasteLinkTitleExtension(() => this.app.isPasteLinkTitleEnabled()),
             chineseBracketsExtension(() => this.app.isChineseBracketConversionEnabled()),
             editorKeymap,
