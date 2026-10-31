@@ -611,6 +611,25 @@ window.__ModuleLoader__.load({
           ),
         )
 
+        // Same revisioned form, exposed as a Settings → Plugins tab so the
+        // configuration is reachable even when the Plugins page is not open.
+        const forms = ctx.get ? ctx.get('configForms') : undefined
+        if (forms && typeof forms.get === 'function') {
+          const controller = forms.get('cnote-index')
+          ctx.slots.inject('settings.plugins.tab', () =>
+            ctx.slots.register(
+              {
+                name: 'settings.plugins.tab',
+                id: 'cnote-index',
+                order: 20,
+                label: () => 'cnote-index',
+                locale: NS,
+              },
+              (props) =>
+                h(ControllerPage, { ...props, controller, pickDirectory }),
+            ),
+          )
+        }
       },
     }
   },

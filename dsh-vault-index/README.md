@@ -28,9 +28,9 @@ pnpm --dir dsh-vault-index build
 dsh plugin --profile <profile> add ./dsh-vault-index
 ```
 
-`package.json` 的 `dsh.bundle.patch` 会让 `dsh plugin add` 识别 `cordis.patch.yml`，在 profile 中插入 `cnote-index` 行。安装后重启应用，在侧栏 **Plugins → Installed plugins → cnote-index** 中点击该行的 **Configure**，填写 cnote 库绝对路径。
+`package.json` 的 `dsh.bundle.patch` 会让 `dsh plugin add` 识别 `cordis.patch.yml`，在 profile 中插入 `cnote-index` 行。安装后重启应用，在侧栏 **Plugins → Installed plugins → cnote-index** 中点击该行的 **Configure**，或在 **Settings → Plugins → cnote-index** 标签页中填写 cnote 库绝对路径。
 
-DSH `0.2.1-rc.3` 不会自动把 Host `Config` 生成设置表单；`Settings → Built-in plugins` 只提供只读清单。因此本包提供一个最小客户端半（`client.js`），在 `plugins.row.config` 注册 `cnote-index#cnote-index` 配置页。Host 包只有这一个配置页面，不渲染索引数据；库浏览和编辑属于独立的 **cnote** 客户端包。
+DSH `0.2.1-rc.3` 不会自动把 Host `Config` 生成设置表单；`Settings → Built-in plugins` 只提供只读清单。因此本包提供一个最小客户端半（`client.js`），在 `plugins.row.config` 注册 `cnote-index#cnote-index` 配置页，并在 `settings.plugins.tab` 注册同一表单的标签页。两处读写同一份 revisioned 配置；Host 包只有这一个配置表单，不渲染索引数据；库浏览和编辑属于独立的 **cnote** 客户端包。
 
 构建产物输出到 `lib/`；`client.js` 是无需构建的懒加载客户端模块。`lib/types` 在构建后会把声明中的相对 `.ts` 说明符改写为 `.js`。
 
