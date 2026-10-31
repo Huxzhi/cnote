@@ -358,6 +358,7 @@ export class MarkdownView extends TextFileView {
               (property) =>
                 this.app.metadataCache.initialized ? this.app.metadataCache.getPropertyValues(property) : [],
               () => this.app.metadataCache.initialized ? this.app.metadataCache.getPropertyKeys() : [],
+              () => this.app.isTextHighlightEnabled(),
             ),
             createFileDropExtension(this.app.dragManager, (target) =>
               this.app.metadataCache.resolveLink(target)),

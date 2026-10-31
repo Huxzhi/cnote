@@ -1,3 +1,4 @@
+import { acceptColorCompletion } from './colorCompletion.ts'
 import { EditorSelection, Prec, type EditorState, type TransactionSpec } from '@codemirror/state'
 import { keymap, type Command } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
@@ -143,6 +144,7 @@ export const editorKeymap = [
   history(),
   // Run Markdown continuation before defaultKeymap's generic newline handler.
   Prec.highest(keymap.of([
+    { key: 'Enter', run: acceptColorCompletion },
     { key: 'Enter', run: exitEmptyListItem },
     { key: 'Enter', run: continueJournalPrefix },
     { key: 'Enter', run: insertNewlineContinueMarkup },

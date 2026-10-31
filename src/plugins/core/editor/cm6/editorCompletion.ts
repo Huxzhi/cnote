@@ -6,6 +6,7 @@ import {
 } from '@codemirror/autocomplete'
 import type { EditorView } from '@codemirror/view'
 import type { FileMeta } from '../../../../metadata/types.ts'
+import { colorCompletionSource } from './colorCompletion.ts'
 import {
   createFieldCompletionSource,
   createValueCompletionSource,
@@ -86,6 +87,7 @@ export function createEditorCompletion(
   getFiles: () => Record<string, FileMeta>,
   getPropertyValues: (property: string) => readonly string[] = () => [],
   getPropertyKeys: () => readonly string[] = () => [],
+  isHighlightEnabled: () => boolean = () => true,
 ) {
   const wikiLinkSource = (ctx: CompletionContext) =>
     wikiLinkCompletionSource(ctx, getFiles(), Date.now())
@@ -93,7 +95,7 @@ export function createEditorCompletion(
   const valueCompletionSource = createValueCompletionSource(getPropertyValues)
 
   return autocompletion({
-    override: [fieldCompletionSource, valueCompletionSource, wikiLinkSource],
+    override: [ctx => colorCompletionSource(ctx, isHighlightEnabled()), fieldCompletionSource, valueCompletionSource, wikiLinkSource],
     activateOnTyping: true,
   })
 }
