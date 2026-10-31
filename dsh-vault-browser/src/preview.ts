@@ -1,16 +1,16 @@
 /**
- * Read-only CM6 preview assembled from cnote's own editor extensions.
+ * CM6 editor assembled from cnote's own editor extensions.
  *
- * The Host browser client cannot import cnote's App/MetadataCache, so the
- * renderer supplies a synchronous link resolver built from the file's indexed
- * outgoing links and reuses the shared CM6 syntax, live-preview, callout,
- * math, table and highlighting extensions verbatim.
+ * Preview mode is read-only; edit mode enables history, keymaps and the same
+ * live-preview extensions with cursor-revealed syntax. The Host supplies a
+ * synchronous link resolver built from the file's indexed outgoing links.
  */
 // @ts-nocheck
 import * as React from 'react'
 import { syntaxHighlighting } from '@codemirror/language'
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { EditorState } from '@codemirror/state'
-import { EditorView } from '@codemirror/view'
+import { drawSelection, EditorView, keymap } from '@codemirror/view'
 import { editorMarkdownSyntaxExtension } from '../../src/lib/cm6/parseMarkdown.ts'
 import { coloredEmphasisExtension } from '../../src/plugins/core/editor/cm6/coloredEmphasis.ts'
 import { darkHighlightStyle, darkTheme } from '../../src/plugins/core/editor/cm6/cmTheme.ts'
@@ -20,17 +20,22 @@ import { previewCopyFactory, previewCopyHandler } from '../../src/plugins/core/e
 import { textHighlightExtension } from '../../src/plugins/core/editor/cm6/textHighlight.ts'
 import { editorCss } from './generated/styles.ts'
 
-const STYLE_ID = 'dsh-vault-browser-cm6'
+const STYLE_ID = 'dsh-cnote-cm6'
 
-interface PreviewOptions {
-  file: {
-    path: string
-    outgoing: ReadonlyArray<{
-      targetRaw: string
-      targetPath: string | null
-      external: boolean
-    }>
-  }
+interface PreviewFile {
+  path: string
+  outgoing: ReadonlyArray<{
+    targetRaw: string
+    targetPath: string | null
+    external: boolean
+  }>
+}
+
+interface EditorOptions {
+  file: PreviewFile
+  editable: boolean
+  onChange?(value: string): void
+  onSave?(value: string): void
   resolveLink(target: string): unknown
   openLink(path: string): void
 }
@@ -50,7 +55,7 @@ function normalizeTarget(raw: string): string {
   return value.toLowerCase()
 }
 
-function createResolver(file: PreviewOptions['file']) {
+function createResolver(file: PreviewFile) {
   const byTarget = new Map<string, string>()
   for (const link of file.outgoing) {
     if (!link.external && link.targetPath !== null) {
@@ -71,33 +76,52 @@ function createResolver(file: PreviewOptions['file']) {
   }
 }
 
-function buildExtensions(options: {
-  file: PreviewOptions['file']
-  resolveLink(target: string): unknown
-  openLink(path: string): void
-}) {
+function buildExtensions(options: EditorOptions) {
+  const editable = options.editable
   const highlightHost = {
     isTextHighlightEnabled: () => true,
     on: () => () => {},
   }
   return [
-    EditorState.readOnly.of(true),
-    EditorView.editable.of(false),
-    EditorView.editorAttributes.of({ class: 'vault-cm-editor' }),
+    EditorState.readOnly.of(!editable),
+    EditorView.editable.of(editable),
+    EditorView.editorAttributes.of({
+      class: editable ? 'cnote-cm-editor cnote-cm-editor--editing' : 'cnote-cm-editor',
+    }),
     editorMarkdownSyntaxExtension,
-    hideFrontmatterExtension,
-    textHighlightExtension(highlightHost as never, true),
-    coloredEmphasisExtension(true),
+    ...(editable ? [] : [hideFrontmatterExtension]),
+    textHighlightExtension(highlightHost as never, !editable),
+    coloredEmphasisExtension(!editable),
     syntaxHighlighting(darkHighlightStyle),
     darkTheme,
     createLivePreviewExtension(
       options.resolveLink as never,
       options.openLink,
-      { previewOnly: true },
+      { previewOnly: !editable },
     ),
     previewCopyFactory.of(() => buildExtensions(options)),
     previewCopyHandler,
     EditorView.lineWrapping,
+    ...(editable
+      ? [
+          history(),
+          drawSelection(),
+          keymap.of([
+            {
+              key: 'Mod-s',
+              run: (view) => {
+                options.onSave?.(view.state.doc.toString())
+                return true
+              },
+            },
+            ...defaultKeymap,
+            ...historyKeymap,
+          ]),
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) options.onChange?.(update.state.doc.toString())
+          }),
+        ]
+      : []),
   ]
 }
 
@@ -109,14 +133,28 @@ function injectStyles(): void {
   document.head.append(style)
 }
 
-export function CM6Preview({ content, file, onOpen }: {
+export function CM6Editor({
+  content,
+  file,
+  editable = false,
+  onChange,
+  onSave,
+  onOpen,
+}: {
   content: string
-  file: PreviewOptions['file']
+  file: PreviewFile
+  editable?: boolean
+  onChange?(value: string): void
+  onSave?(value: string): void
   onOpen(path: string): void
 }) {
   const hostRef = React.useRef(null)
   const viewRef = React.useRef(null)
+  const changeRef = React.useRef(onChange)
+  const saveRef = React.useRef(onSave)
   const openRef = React.useRef(onOpen)
+  changeRef.current = onChange
+  saveRef.current = onSave
   openRef.current = onOpen
 
   React.useEffect(() => {
@@ -131,7 +169,10 @@ export function CM6Preview({ content, file, onOpen }: {
       doc: content,
       extensions: buildExtensions({
         file,
+        editable,
         resolveLink,
+        onChange: (value) => changeRef.current?.(value),
+        onSave: (value) => saveRef.current?.(value),
         openLink: (path) => openRef.current(path),
       }),
     })
@@ -142,24 +183,16 @@ export function CM6Preview({ content, file, onOpen }: {
       viewRef.current = null
       host.replaceChildren()
     }
-    // Recreate for a different file or link set; same-file content updates
-    // are dispatched below so the viewport stays put.
+    // The view is created from the current content and then owns its document;
+    // parent state changes caused by typing must not be dispatched back into it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file.path, file.outgoing])
-
-  React.useEffect(() => {
-    const view = viewRef.current
-    if (!view) return
-    const current = view.state.doc.toString()
-    if (current === content) return
-    view.dispatch({
-      changes: { from: 0, to: view.state.doc.length, insert: content },
-    })
-  }, [content])
+  }, [file.path, file.outgoing, editable])
 
   return React.createElement('div', {
     ref: hostRef,
-    className: 'vault-cm-preview',
+    className: 'cnote-cm-editor-host',
     'data-vault-path': file.path,
   })
 }
+
+export const CM6Preview = CM6Editor

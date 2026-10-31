@@ -1,13 +1,13 @@
-# dsh-vault-browser
+# cnote 客户端插件（dsh-vault-browser）
 
-DSH 客户端插件：在侧栏提供类似 Obsidian 的 Vault 浏览器。
+DSH 客户端插件：在侧栏提供类似 Obsidian 的 **cnote** 浏览器与内置 CM6 编辑器。
 
-它通过 `dsh-vault-index` 暴露的 `/api/vault-index/*` 路由读取文件树、metadata、出链与反链，支持点击 `[[wiki]]` / Markdown 链接跳转，并带一个受 `FsVersion` 保护的文本编辑器。
+它通过 `dsh-vault-index` 暴露的 `/api/vault-index/*` 路由读取文件树、metadata、出链与反链，支持点击 `[[wiki]]` / Markdown 链接跳转，并用内置 CM6 编辑器进行预览和编辑。
 
 ## 功能
 
-- 侧栏 **Vault** 面板与文件树；按路径、标题、标签过滤。
-- 正文预览：直接复用 cnote 的 CodeMirror 6 编辑器扩展（`editorView.ts` 的 view 模式），包含标题、列表、引用、代码块、表格、Callout、KaTeX 公式、彩色高亮/加粗、任务列表和可点击的 `[[双链]]` / Markdown 链接。
+- 侧栏 **cnote** 面板与文件树；按路径、标题、标签过滤。
+- 正文预览/编辑：直接复用 cnote 的 CodeMirror 6 编辑器扩展，预览为只读 view，编辑为可编辑 view（历史、快捷键、光标显示、`Mod-s` 保存），包含标题、列表、引用、代码块、表格、Callout、KaTeX 公式、彩色高亮/加粗、任务列表和可点击的 `[[双链]]` / Markdown 链接。
 - 元信息侧栏：标题、路径、标签、别名、标题列表、frontmatter、大小、版本、内容哈希。
 - 反链与出链列表，点击跳到来源或目标。
 - 编辑/保存：保存时带读取时的 `version`；Host 通过 `ctx.fs.writeText({ replaceIfVersion })` 写入并立即刷新索引。版本冲突会拒绝覆盖。
@@ -38,9 +38,9 @@ dsh plugin --profile <profile> add ./dsh-vault-browser
 
 ## 边界
 
-- 预览使用 cnote 的 **view 模式** CM6 扩展，只读；编辑仍使用文本编辑区，保存后重新载入 CM6 预览。
+- 预览和编辑都使用 CM6；预览只读，编辑 view 使用 cnote 的 live preview 行为。保存后重新载入文件。
 - `![[图片]]`、`![[笔记嵌入]]` 不渲染为嵌入内容（cnote 的 embed 扩展依赖 App/Vault/FileView），当前按双链文本显示。
-- 预览超过 200 KB 只渲染前 200 KB，编辑仍使用完整正文。
+- 预览超过 200 KB 只渲染前 200 KB，编辑使用完整正文。
 - 不提供文件夹创建、重命名或删除；DSH `ctx.fs` 契约没有这些操作，应另设 FileManager。
 - 保存使用版本守卫，非原子跨文件操作不会假装成功。
 

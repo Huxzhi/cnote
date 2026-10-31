@@ -1,10 +1,10 @@
 {
   "meta": {
-    "title": "Vault Index",
-    "description": "Read-only Vault file, tag and backlink index exposed to other DSH plugins."
+    "title": "cnote Index",
+    "description": "Scan a cnote library and index files, tags and wiki links, with version-guarded text IO."
   },
   "config": {
-    "title": "Vault Index",
-    "intro": "Configure the Vault this Host index reads. The plugin never writes to it."
+    "title": "cnote Index",
+    "intro": "Configure the cnote library root, blocked paths, watchers and index limits."
   }
 }

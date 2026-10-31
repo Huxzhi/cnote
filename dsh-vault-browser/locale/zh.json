@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Vault 浏览器",
-    "description": "在侧栏浏览 Vault 文件、元信息、反链与双链。"
+    "title": "cnote",
+    "description": "内置 CM6 编辑器的 cnote 客户端：浏览文件、元信息、反链与双链。"
   }
 }

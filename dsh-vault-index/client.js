@@ -17,9 +17,9 @@ window.__ModuleLoader__.load({
     const ROW_KEY = 'dsh-vault-index#vault-index'
 
     const zh = {
-      title: 'Vault 索引',
-      intro: '扫描并索引 Vault，提供只读查询和受版本保护的文本读写；屏蔽路径不会出现在索引或文件 API 中。',
-      vaultPath: 'Vault 根目录',
+      title: 'cnote 索引',
+      intro: '扫描并索引 cnote 库，提供查询和受版本保护的文本读写；屏蔽路径不会出现在索引或文件 API 中。',
+      vaultPath: 'cnote 根目录',
       vaultPathHint: '填写绝对路径；留空表示未配置。',
       browse: '浏览…',
       exclude: '排除索引路径',
@@ -45,16 +45,16 @@ window.__ModuleLoader__.load({
       loading: '正在读取配置…',
       unavailable: '配置暂不可用。',
       readonly: '当前 profile 不允许写入配置。',
-      unconfigured: '尚未配置 Vault 路径',
+      unconfigured: '尚未配置 cnote 路径',
       configured: '已配置',
       invalidNumber: '请输入有效数字：{field}',
       reset: '恢复当前值',
     }
 
     const en = {
-      title: 'Vault Index',
-      intro: 'Scan and index the Vault, then serve queries plus version-guarded text reads and writes. Blocked paths never reach the index or file API.',
-      vaultPath: 'Vault root',
+      title: 'cnote Index',
+      intro: 'Scan and index the cnote library, then serve queries plus version-guarded text reads and writes. Blocked paths never reach the index or file API.',
+      vaultPath: 'cnote root',
       vaultPathHint: 'Absolute path; leave empty for unconfigured.',
       browse: 'Browse…',
       exclude: 'Index-excluded paths',
@@ -80,7 +80,7 @@ window.__ModuleLoader__.load({
       loading: 'Reading configuration…',
       unavailable: 'Configuration is unavailable.',
       readonly: 'This profile does not allow configuration writes.',
-      unconfigured: 'Vault path not configured',
+      unconfigured: 'cnote path not configured',
       configured: 'Configured',
       invalidNumber: 'Enter a valid number: {field}',
       reset: 'Reset to current',

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Vault Browser",
-    "description": "Browse Vault files, metadata, backlinks and wiki links from the sidebar."
+    "title": "cnote",
+    "description": "cnote client with a built-in CM6 editor: files, metadata, backlinks and wiki links."
   }
 }

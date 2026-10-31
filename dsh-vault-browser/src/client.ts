@@ -3,26 +3,26 @@
  */
 // @ts-nocheck
 import * as React from 'react'
-import { CM6Preview } from './preview.ts'
+import { CM6Editor } from './preview.ts'
 
     const h = React.createElement
 
     const NS = 'vaultBrowser'
-    const PANEL = 'vault-browser'
+    const PANEL = 'cnote'
     const API = '/api/vault-index'
 
     const zh = {
-      panel: 'Vault',
-      title: 'Vault 浏览器',
+      panel: 'cnote',
+      title: 'cnote',
       search: '搜索文件、标题或标签',
       refresh: '刷新',
       newNote: '新建笔记',
       tree: '文件',
       emptyTree: '没有可显示的文件',
       emptyFile: '选择左侧文件以查看正文、元信息与反链。',
-      loading: '正在读取 Vault…',
-      unconfigured: 'Vault Index 尚未配置。请先在 Plugins 页配置 Vault 路径。',
-      configure: '配置 Vault Index',
+      loading: '正在读取 cnote…',
+      unconfigured: 'cnote 尚未配置。请先在 Plugins 页配置索引路径。',
+      configure: '配置 cnote 索引',
       retry: '重试',
       metadata: '元信息',
       backlinks: '反链',
@@ -40,7 +40,7 @@ import { CM6Preview } from './preview.ts'
       cancel: '取消',
       saved: '已保存',
       saveFailed: '保存失败',
-      newPrompt: '输入新笔记的 Vault 相对路径',
+      newPrompt: '输入新笔记的相对路径',
       newDefault: '新笔记.md',
       createFailed: '创建失败',
       ambiguous: '链接目标有歧义',
@@ -63,17 +63,17 @@ import { CM6Preview } from './preview.ts'
     }
 
     const en = {
-      panel: 'Vault',
-      title: 'Vault Browser',
+      panel: 'cnote',
+      title: 'cnote',
       search: 'Search files, titles or tags',
       refresh: 'Refresh',
       newNote: 'New note',
       tree: 'Files',
       emptyTree: 'No files to show',
       emptyFile: 'Pick a file to read its content, metadata and backlinks.',
-      loading: 'Reading the Vault…',
-      unconfigured: 'Vault Index is not configured. Set the Vault path on the Plugins page first.',
-      configure: 'Configure Vault Index',
+      loading: 'Reading cnote…',
+      unconfigured: 'cnote is not configured. Set the index path on the Plugins page first.',
+      configure: 'Configure cnote index',
       retry: 'Retry',
       metadata: 'Metadata',
       backlinks: 'Backlinks',
@@ -91,7 +91,7 @@ import { CM6Preview } from './preview.ts'
       cancel: 'Cancel',
       saved: 'Saved',
       saveFailed: 'Save failed',
-      newPrompt: 'Enter the new note path relative to the Vault',
+      newPrompt: 'Enter the new note path relative to the library root',
       newDefault: 'New note.md',
       createFailed: 'Create failed',
       ambiguous: 'The link target is ambiguous',
@@ -384,198 +384,6 @@ import { CM6Preview } from './preview.ts'
       )
     }
 
-    function inline(text, onLink, keyPrefix) {
-      const token = /(!?\[\[[^\]]+\]\]|\[[^\]]*\]\([^)]*\)|https?:\/\/[^\s<>()]+)/g
-      const nodes = []
-      let last = 0
-      let index = 0
-      let match
-      while ((match = token.exec(text)) !== null) {
-        if (match.index > last) nodes.push(text.slice(last, match.index))
-        const value = match[0]
-        const key = `${keyPrefix}:${index++}`
-        if (value.startsWith('[[') || value.startsWith('![[')) {
-          const embed = value.startsWith('!')
-          const inner = value.slice(embed ? 3 : 2, -2)
-          const pipe = inner.indexOf('|')
-          const targetPart = pipe < 0 ? inner : inner.slice(0, pipe)
-          const alias = pipe < 0 ? '' : inner.slice(pipe + 1)
-          const hash = targetPart.indexOf('#')
-          const target = hash < 0 ? targetPart : targetPart.slice(0, hash)
-          const anchor = hash < 0 ? '' : targetPart.slice(hash + 1)
-          const label = alias || targetPart || `#${anchor}`
-          nodes.push(
-            h(
-              'a',
-              {
-                key,
-                href: '#',
-                style: styles.link,
-                onClick: (event) => {
-                  event.preventDefault()
-                  onLink(target, 'wiki')
-                },
-              },
-              embed ? '📎 ' : '',
-              label,
-            ),
-          )
-        } else if (value.startsWith('[')) {
-          const close = value.indexOf('](')
-          const label = value.slice(1, close)
-          const url = value.slice(close + 2, -1).split(/\s+/)[0].replace(/^<|>$/g, '')
-          if (/^https?:\/\//i.test(url)) {
-            nodes.push(h('a', { key, href: url, target: '_blank', rel: 'noreferrer', style: styles.link }, label || url))
-          } else {
-            nodes.push(
-              h(
-                'a',
-                {
-                  key,
-                  href: '#',
-                  style: styles.link,
-                  onClick: (event) => {
-                    event.preventDefault()
-                    onLink(url, 'markdown')
-                  },
-                },
-                label || url,
-              ),
-            )
-          }
-        } else {
-          nodes.push(h('a', { key, href: value, target: '_blank', rel: 'noreferrer', style: styles.link }, value))
-        }
-        last = match.index + value.length
-      }
-      if (last < text.length) nodes.push(text.slice(last))
-      return nodes
-    }
-
-    function renderMarkdown(content, onLink) {
-      const lines = content.replace(/\r\n/g, '\n').split('\n')
-      const blocks = []
-      let paragraph = []
-      let list = []
-      let ordered = false
-      let code = null
-      let key = 0
-
-      const flushParagraph = () => {
-        if (paragraph.length === 0) return
-        blocks.push(h('p', { key: `p${key++}`, style: { margin: '0 0 12px', lineHeight: 1.7 } }, inline(paragraph.join(' '), onLink, `p${key}`)))
-        paragraph = []
-      }
-      const flushList = () => {
-        if (list.length === 0) return
-        blocks.push(
-          h(
-            ordered ? 'ol' : 'ul',
-            { key: `l${key++}`, style: { margin: '0 0 12px', paddingLeft: '22px', lineHeight: 1.7 } },
-            list.map((item, index) => h('li', { key: index }, inline(item, onLink, `li${key}:${index}`))),
-          ),
-        )
-        list = []
-      }
-
-      for (let index = 0; index < lines.length; index++) {
-        const line = lines[index]
-        if (code !== null) {
-          if (/^```/.test(line)) {
-            blocks.push(h('pre', { key: `c${key++}`, style: styles.code }, code.join('\n')))
-            code = null
-          } else {
-            code.push(line)
-          }
-          continue
-        }
-        if (/^```/.test(line)) {
-          flushParagraph()
-          flushList()
-          code = []
-          continue
-        }
-        if (line.trim() === '') {
-          flushParagraph()
-          flushList()
-          continue
-        }
-        const heading = /^(#{1,6})\s+(.*)$/.exec(line)
-        if (heading) {
-          flushParagraph()
-          flushList()
-          const level = heading[1].length
-          blocks.push(
-            h(
-              `h${level}`,
-              {
-                key: `h${key++}`,
-                style: {
-                  margin: level <= 2 ? '20px 0 10px' : '16px 0 8px',
-                  fontSize: level === 1 ? '24px' : level === 2 ? '20px' : '16px',
-                  lineHeight: 1.3,
-                },
-              },
-              inline(heading[2], onLink, `h${key}`),
-            ),
-          )
-          continue
-        }
-        if (/^\s*(?:---+|\*\*\*+)\s*$/.test(line)) {
-          flushParagraph()
-          flushList()
-          blocks.push(
-            h('hr', {
-              key: `r${key++}`,
-              style: { border: 'none', borderTop: '1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.3))', margin: '16px 0' },
-            }),
-          )
-          continue
-        }
-        if (/^\s*>/.test(line)) {
-          flushParagraph()
-          flushList()
-          const quote = []
-          while (index < lines.length && /^\s*>/.test(lines[index])) {
-            quote.push(lines[index].replace(/^\s*>\s?/, ''))
-            index++
-          }
-          index--
-          blocks.push(
-            h(
-              'blockquote',
-              {
-                key: `q${key++}`,
-                style: {
-                  margin: '0 0 12px',
-                  padding: '4px 12px',
-                  borderLeft: '3px solid var(--dsw-alias-border-l2, rgba(127,127,127,.4))',
-                  color: 'var(--dsw-alias-label-secondary, inherit)',
-                },
-              },
-              inline(quote.join(' '), onLink, `q${key}`),
-            ),
-          )
-          continue
-        }
-        const item = /^\s*(?:([-*+])|(\d+)\.)\s+(.*)$/.exec(line)
-        if (item) {
-          flushParagraph()
-          const nextOrdered = item[2] !== undefined
-          if (list.length > 0 && nextOrdered !== ordered) flushList()
-          ordered = nextOrdered
-          list.push(item[3])
-          continue
-        }
-        flushList()
-        paragraph.push(line)
-      }
-      flushParagraph()
-      flushList()
-      if (code !== null) blocks.push(h('pre', { key: `c${key++}`, style: styles.code }, code.join('\n')))
-      return blocks
-    }
-
     function VaultIcon({ size = 20, active }) {
       return h(
         'svg',
@@ -698,14 +506,14 @@ import { CM6Preview } from './preview.ts'
         }
       }
 
-      const save = async () => {
+      const save = async (content = draft) => {
         if (!file) return
         setSaving(true)
         setNotice(null)
         try {
           const result = await api('write', {
             path: file.path,
-            content: draft,
+            content,
             expectedVersion: file.version,
           })
           setEditing(false)
@@ -872,23 +680,21 @@ import { CM6Preview } from './preview.ts'
                         : h('button', { type: 'button', style: styles.button, onClick: () => { setDraft(file.content); setEditing(true) } }, t('edit')),
                     ),
                   ),
-                  editing
-                    ? h('textarea', {
-                        style: styles.textarea,
-                        value: draft,
-                        spellCheck: false,
-                        onChange: (event) => setDraft(event.target.value),
-                      })
-                    : h(
-                        'div',
-                        null,
-                        limited ? h('p', { style: styles.muted }, t('previewLimit')) : null,
-                        h(CM6Preview, {
-                          content: visible,
-                          file,
-                          onOpen: (path) => void openFile(path),
-                        }),
-                      ),
+                  h(
+                    'div',
+                    null,
+                    limited && !editing
+                      ? h('p', { style: styles.muted }, t('previewLimit'))
+                      : null,
+                    h(CM6Editor, {
+                      content: editing ? draft : visible,
+                      file,
+                      editable: editing,
+                      onChange: (value) => setDraft(value),
+                      onSave: (value) => void save(value),
+                      onOpen: (path) => void openFile(path),
+                    }),
+                  ),
                 ),
           ),
           h(
@@ -966,7 +772,7 @@ export default {
 
         ctx.slots.inject('sidebar.panellist', () =>
           ctx.slots.register(
-            { name: 'sidebar.panellist', id: PANEL, order: 30, label: () => 'Vault' },
+            { name: 'sidebar.panellist', id: PANEL, order: 30, label: () => 'cnote' },
             VaultIcon,
           ),
         )

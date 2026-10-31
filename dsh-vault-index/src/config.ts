@@ -46,7 +46,7 @@ export const Config = z.object({
   vaultPath: z
     .string()
     .default('')
-    .description('Vault 根目录的绝对路径；留空表示未配置')
+    .description('cnote 库根目录的绝对路径；留空表示未配置')
     .volatile(),
   exclude: z
     .array(z.string())
@@ -82,7 +82,7 @@ export const Config = z.object({
     .min(1)
     .max(200_000)
     .default(50_000)
-    .description('单个 Vault 允许索引的最大文件数')
+    .description('cnote 库允许索引的最大文件数')
     .volatile(),
   maxNoteBytes: z
     .number()
