@@ -9,7 +9,7 @@
 >
 > 配置入口修正：DSH `0.2.1-rc.3` 不会把 Host `Config` 自动投影到 Settings 表单（`Settings → Built-in plugins` 是只读清单）。实现通过 `client.js` 在侧栏 Plugins 页的 `plugins.row.config` 注册 `dsh-vault-index#vault-index` 配置页，并在 `settings.plugins.tab` 注册同一表单的便捷标签页；两处都读写同一份 revisioned 配置。路径输入、目录浏览和索引选项都在该页；Host 侧仍只使用 `Config` 与 `loader/volatile-update`，没有第二套持久化。
 >
-> 读写与浏览扩展：`dsh-vault-index` 0.2 增加了 `blockedPaths`、`readFile`/`writeFile` 和 `/api/vault-index/*` 同源路由；独立客户端包 [`dsh-vault-browser/`](../dsh-vault-browser/README.md) 提供文件树、metadata、出链/反链、双链跳转和带版本冲突检测的编辑。删除、重命名和建目录不在范围内，因为 `ctx.fs` 没有这些操作；写操作仍经过 `ctx.fs` 的 `createIfAbsent` / `replaceIfVersion`。
+> 读写与浏览扩展：`dsh-vault-index` 0.2 增加了 `blockedPaths`、`readFile`/`writeFile` 和 `/api/vault-index/*` 同源路由；独立客户端包 [`dsh-vault-browser/`](../dsh-vault-browser/README.md) 提供文件树、metadata、出链/反链、双链跳转和带版本冲突检测的编辑；正文预览由 esbuild 打包 cnote 的 CodeMirror 6 编辑器扩展生成，不引入运行时 cnote 依赖。删除、重命名和建目录不在范围内，因为 `ctx.fs` 没有这些操作；写操作仍经过 `ctx.fs` 的 `createIfAbsent` / `replaceIfVersion`。
 
 本文设计一个**只读**的 DSH Host 插件 `dsh-vault-index`：在设置页配置 Vault 根目录，扫描其中的 Markdown 和其他文件，解析并持久化 metadata，建立双链/反链索引，通过 Cordis 服务向其他 DSH 插件提供查询能力，并用事件通知索引数据变化。
 

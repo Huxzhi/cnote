@@ -24,7 +24,7 @@ Frontmatter 属性表根据当前编辑面板宽度自适应：宽面板保持�
 
 DSH Host 插件 `dsh-vault-index` 位于 [dsh-vault-index/](dsh-vault-index/README.md)，实现 `ctx.vaultIndex`：通过 `ctx.fs` 扫描 Vault，解析 Markdown metadata 与双链，使用 `ctx.storageDomain` 按 Vault 持久化缓存，并以 `vault-index/ready|changed|resolved|error|config-changed` 事件通知消费者。服务提供 `blockedPaths` 屏蔽路径，以及带 `FsVersion` 守卫的 `readFile`/`writeFile` 和供客户端调用的 `/api/vault-index/*` 路由。
 
-独立的客户端插件 [dsh-vault-browser/](dsh-vault-browser/README.md) 在侧栏提供类似 Obsidian 的 Vault 浏览器：文件树、metadata、反链/出链、双链跳转和带冲突检测的文本编辑。两个插件都独立于浏览器版 Cnote；构建、安装、配置和消费方式见各自 README。
+独立的客户端插件 [dsh-vault-browser/](dsh-vault-browser/README.md) 在侧栏提供类似 Obsidian 的 Vault 浏览器：文件树、metadata、反链/出链、双链跳转和带冲突检测的文本编辑。正文预览直接复用 cnote 的 CodeMirror 6 编辑器扩展（Callout、KaTeX、表格、彩色高亮、任务列表等），由 esbuild 打包进客户端。两个插件都独立于浏览器版 Cnote；构建、安装、配置和消费方式见各自 README。
 
 CM6 支持 `$E=mc^2$` 行内公式及独占一行的 `$$…$$` / 多行 `$$` 块级公式，使用本地打包的 KaTeX（含字体，无需 CDN）。编辑时光标进入公式范围显示源码，离开后渲染；可点击公式编辑，只读预览始终渲染。代码中的美元符号和转义的 `\$` 不作为公式处理，未闭合公式保留源码，语法错误显示错误提示而不中断编辑。“复制预览文本”将公式复制为一份 TeX 表达式，避免 KaTeX 双重 DOM 产生重复内容。
 
