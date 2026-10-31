@@ -22,6 +22,8 @@ Frontmatter 属性表根据当前编辑面板宽度自适应：宽面板保持�
 
 开发文档：[项目架构与功能开发指南](docs/architecture.md) · [插件开发规范](docs/plugin-development.md) · [DSH Vault Index 插件软件设计指南](docs/vault-index-plugin-design.md)。仓库级开发约束见 [AGENTS.md](AGENTS.md)。
 
+DSH Host 插件 `dsh-vault-index` 位于 [dsh-vault-index/](dsh-vault-index/README.md)，按上述设计实现只读 Vault 索引服务 `ctx.vaultIndex`：通过 `ctx.fs` 扫描本地 Vault，解析 Markdown metadata 与双链，使用 `ctx.storageDomain` 按 Vault 持久化缓存，并以 `vault-index/ready|changed|resolved|error|config-changed` 事件通知消费者。它独立于浏览器版 Cnote，不写入 Vault，也不包含编辑器或客户端界面；构建、安装、配置和消费方式见该包 README。
+
 CM6 支持 `$E=mc^2$` 行内公式及独占一行的 `$$…$$` / 多行 `$$` 块级公式，使用本地打包的 KaTeX（含字体，无需 CDN）。编辑时光标进入公式范围显示源码，离开后渲染；可点击公式编辑，只读预览始终渲染。代码中的美元符号和转义的 `\$` 不作为公式处理，未闭合公式保留源码，语法错误显示错误提示而不中断编辑。“复制预览文本”将公式复制为一份 TeX 表达式，避免 KaTeX 双重 DOM 产生重复内容。
 
 “设置 → 文件 → 重命名时自动更新双链”默认开启，配置保存在当前 Vault 的 `.cnote/settings.json`，修改立即生效。关闭后重命名/移动会等待索引并检查入链；有引用时询问“更新链接并重命名”“仅重命名”或“取消”，无引用时直接执行。单次选择不改变默认设置；重新开启仅影响后续操作，不追溯修复之前的链接。

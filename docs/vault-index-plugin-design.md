@@ -4,6 +4,8 @@
 > 目标读者：实现该插件的工程师，以及要消费其服务的其他 DSH 插件作者  
 > 基线：DSH `0.2.1-rc.3` / Cordis `~4.0.5`；接口以目标 checkout 的类型和本文“参考资料”为准  
 > 参考实现：cnote 的 [Vault](../src/vault/vault.ts)、[MetadataCache](../src/metadata/metadataCache.ts) 与 [插件开发规范](plugin-development.md)
+>
+> 实现状态：首版宿主插件已在 [`dsh-vault-index/`](../dsh-vault-index/README.md) 落地（M0–M4，M5 的单元/集成测试与 README 已包含；客户端状态卡片未做）。实际 Storage unit 名称受 `/^[a-z][a-z0-9_]*$/` 约束，因此 domain 使用 `vault_index_v1_<key>` 而非下文的连字符形式；其余公开契约与本文一致。
 
 本文设计一个**只读**的 DSH Host 插件 `dsh-vault-index`：在设置页配置 Vault 根目录，扫描其中的 Markdown 和其他文件，解析并持久化 metadata，建立双链/反链索引，通过 Cordis 服务向其他 DSH 插件提供查询能力，并用事件通知索引数据变化。
 
