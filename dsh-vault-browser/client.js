@@ -637,7 +637,9 @@ window.__ModuleLoader__.load({
           setSnapshot(value)
           setLoadState('ready')
           if (!selected && value.files.length > 0) {
-            void openFile(value.files[0].path)
+            const first =
+              value.files.find((item) => item.kind === 'note') ?? value.files[0]
+            void openFile(first.path)
           }
         } catch (cause) {
           setLoadState('error')
@@ -798,7 +800,15 @@ window.__ModuleLoader__.load({
             { style: styles.tree },
             !ready
               ? h('div', { style: styles.empty },
-                  h('p', null, status && status.configError ? status.configError.message : t('unconfigured')),
+                  h(
+                    'p',
+                    null,
+                    status && status.configError
+                      ? status.configError.message
+                      : status && status.lastError
+                        ? status.lastError.message
+                        : t('unconfigured'),
+                  ),
                   openConfig ? h('button', { type: 'button', style: styles.primary, onClick: openConfig }, t('configure')) : null,
                   h('button', { type: 'button', style: styles.button, onClick: () => void loadTree() }, t('retry')),
                 )
