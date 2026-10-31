@@ -89,6 +89,7 @@ export class App extends Events<AppEvents> {
   private unmountWorkspace: (() => void) | null = null
   private deviceSettings: DeviceSettings = readDeviceSettings()
   config: VaultSettings = {
+    paragraphIndentSize: 4,
     pasteLinkTitle: true,
     chineseBracketConversion: true,
     textHighlight: true,
@@ -265,6 +266,13 @@ export class App extends Events<AppEvents> {
   }
 
   isTextHighlightEnabled(): boolean { return this.config.textHighlight }
+
+  getParagraphIndentSize(): 0 | 2 | 4 { return this.config.paragraphIndentSize }
+
+  setParagraphIndentSize(size: 0 | 2 | 4): void {
+    this.config = { ...this.config, paragraphIndentSize: size }
+    if (this.configStore) writeVaultSettings(this.configStore, this.config)
+  }
 
   isPasteLinkTitleEnabled(): boolean { return this.config.pasteLinkTitle }
 

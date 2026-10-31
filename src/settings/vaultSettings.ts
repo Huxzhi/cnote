@@ -8,6 +8,7 @@ import {
 export const VAULT_SETTINGS_STORAGE_KEY = 'cnote:settings'
 
 export interface VaultSettings {
+  paragraphIndentSize: 0 | 2 | 4
   pasteLinkTitle: boolean
   chineseBracketConversion: boolean
   textHighlight: boolean
@@ -18,6 +19,7 @@ export interface VaultSettings {
 }
 
 export const DEFAULT_VAULT_SETTINGS: Readonly<VaultSettings> = {
+  paragraphIndentSize: 4,
   pasteLinkTitle: true,
   chineseBracketConversion: true,
   textHighlight: true,
@@ -34,6 +36,7 @@ export function readVaultSettings(storage: StorageLike): VaultSettings {
     ) as unknown
     if (!isRecord(value)) return cloneDefaults()
     return {
+      paragraphIndentSize: value.paragraphIndentSize === 0 || value.paragraphIndentSize === 2 ? value.paragraphIndentSize : 4,
       pasteLinkTitle: typeof value.pasteLinkTitle === 'boolean' ? value.pasteLinkTitle : true,
       chineseBracketConversion: typeof value.chineseBracketConversion === 'boolean' ? value.chineseBracketConversion : true,
       textHighlight: typeof value.textHighlight === 'boolean' ? value.textHighlight : true,
@@ -62,6 +65,7 @@ export function writeVaultSettings(
 
 function cloneDefaults(): VaultSettings {
   return {
+    paragraphIndentSize: 4,
     pasteLinkTitle: true,
     chineseBracketConversion: true,
     textHighlight: true,

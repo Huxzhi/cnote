@@ -51,6 +51,8 @@ export interface AppearanceSettingsController {
 }
 
 export interface EditorSettingsController {
+  getParagraphIndentSize(): 0 | 2 | 4
+  setParagraphIndentSize(size: 0 | 2 | 4): void
   isPasteLinkTitleEnabled(): boolean
   setPasteLinkTitle(enabled: boolean): void
   isChineseBracketConversionEnabled(): boolean
@@ -581,6 +583,12 @@ export class SettingsModal extends Modal {
 
   private renderEditor(): void {
     this.addHeading('编辑', '设置新 Markdown 视图的默认显示方式。')
+    new Setting(this.contentEl_)
+      .setName('段落 Tab 缩进')
+      .setDesc('普通段落按 Tab 插入空格；选中多行时整体缩进，Shift+Tab 减少行首缩进。关闭后恢复 Tab 焦点导航。列表保留原有缩进规则。')
+      .addDropdown(dropdown => dropdown.addOption('4', '4 个空格（默认）').addOption('2', '2 个空格').addOption('0', '关闭')
+        .setValue(String(this.editorSettings.getParagraphIndentSize()))
+        .onChange(value => this.editorSettings.setParagraphIndentSize(value === '0' ? 0 : value === '2' ? 2 : 4)))
     new Setting(this.contentEl_)
       .setName('粘贴链接自动获取网站标题')
       .setDesc('默认开启。粘贴单个 HTTP/HTTPS 网址时尝试获取网页标题，转成 Markdown 链接。将访问该网址；跨域限制、离线或获取失败时保留原网址，不使用第三方代理。')

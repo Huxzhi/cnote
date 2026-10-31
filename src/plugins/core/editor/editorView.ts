@@ -28,6 +28,7 @@ import {
   parseFromState,
 } from '../../../lib/cm6/parseMarkdown.ts'
 import { createFileDropExtension } from './cm6/fileDropExtension.ts'
+import { paragraphIndentExtension } from './cm6/paragraphIndent.ts'
 import { editorKeymap } from './cm6/markdownShortcuts.ts'
 import {
   applyManagedFrontmatter,
@@ -323,6 +324,7 @@ export class MarkdownView extends TextFileView {
             coloredEmphasisExtension(false),
             pasteLinkTitleExtension(() => this.app.isPasteLinkTitleEnabled()),
             chineseBracketsExtension(() => this.app.isChineseBracketConversionEnabled()),
+            paragraphIndentExtension(() => this.app.getParagraphIndentSize()),
             editorKeymap,
             syntaxHighlighting(darkHighlightStyle),
             darkTheme,
