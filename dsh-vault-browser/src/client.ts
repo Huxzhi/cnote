@@ -461,6 +461,10 @@ import { CM6Editor } from './preview.ts'
           const value = await api('file', { path })
           setFile(value)
           setDraft(value.content)
+          // cnote opens notes in the editable CM6 view. The rendered view is
+          // CM6 too, but editing is the default so the panel never falls back
+          // to a separate non-CM6 textarea.
+          setEditing(true)
         } catch (cause) {
           setNotice({ kind: 'error', text: cause instanceof Error ? cause.message : String(cause) })
         } finally {
