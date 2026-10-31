@@ -408,14 +408,20 @@ export class VaultIndexServiceImpl
 
     let indexed = false
     let warning: string | undefined
-    try {
-      await this.indexer?.refreshPaths([normalized], 'manual')
-      indexed = !!this.indexer?.getRecord(normalized)
-    } catch (error) {
-      warning = describeCause(error)
-      this.logger.warn(
-        `write committed but index refresh failed for ${normalized}: ${warning}`,
-      )
+    const excluded = isExcludedPath(
+      normalized,
+      compileExclude(this.configSnapshot.exclude),
+    )
+    if (!excluded) {
+      try {
+        await this.indexer?.refreshPaths([normalized], 'manual')
+        indexed = !!this.indexer?.getRecord(normalized)
+      } catch (error) {
+        warning = describeCause(error)
+        this.logger.warn(
+          `write committed but index refresh failed for ${normalized}: ${warning}`,
+        )
+      }
     }
     return Object.freeze({
       path: normalized,
