@@ -1,6 +1,6 @@
 {
-  "name": "dsh-vault-browser",
-  "version": "0.3.0",
+  "name": "cnote",
+  "version": "0.4.0",
   "description": "cnote client plugin for DeepSeek Harness: built-in CM6 editor, file tree, metadata, backlinks and wiki links",
   "type": "module",
   "main": "index.js",

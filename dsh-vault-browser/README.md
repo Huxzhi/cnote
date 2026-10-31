@@ -1,8 +1,8 @@
-# cnote 客户端插件（dsh-vault-browser）
+# cnote 客户端插件
 
-DSH 客户端插件：在侧栏提供类似 Obsidian 的 **cnote** 浏览器与内置 CM6 编辑器。
+DSH 客户端插件：在侧栏提供类似 Obsidian 的 **cnote** 浏览器与内置 CM6 编辑器。插件包名是 `cnote`，源码目录沿用 `dsh-vault-browser/`。
 
-它通过 `dsh-vault-index` 暴露的 `/api/vault-index/*` 路由读取文件树、metadata、出链与反链，支持点击 `[[wiki]]` / Markdown 链接跳转，并用内置 CM6 编辑器进行预览和编辑。
+它通过 `cnote-index` Host 插件暴露的 `/api/vault-index/*` 路由读取文件树、metadata、出链与反链，支持点击 `[[wiki]]` / Markdown 链接跳转，并用内置 CM6 编辑器进行预览和编辑。所有 cnote 面板内容（文件树、元信息、反链、编辑器）都由本包提供。
 
 ## 功能
 
@@ -12,11 +12,11 @@ DSH 客户端插件：在侧栏提供类似 Obsidian 的 **cnote** 浏览器与�
 - 反链与出链列表，点击跳到来源或目标。
 - 编辑/保存：保存时带读取时的 `version`；Host 通过 `ctx.fs.writeText({ replaceIfVersion })` 写入并立即刷新索引。版本冲突会拒绝覆盖。
 - 新建笔记：在已存在的目录中创建 Markdown 文件。
-- 文件树中的文件来自索引；`dsh-vault-index` 的 `blockedPaths` 不会出现在树、读取或写入中。
+- 文件树中的文件来自索引；`cnote-index` 的 `blockedPaths` 不会出现在树、读取或写入中。
 
 ## 安装
 
-先安装并构建 `dsh-vault-index`，再安装本包：
+先安装并构建 `cnote-index`，再安装本包：
 
 ```sh
 pnpm --dir dsh-vault-browser install
@@ -33,8 +33,8 @@ dsh plugin --profile <profile> add ./dsh-vault-browser
 ## 依赖关系
 
 - 本包没有 Host 服务依赖；Host 半只保留 Loader 行，让 Client 模块附着在包根。
-- 浏览器路由由 `dsh-vault-index` 注册；未安装或未配置 Vault Index 时，面板显示配置提示。
-- 需要完整的 `dsh-vault-index` 0.2.0+（提供 `/api/vault-index/*` 与读写服务）。
+- 浏览器路由由 `cnote-index` 注册；未安装或未配置 cnote-index 时，面板显示配置提示。
+- 需要完整的 `cnote-index` 0.3.0+（提供 `/api/vault-index/*` 与读写服务）。
 
 ## 边界
 

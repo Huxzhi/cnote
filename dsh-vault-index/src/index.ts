@@ -24,7 +24,7 @@ export type {
   VaultIndexErrorInfo,
 } from './errors.ts'
 
-export const name = 'vault-index'
+export const name = 'cnote-index'
 export const inject = ['fs', 'storageDomain']
 
 export function apply(ctx: VaultHostContext, config: VaultIndexConfig): void {
@@ -42,7 +42,7 @@ export function apply(ctx: VaultHostContext, config: VaultIndexConfig): void {
   )
 
   void service.start().catch((error: unknown) => {
-    ctx.logger('vault-index').warn(
+    ctx.logger('cnote-index').warn(
       'vault-index start failed: %s',
       error instanceof Error ? error.message : String(error),
     )

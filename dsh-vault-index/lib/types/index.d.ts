@@ -12,6 +12,6 @@ export { ConfigSchema as Config };
 export * from './api.js';
 export { VaultIndexError } from './errors.js';
 export type { VaultFileError, VaultIndexErrorCode, VaultIndexErrorInfo, } from './errors.js';
-export declare const name = "vault-index";
+export declare const name = "cnote-index";
 export declare const inject: string[];
 export declare function apply(ctx: VaultHostContext, config: VaultIndexConfig): void;

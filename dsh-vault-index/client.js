@@ -8,16 +8,16 @@
  * path, and a directory picker is used when the Client exposes `uiWorkspace`.
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-vault-index',
+  id: 'cnote-index',
   factory(require) {
     const React = require('react')
     const h = React.createElement
 
-    const NS = 'vaultIndexConfig'
-    const ROW_KEY = 'dsh-vault-index#vault-index'
+    const NS = 'cnoteIndexConfig'
+    const ROW_KEY = 'cnote-index#cnote-index'
 
     const zh = {
-      title: 'cnote 索引',
+      title: 'cnote-index',
       intro: '扫描并索引 cnote 库，提供查询和受版本保护的文本读写；屏蔽路径不会出现在索引或文件 API 中。',
       vaultPath: 'cnote 根目录',
       vaultPathHint: '填写绝对路径；留空表示未配置。',
@@ -52,7 +52,7 @@ window.__ModuleLoader__.load({
     }
 
     const en = {
-      title: 'cnote Index',
+      title: 'cnote-index',
       intro: 'Scan and index the cnote library, then serve queries plus version-guarded text reads and writes. Blocked paths never reach the index or file API.',
       vaultPath: 'cnote root',
       vaultPathHint: 'Absolute path; leave empty for unconfigured.',
@@ -594,7 +594,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'vault-index: locale')
+        ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'cnote-index: locale')
         const workspace = ctx.get ? ctx.get('uiWorkspace') : undefined
         const pickDirectory =
           workspace && typeof workspace.pickDirectory === 'function'
@@ -611,26 +611,6 @@ window.__ModuleLoader__.load({
           ),
         )
 
-        // The canonical configuration entry point is the row page on the
-        // Plugins page. The Settings tab is a convenience mirror backed by the
-        // same revisioned form controller, not a second configuration store.
-        const forms = ctx.get ? ctx.get('configForms') : undefined
-        if (forms && typeof forms.get === 'function') {
-          const controller = forms.get('vault-index')
-          ctx.slots.inject('settings.plugins.tab', () =>
-            ctx.slots.register(
-              {
-                name: 'settings.plugins.tab',
-                id: 'vault-index',
-                order: 20,
-                label: () => 'Vault Index',
-                locale: NS,
-              },
-              (props) =>
-                h(ControllerPage, { ...props, controller, pickDirectory }),
-            ),
-          )
-        }
       },
     }
   },

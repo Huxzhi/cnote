@@ -1,7 +1,7 @@
 {
-  "name": "dsh-vault-index",
-  "version": "0.2.0",
-  "description": "Vault index service for DeepSeek Harness: metadata, tags, wiki/Markdown links, backlinks and version-guarded text IO",
+  "name": "cnote-index",
+  "version": "0.3.0",
+  "description": "cnote index service for DeepSeek Harness: metadata, tags, wiki/Markdown links, backlinks and version-guarded text IO",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -38,10 +38,7 @@
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": [
-        "@deepseek-ai/dsh-client-ui-plugin-manager",
-        "@deepseek-ai/dsh-client-ui-settings"
-      ]
+      "inject": ["@deepseek-ai/dsh-client-ui-plugin-manager"]
     }
   },
   "engines": {

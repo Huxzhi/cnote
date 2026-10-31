@@ -129,7 +129,7 @@ await build({
 
 const bundle = fs.readFileSync(outfile, 'utf8')
 const wrapped = `window.__ModuleLoader__.load({
-  id: 'dsh-vault-browser',
+  id: 'cnote',
   factory(require) {
     const module = { exports: {} }
     ;(function (module, exports, require) {

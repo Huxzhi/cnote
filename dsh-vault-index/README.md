@@ -1,8 +1,8 @@
-# dsh-vault-index
+# cnote-index
 
-DeepSeek Harness Host 插件：把一个 Vault 目录当作真相源，扫描 Markdown 与附件，解析 frontmatter、标题、别名、标签和出链，建立双链/反链索引，并通过 Cordis 服务 `ctx.vaultIndex` 和 `vault-index/*` 事件提供给其他 Host 插件。
+DeepSeek Harness Host 插件：把一个 cnote 库目录当作真相源，扫描 Markdown 与附件，解析 frontmatter、标题、别名、标签和出链，建立双链/反链索引，并通过 Cordis 服务 `ctx.vaultIndex` 和 `vault-index/*` 事件提供给其他 Host 插件。插件包名是 `cnote-index`，源码目录沿用 `dsh-vault-index/`。
 
-这是 [Vault Index 插件设计](../../docs/vault-index-plugin-design.md) 的实现，并增加了路径屏蔽、受版本保护的文本读写与供客户端使用的 `/api/vault-index/*` 路由。[dsh-vault-browser](../dsh-vault-browser/README.md) 使用这些能力提供侧栏 Vault 浏览器。
+这是 [Vault Index 插件设计](../../docs/vault-index-plugin-design.md) 的实现，并增加了路径屏蔽、受版本保护的文本读写与供客户端使用的 `/api/vault-index/*` 路由。客户端包 [cnote](../dsh-vault-browser/README.md) 使用这些能力提供侧栏 cnote 面板。
 
 ## 能力
 
@@ -28,9 +28,9 @@ pnpm --dir dsh-vault-index build
 dsh plugin --profile <profile> add ./dsh-vault-index
 ```
 
-`package.json` 的 `dsh.bundle.patch` 会让 `dsh plugin add` 识别 `cordis.patch.yml`，在 profile 中插入 `vault-index` 行。安装后重启应用，在侧栏 **Plugins → Installed plugins → Vault Index** 中点击该行的 **Configure**，填写 Vault 绝对路径。
+`package.json` 的 `dsh.bundle.patch` 会让 `dsh plugin add` 识别 `cordis.patch.yml`，在 profile 中插入 `cnote-index` 行。安装后重启应用，在侧栏 **Plugins → Installed plugins → cnote-index** 中点击该行的 **Configure**，填写 cnote 库绝对路径。
 
-DSH `0.2.1-rc.3` 不会自动把 Host `Config` 生成设置表单；`Settings → Built-in plugins` 只提供只读清单。因此本包提供一个最小客户端半（`client.js`），在 `plugins.row.config` 注册 `dsh-vault-index#vault-index` 配置页，并在 `settings.plugins.tab` 注册同名便捷标签页。两个入口都读写同一份 revisioned 配置，没有第二套配置存储；页面包含路径输入、目录浏览和其余索引选项。
+DSH `0.2.1-rc.3` 不会自动把 Host `Config` 生成设置表单；`Settings → Built-in plugins` 只提供只读清单。因此本包提供一个最小客户端半（`client.js`），在 `plugins.row.config` 注册 `cnote-index#cnote-index` 配置页。Host 包只有这一个配置页面，不渲染索引数据；库浏览和编辑属于独立的 **cnote** 客户端包。
 
 构建产物输出到 `lib/`；`client.js` 是无需构建的懒加载客户端模块。`lib/types` 在构建后会把声明中的相对 `.ts` 说明符改写为 `.js`。
 

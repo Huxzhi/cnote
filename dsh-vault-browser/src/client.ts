@@ -766,7 +766,7 @@ export default {
         const openConfig = () => {
           const nav = ctx.get ? ctx.get('pluginNavigation') : undefined
           if (nav && typeof nav.openBundle === 'function') {
-            nav.openBundle('dsh-vault-index')
+            nav.openBundle('cnote-index')
           }
         }
 

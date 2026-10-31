@@ -1,10 +1,10 @@
 {
   "meta": {
-    "title": "cnote 索引",
-    "description": "扫描 cnote 库并建立文件、标签与双链索引，提供受版本保护的文本读写。"
+    "title": "cnote-index",
+    "description": "cnote 的 Host 索引：扫描库文件、标签、双链与反链，并提供受版本保护的文本读写。"
   },
   "config": {
-    "title": "cnote 索引",
-    "intro": "配置 cnote 读取的库根目录、屏蔽路径、监听与索引上限。"
+    "title": "cnote-index",
+    "intro": "配置 cnote 库根目录、屏蔽路径、监听与索引上限。"
   }
 }

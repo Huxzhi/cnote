@@ -22,9 +22,9 @@ Frontmatter 属性表根据当前编辑面板宽度自适应：宽面板保持�
 
 开发文档：[项目架构与功能开发指南](docs/architecture.md) · [插件开发规范](docs/plugin-development.md) · [DSH Vault Index 插件软件设计指南](docs/vault-index-plugin-design.md)。仓库级开发约束见 [AGENTS.md](AGENTS.md)。
 
-DSH Host 插件 `dsh-vault-index` 位于 [dsh-vault-index/](dsh-vault-index/README.md)，实现 `ctx.vaultIndex`：通过 `ctx.fs` 扫描 Vault，解析 Markdown metadata 与双链，使用 `ctx.storageDomain` 按 Vault 持久化缓存，并以 `vault-index/ready|changed|resolved|error|config-changed` 事件通知消费者。服务提供 `blockedPaths` 屏蔽路径，以及带 `FsVersion` 守卫的 `readFile`/`writeFile` 和供客户端调用的 `/api/vault-index/*` 路由。
+DSH Host 插件 **cnote-index** 位于 [dsh-vault-index/](dsh-vault-index/README.md)，实现 `ctx.vaultIndex`：通过 `ctx.fs` 扫描库，解析 Markdown metadata 与双链，使用 `ctx.storageDomain` 按库持久化缓存，并以 `vault-index/ready|changed|resolved|error|config-changed` 事件通知消费者。服务提供 `blockedPaths` 屏蔽路径，以及带 `FsVersion` 守卫的 `readFile`/`writeFile` 和供客户端调用的 `/api/vault-index/*` 路由。它只提供索引、metadata 与一个配置页。
 
-独立的客户端插件 [dsh-vault-browser/](dsh-vault-browser/README.md) 在侧栏提供 **cnote** 面板：文件树、metadata、反链/出链、双链跳转，以及内置的 CodeMirror 6 预览/编辑器（Callout、KaTeX、表格、彩色高亮、任务列表等），由 esbuild 打包进客户端。编辑保存仍使用版本守卫。两个插件都独立于浏览器版 Cnote；构建、安装、配置和消费方式见各自 README。
+客户端插件 **cnote** 位于 [dsh-vault-browser/](dsh-vault-browser/README.md)，在侧栏提供 **cnote** 面板：文件树、metadata、反链/出链、双链跳转，以及内置的 CodeMirror 6 预览/编辑器（Callout、KaTeX、表格、彩色高亮、任务列表等），由 esbuild 打包进客户端。面板内所有内容都属于 cnote 客户端；编辑保存仍使用版本守卫。两个插件都独立于浏览器版 Cnote；构建、安装、配置和消费方式见各自 README。
 
 CM6 支持 `$E=mc^2$` 行内公式及独占一行的 `$$…$$` / 多行 `$$` 块级公式，使用本地打包的 KaTeX（含字体，无需 CDN）。编辑时光标进入公式范围显示源码，离开后渲染；可点击公式编辑，只读预览始终渲染。代码中的美元符号和转义的 `\$` 不作为公式处理，未闭合公式保留源码，语法错误显示错误提示而不中断编辑。“复制预览文本”将公式复制为一份 TeX 表达式，避免 KaTeX 双重 DOM 产生重复内容。
 

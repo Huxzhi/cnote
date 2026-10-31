@@ -52,7 +52,7 @@ export class VaultIndexServiceImpl extends Service {
         this.configSnapshot = readConfig(config);
         this.blockedMatchers = compileExclude(this.configSnapshot.blockedPaths);
         this.logger = {
-            warn: (message) => ctx.logger('vault-index').warn(message),
+            warn: (message) => ctx.logger('cnote-index').warn(message),
         };
     }
     get status() {

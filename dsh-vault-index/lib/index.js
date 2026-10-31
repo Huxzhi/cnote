@@ -11,7 +11,7 @@ import { VaultIndexServiceImpl } from "./service.js";
 export { ConfigSchema as Config };
 export * from "./api.js";
 export { VaultIndexError } from "./errors.js";
-export const name = 'vault-index';
+export const name = 'cnote-index';
 export const inject = ['fs', 'storageDomain'];
 export function apply(ctx, config) {
     // The service registers itself as `ctx.vaultIndex` in its constructor.
@@ -22,6 +22,6 @@ export function apply(ctx, config) {
     });
     ctx.effect(() => () => service.dispose(), 'vault-index/lifecycle');
     void service.start().catch((error) => {
-        ctx.logger('vault-index').warn('vault-index start failed: %s', error instanceof Error ? error.message : String(error));
+        ctx.logger('cnote-index').warn('vault-index start failed: %s', error instanceof Error ? error.message : String(error));
     });
 }

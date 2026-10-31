@@ -105,7 +105,7 @@ export class VaultIndexServiceImpl
     this.configSnapshot = readConfig(config)
     this.blockedMatchers = compileExclude(this.configSnapshot.blockedPaths)
     this.logger = {
-      warn: (message: string) => ctx.logger('vault-index').warn(message),
+      warn: (message: string) => ctx.logger('cnote-index').warn(message),
     }
   }
 
