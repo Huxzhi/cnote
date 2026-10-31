@@ -537,6 +537,27 @@ window.__ModuleLoader__.load({
       return h(ConfigForm, { t, form, pickDirectory: props.pickDirectory })
     }
 
+    /**
+     * Adapter for the Settings tab: the shared config form owns the subscription,
+     * so this page only needs to turn its controller into the same `{ state,
+     * mutate }` shape the Plugins row page passes.
+     */
+    function ControllerPage({ t, controller, pickDirectory }) {
+      const state = React.useSyncExternalStore(
+        (listener) => controller.subscribe(listener),
+        () => controller.getSnapshot(),
+        () => controller.getSnapshot(),
+      )
+      const form = React.useMemo(
+        () => ({
+          state,
+          mutate: (ops, revision) => controller.mutate(ops, revision),
+        }),
+        [state, controller],
+      )
+      return h(ConfigForm, { t, form, pickDirectory })
+    }
+
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
@@ -556,6 +577,27 @@ window.__ModuleLoader__.load({
             (props) => h(ConfigPage, { ...props, pickDirectory }),
           ),
         )
+
+        // The canonical configuration entry point is the row page on the
+        // Plugins page. The Settings tab is a convenience mirror backed by the
+        // same revisioned form controller, not a second configuration store.
+        const forms = ctx.get ? ctx.get('configForms') : undefined
+        if (forms && typeof forms.get === 'function') {
+          const controller = forms.get('vault-index')
+          ctx.slots.inject('settings.plugins.tab', () =>
+            ctx.slots.register(
+              {
+                name: 'settings.plugins.tab',
+                id: 'vault-index',
+                order: 20,
+                label: () => 'Vault Index',
+                locale: NS,
+              },
+              (props) =>
+                h(ControllerPage, { ...props, controller, pickDirectory }),
+            ),
+          )
+        }
       },
     }
   },
