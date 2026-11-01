@@ -9,7 +9,7 @@
 >
 > 配置入口修正：DSH `0.2.1-rc.3` 不会把 Host `Config` 自动投影到 Settings 表单（`Settings → Built-in plugins` 是只读清单）。cnote-index 通过 `client.js` 在侧栏 Plugins 页的 `plugins.row.config` 注册 `cnote-index#cnote-index` 配置页，并在 `settings.plugins.tab` 注册同一表单的标签页；Host 插件只有一个配置表单，不渲染数据。路径输入、目录浏览和索引选项都在该页；Host 侧仍只使用 `Config` 与 `loader/volatile-update`，没有第二套持久化。
 >
-> 读写与浏览扩展：cnote-index 0.3 增加了 `blockedPaths`、`readFile`/`writeFile` 和 `/api/vault-index/*` 同源路由；客户端拆成 `cnote` 壳层、`cnote-workspace`（多 tab/拖拽分屏/`cnoteWorkspace` ViewRegistry）、`cnote-cm6`（Markdown 编辑/预览）、`cnote-image`、`cnote-pdf` 五个包；面板内所有内容属于 cnote 客户端。`cnote` 壳层提供文件树、metadata、出链/反链和双链跳转，文件内容由 view 插件渲染；`cnote-index` 额外提供 `/api/vault-index/asset` 资源路由和 `/meta` 快照路由，二进制文件先取 meta 再由图片/PDF view 加载。Markdown view 由 esbuild 打包 cnote 的 CodeMirror 6 编辑器扩展生成，不引入运行时 cnote 依赖。删除、重命名和建目录不在范围内，因为 `ctx.fs` 没有这些操作；写操作仍经过 `ctx.fs` 的 `createIfAbsent` / `replaceIfVersion`。
+> 读写与浏览扩展：cnote-index 0.4 增加了 `blockedPaths`、`readFile`/`writeFile` 和 `/api/vault-index/*` 同源路由；客户端拆成 `cnote` 壳层/数据源、`cnote-workspace`（文件树/多 tab/拖拽分屏/`cnoteWorkspace` ViewRegistry）、`cnote-cm6`（Markdown 编辑/预览）、`cnote-image`、`cnote-pdf` 五个包；面板内所有内容属于 cnote 客户端。`cnote` 壳层提供 `cnote` 文件树/status/tags 服务、metadata、出链/反链和双链跳转，文件树 UI 与文件内容由 workspace/view 插件渲染；`cnote-index` 额外提供 `/api/vault-index/asset` 资源路由和 `/meta` 快照路由，二进制文件先取 meta 再由图片/PDF view 加载。Markdown view 由 esbuild 打包 cnote 的 CodeMirror 6 编辑器扩展生成，不引入运行时 cnote 依赖。删除、重命名和建目录不在范围内，因为 `ctx.fs` 没有这些操作；写操作仍经过 `ctx.fs` 的 `createIfAbsent` / `replaceIfVersion`。
 
 本文设计一个**只读**的 DSH Host 插件 `dsh-vault-index`：在设置页配置 Vault 根目录，扫描其中的 Markdown 和其他文件，解析并持久化 metadata，建立双链/反链索引，通过 Cordis 服务向其他 DSH 插件提供查询能力，并用事件通知索引数据变化。
 

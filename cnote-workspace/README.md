@@ -1,14 +1,17 @@
 # cnote-workspace
 
-cnote 的内部工作区插件：多 tab、拖拽分屏、tab 排序、左右栏状态与 `cnoteWorkspace` ViewRegistry 服务。
+cnote 的工作区插件：**文件树**、多 tab、拖拽分屏、tab 排序、左右栏状态与 `cnoteWorkspace` ViewRegistry 服务。
 
-它不渲染具体文件类型；Markdown、图片、PDF 等由独立 view 插件注册。
+它不读取磁盘；文件树数据来自 `ctx.get('cnote')`（由 cnote shell 提供），文件内容由 view 插件渲染。
 
 ## 服务
 
-`cnote` shell 通过 `dsh.client.inject: ["cnote-workspace"]` 加载本插件，然后渲染 `ctx.get('cnoteWorkspace').view`。
+`cnote` shell 通过 `ctx.inject(['cnoteWorkspace'])` 拿到服务，渲染：
 
-其他 view 插件：
+- `ctx.get('cnoteWorkspace').tree`：文件树组件，数据来自 `ctx.cnote`
+- `ctx.get('cnoteWorkspace').view`：tab/分屏区域
+
+view 插件：
 
 ```json
 { "dsh": { "client": { "inject": ["cnote-workspace"] } } }

@@ -3,7 +3,7 @@
  */
 // @ts-nocheck
 import * as React from 'react'
-import { api } from './api.ts'
+import { createCnoteSource } from './source.ts'
 
     const h = React.createElement
 
@@ -284,79 +284,6 @@ import { api } from './api.ts'
       empty: { padding: '40px 20px', textAlign: 'center', color: 'var(--dsw-alias-label-secondary, inherit)' },
     }
 
-    function buildTree(files) {
-      const root = { dirs: new Map(), files: [] }
-      for (const file of files) {
-        const parts = file.path.split('/')
-        let node = root
-        for (const part of parts.slice(0, -1)) {
-          let child = node.dirs.get(part)
-          if (!child) {
-            child = { dirs: new Map(), files: [] }
-            node.dirs.set(part, child)
-          }
-          node = child
-        }
-        node.files.push(file)
-      }
-      return root
-    }
-
-    function TreeNode({ node, prefix, depth, selected, collapsed, onToggle, onOpen }) {
-      const dirs = [...node.dirs.entries()].sort(([a], [b]) => a.localeCompare(b))
-      const files = [...node.files].sort((a, b) => a.path.localeCompare(b.path))
-      return h(
-        'div',
-        null,
-        dirs.map(([name, child]) => {
-          const path = prefix ? `${prefix}/${name}` : name
-          const isCollapsed = collapsed.has(path)
-          return h(
-            'div',
-            { key: `d:${path}` },
-            h(
-              'button',
-              {
-                type: 'button',
-                style: { ...styles.folder, paddingLeft: `${6 + depth * 12}px` },
-                onClick: () => onToggle(path),
-              },
-              h('span', { style: styles.muted }, isCollapsed ? '▸' : '▾'),
-              h('span', null, name),
-            ),
-            isCollapsed
-              ? null
-              : h(TreeNode, {
-                  node: child,
-                  prefix: path,
-                  depth: depth + 1,
-                  selected,
-                  collapsed,
-                  onToggle,
-                  onOpen,
-                }),
-          )
-        }),
-        files.map((file) =>
-          h(
-            'button',
-            {
-              key: `f:${file.path}`,
-              type: 'button',
-              title: file.path,
-              style: {
-                ...styles.file,
-                paddingLeft: `${8 + depth * 12}px`,
-                ...(selected === file.path ? styles.activeFile : {}),
-              },
-              onClick: () => onOpen(file.path),
-            },
-            file.name,
-          ),
-        ),
-      )
-    }
-
     function VaultIcon({ size = 20, active }) {
       return h(
         'svg',
@@ -426,12 +353,8 @@ import { api } from './api.ts'
       })
     }
 
-    function VaultPage({ t, openConfig, workspace }) {
-      const [snapshot, setSnapshot] = React.useState(null)
-      const [loadState, setLoadState] = React.useState('loading')
-      const [error, setError] = React.useState(null)
+    function VaultPage({ t, workspace, source }) {
       const [query, setQuery] = React.useState('')
-      const [collapsed, setCollapsed] = React.useState(() => new Set())
       const [notice, setNotice] = React.useState(null)
       const restored = React.useRef(false)
       const workspaceState = React.useSyncExternalStore(
@@ -439,60 +362,38 @@ import { api } from './api.ts'
         workspace.getSnapshot,
         workspace.getSnapshot,
       )
+      const sourceState = React.useSyncExternalStore(
+        source.subscribe,
+        source.getSnapshot,
+        source.getSnapshot,
+      )
       const activeTab = workspace.activeTab()
       const file = activeTab ? activeTab.file : null
       const selected = activeTab ? activeTab.path : null
 
-      async function loadTree({ initial = false } = {}) {
-        if (initial) setLoadState('loading')
-        setError(null)
-        try {
-          const value = await api('tree')
-          setSnapshot(value)
-          setLoadState('ready')
-          workspace.setAfterSave(() => {
-            void loadTree()
-          })
-          if (!restored.current) {
-            restored.current = true
-            workspace.setVaultKey(value.status && value.status.activePath ? value.status.activePath : 'default')
-            const restoredTabs = await workspace.restore()
-            if (!restoredTabs && value.files.length > 0) {
-              const first = value.files.find((item) => item.kind === 'note') ?? value.files[0]
-              void workspace.openFile(first.path)
-            }
-          }
-        } catch (cause) {
-          setLoadState('error')
-          setError(cause instanceof Error ? cause.message : String(cause))
-        }
-      }
-
       React.useEffect(() => {
-        void loadTree({ initial: true })
-        // A single mount read; refresh is explicit.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [])
-
-      React.useEffect(
-        () => () => {
-          workspace.setAfterSave(null)
-        },
-        [workspace],
-      )
-
-      const tree = React.useMemo(() => buildTree(snapshot ? snapshot.files : []), [snapshot])
-      const filtered = React.useMemo(() => {
-        const text = query.trim().toLowerCase()
-        if (text === '') return null
-        const tag = text.startsWith('tag:') ? text.slice(4) : null
-        return (snapshot ? snapshot.files : [])
-          .filter((item) => {
-            if (tag !== null) return item.tags.some((value) => value.toLowerCase() === tag)
-            return [item.path, item.title, ...item.tags].join(' ').toLowerCase().includes(text)
+        let cancelled = false
+        const initialize = async () => {
+          const value = await source.ensureLoaded()
+          if (cancelled) return
+          workspace.setAfterSave(() => {
+            void source.refresh()
           })
-          .slice(0, 300)
-      }, [snapshot, query])
+          if (restored.current) return
+          restored.current = true
+          workspace.setVaultKey(value.status && value.status.activePath ? value.status.activePath : 'default')
+          const restoredTabs = await workspace.restore()
+          if (!restoredTabs && value.files.length > 0) {
+            const first = value.files.find((item) => item.kind === 'note') ?? value.files[0]
+            void workspace.openFile(first.path)
+          }
+        }
+        void initialize()
+        return () => {
+          cancelled = true
+          workspace.setAfterSave(null)
+        }
+      }, [source, workspace])
 
       const follow = async (target, kind) => {
         if (/^(?:https?|mailto):/i.test(target)) {
@@ -500,11 +401,7 @@ import { api } from './api.ts'
           return
         }
         try {
-          const resolution = await api('resolve', {
-            target,
-            from: selected || undefined,
-            kind,
-          })
+          const resolution = await source.resolve(target, selected || undefined, kind)
           if (resolution.kind === 'resolved') {
             await workspace.openFile(resolution.path)
           } else if (resolution.kind === 'ambiguous') {
@@ -527,12 +424,7 @@ import { api } from './api.ts'
         if (normalized === '') return
         const name = normalized.slice(normalized.lastIndexOf('/') + 1).replace(/\.md$/i, '')
         try {
-          await api('write', {
-            path: normalized,
-            content: `# ${name}\n`,
-            create: true,
-          })
-          await loadTree()
+          await source.createNote(normalized, `# ${name}\n`)
           await workspace.openFile(normalized)
         } catch (cause) {
           setNotice({
@@ -543,30 +435,11 @@ import { api } from './api.ts'
       }
 
       const refresh = async () => {
-        await loadTree()
+        await source.refresh()
         await workspace.reloadActive()
       }
 
-      if (loadState === 'loading' && snapshot === null) {
-        return h('div', { style: styles.empty }, t('loading'))
-      }
-      if (loadState === 'error' && snapshot === null) {
-        return h(
-          'div',
-          { style: styles.empty },
-          h('p', { style: styles.error }, error || t('unconfigured')),
-          h(
-            'div',
-            { style: { display: 'flex', gap: '8px', justifyContent: 'center' } },
-            openConfig
-              ? h('button', { type: 'button', style: styles.primary, onClick: openConfig }, t('configure'))
-              : null,
-            h('button', { type: 'button', style: styles.button, onClick: () => void loadTree() }, t('retry')),
-          ),
-        )
-      }
-
-      const status = snapshot ? snapshot.status : null
+      const status = sourceState.status
       const ready = status && status.ready === true
       const visibleError = notice ? notice.text : workspaceState.error
       const left = workspaceState.regions.left
@@ -624,58 +497,9 @@ import { api } from './api.ts'
             ? h(
                 'aside',
                 { className: 'cnote-sidebar-left', style: { ...styles.tree, minWidth: 0, width: `${left.width}px`, flex: `0 0 ${left.width}px` } },
-                !ready
-                  ? h(
-                      'div',
-                      { style: styles.empty },
-                      h(
-                        'p',
-                        null,
-                        status && status.configError
-                          ? status.configError.message
-                          : status && status.lastError
-                            ? status.lastError.message
-                            : t('unconfigured'),
-                      ),
-                      openConfig
-                        ? h('button', { type: 'button', style: styles.primary, onClick: openConfig }, t('configure'))
-                        : null,
-                      h('button', { type: 'button', style: styles.button, onClick: () => void loadTree() }, t('retry')),
-                    )
-                  : filtered !== null
-                    ? filtered.length === 0
-                      ? h('div', { style: styles.empty }, t('noMatch'))
-                      : filtered.map((item) =>
-                          h(
-                            'button',
-                            {
-                              key: item.path,
-                              type: 'button',
-                              title: item.path,
-                              style: { ...styles.file, ...(selected === item.path ? styles.activeFile : {}) },
-                              onClick: () => void workspace.openFile(item.path),
-                            },
-                            item.path,
-                          ),
-                        )
-                    : snapshot.files.length === 0
-                      ? h('div', { style: styles.empty }, t('emptyTree'))
-                      : h(TreeNode, {
-                          node: tree,
-                          prefix: '',
-                          depth: 0,
-                          selected,
-                          collapsed,
-                          onToggle: (path) => {
-                            setCollapsed((current) => {
-                              const next = new Set(current)
-                              if (next.has(path)) next.delete(path)
-                              else next.add(path)
-                              return next
-                            })
-                          },
-                          onOpen: (path) => void workspace.openFile(path),
-                        }),
+                workspace.tree
+                  ? h(workspace.tree, { t, query })
+                  : h('div', { style: styles.empty }, 'cnote-workspace tree is not loaded'),
               )
             : null,
           left.visible ? h(ResizeHandle, { side: 'left', width: left.width, workspace }) : null,
@@ -836,13 +660,16 @@ export default {
       inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'vault-browser: locale')
-        const workspace = ctx.get ? ctx.get('cnoteWorkspace') : undefined
         const openConfig = () => {
           const nav = ctx.get ? ctx.get('pluginNavigation') : undefined
           if (nav && typeof nav.openBundle === 'function') {
             nav.openBundle('cnote-index')
           }
         }
+        const source = createCnoteSource()
+        source.setOpenConfig(openConfig)
+        if (typeof ctx.provide === 'function') ctx.provide('cnote', source)
+        ctx.effect(() => () => source.dispose(), 'cnote: source')
 
         ctx.slots.inject('sidebar.panellist', () =>
           ctx.slots.register(
@@ -850,15 +677,24 @@ export default {
             VaultIcon,
           ),
         )
-        ctx.slots.inject('main', () =>
-          ctx.slots.register(
-            { name: 'main', key: PANEL, locale: NS },
-            (props) =>
-              workspace
-                ? h(VaultPage, { ...props, openConfig, workspace })
-                : h('div', { style: styles.empty }, 'cnote-workspace plugin is not loaded'),
-          ),
-        )
+
+        const registerMain = (workspace) => {
+          ctx.slots.inject('main', () =>
+            ctx.slots.register(
+              { name: 'main', key: PANEL, locale: NS },
+              (props) => h(VaultPage, { ...props, workspace, source }),
+            ),
+          )
+        }
+        if (typeof ctx.inject === 'function') {
+          ctx.inject(['cnoteWorkspace'], (serviceCtx) => {
+            const workspace = serviceCtx.get ? serviceCtx.get('cnoteWorkspace') : undefined
+            if (workspace) registerMain(workspace)
+          })
+        } else {
+          const workspace = ctx.get ? ctx.get('cnoteWorkspace') : undefined
+          if (workspace) registerMain(workspace)
+        }
       },
     }
 

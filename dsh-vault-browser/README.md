@@ -1,17 +1,38 @@
 # cnote（shell）
 
-`cnote` 是 DSH 客户端插件的 **壳层**：侧栏入口、文件树、搜索、metadata、反链/出链、双链跳转和新建笔记。
+`cnote` 是 DSH 客户端插件的 **壳层与数据源**：
 
-文件内容渲染与 tab/分屏由独立插件提供：
+- 从 `cnote-index` 读取文件树、status、tags，注册为 Client 服务 `cnote`；
+- 注册侧栏入口与 `main` 面板；
+- 面板内容交给 `cnote-workspace` 渲染。
+
+它不渲染文件树、tab、CM6 或 metadata UI。文件树由 `cnote-workspace` 从 `ctx.get('cnote')` 获取数据后渲染。
+
+## 插件拆分
 
 | 包 | 作用 |
 | --- | --- |
-| `cnote-workspace` | 工作区：多 tab、拖拽分屏、左右栏状态、`cnoteWorkspace` ViewRegistry |
+| `cnote-workspace` | 工作区：文件树、多 tab、拖拽分屏、左右栏、`cnoteWorkspace` ViewRegistry |
 | `cnote-cm6` | Markdown：CM6 实时编辑 + CM6 只读预览 |
 | `cnote-image` | 图片查看器 |
 | `cnote-pdf` | PDF 查看器 |
 
-本包通过 `dsh.client.inject: ["cnote-workspace"]` 取得工作区服务，然后渲染 `ctx.get('cnoteWorkspace').view`。它不内置 CM6，也不注册具体文件视图。
+本包通过 `ctx.inject(['cnoteWorkspace'])` 等待工作区服务，然后注册 cnote 主面板；面板渲染 `workspace.view`，左栏渲染 `workspace.tree`。
+
+## cnote 服务
+
+```ts
+interface CnoteSourceSnapshot {
+  loading: boolean
+  loaded: boolean
+  status: VaultIndexStatus | null
+  files: VaultFileSummary[]
+  tags: string[]
+  error: string | null
+}
+```
+
+`ctx.get('cnote')` 提供 `subscribe` / `getSnapshot` / `refresh` / `ensureLoaded` / `resolve` / `createNote`。`cnote-workspace` 只用它读取文件树；文件内容仍由 workspace 的 tab store 管理。
 
 ## 安装
 
@@ -23,20 +44,14 @@ pnpm --dir cnote-pdf install && pnpm --dir cnote-pdf build
 pnpm --dir dsh-vault-browser install && pnpm --dir dsh-vault-browser build
 
 dsh plugin --profile <profile> add ./dsh-vault-index
+dsh plugin --profile <profile> add ./dsh-vault-browser
 dsh plugin --profile <profile> add ./cnote-workspace
 dsh plugin --profile <profile> add ./cnote-cm6
 dsh plugin --profile <profile> add ./cnote-image
 dsh plugin --profile <profile> add ./cnote-pdf
-dsh plugin --profile <profile> add ./dsh-vault-browser
 ```
 
-`cnote-index` 是 Host 插件，提供索引、metadata、读写和图片/PDF 资源路由；本包依赖它。
-
-## 边界
-
-- 本包只提供壳层和文件导航；没有工作区服务时 cnote 面板会显示缺少 `cnote-workspace` 的提示。
-- 文件内容是否可编辑、是否只读、图片/PDF 如何显示，由 view 插件决定。
-- 保存仍走 `cnoteWorkspace` 的版本守卫；shell 不直接写文件。
+`cnote-index` 是 Host 插件，提供索引、metadata、读写和图片/PDF 资源路由。
 
 ## 开发
 
