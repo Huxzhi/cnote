@@ -133,6 +133,16 @@ function TreeNode({ node, prefix, depth, selected, collapsed, onToggle, onOpen }
   )
 }
 
+export function WorkspaceTreeHost({ store, t, query, sourceHolder }) {
+  const source = React.useSyncExternalStore(
+    sourceHolder.subscribe,
+    sourceHolder.getSnapshot,
+    sourceHolder.getSnapshot,
+  )
+  if (!source) return h('div', { style: styles.empty }, t('loading'))
+  return h(WorkspaceTree, { source, store, t, query })
+}
+
 export function WorkspaceTree({ source, store, t, query }) {
   const sourceState = React.useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot)
   const workspaceState = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)

@@ -3,23 +3,50 @@
  *
  * Owns the pane/tab store and exposes it as `ctx.cnoteWorkspace`. The cnote
  * shell renders `workspace.tree` and `workspace.view`; file view plugins
- * register through the same service. File-tree data comes from `ctx.cnote`.
+ * register through the same service. The tree waits for `ctx.cnote` through
+ * Cordis injection because package load and apply order are not the same thing.
  */
 // @ts-nocheck
 import * as React from 'react'
 import { createWorkspaceStore } from './workspace.ts'
 import { registerFallbackViews, WorkspacePanes } from './workspace-ui.ts'
-import { WorkspaceTree } from './tree.ts'
+import { WorkspaceTreeHost } from './tree.ts'
 
 export default {
   apply(ctx) {
-    const source = ctx.get ? ctx.get('cnote') : undefined
     const workspace = createWorkspaceStore()
     registerFallbackViews(workspace)
+
+    let source = ctx.get ? ctx.get('cnote') : undefined
+    const sourceListeners = new Set()
+    const sourceHolder = {
+      getSnapshot: () => source,
+      subscribe: (listener) => {
+        sourceListeners.add(listener)
+        return () => sourceListeners.delete(listener)
+      },
+    }
+    const setSource = (next) => {
+      if (!next || next === source) return
+      source = next
+      for (const listener of [...sourceListeners]) listener()
+    }
+    workspace.source = sourceHolder
+
     workspace.view = (props) => React.createElement(WorkspacePanes, { store: workspace, ...props })
-    workspace.tree = source
-      ? (props) => React.createElement(WorkspaceTree, { source, store: workspace, ...props })
-      : () => React.createElement('div', { style: { padding: 16, opacity: 0.6 } }, 'cnote source is not loaded')
+    workspace.tree = (props) =>
+      React.createElement(WorkspaceTreeHost, {
+        store: workspace,
+        sourceHolder,
+        ...props,
+      })
+
+    if (typeof ctx.inject === 'function') {
+      ctx.inject(['cnote'], (sourceCtx) => {
+        setSource(sourceCtx.get ? sourceCtx.get('cnote') : undefined)
+      })
+    }
+
     if (typeof ctx.provide === 'function') {
       ctx.provide('cnoteWorkspace', workspace)
     } else {
