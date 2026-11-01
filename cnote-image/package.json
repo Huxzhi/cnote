@@ -1,0 +1,26 @@
+{
+  "name": "cnote-image",
+  "version": "0.1.0",
+  "description": "cnote image viewer view",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": ["index.js", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md"],
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build-client.mjs",
+    "check": "node --check index.js && node --check client.js"
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web", "immediately": true, "inject": ["cnote-workspace"] }
+  },
+  "engines": { "dsh": ">=0.2.1-rc.3 <0.3.0" },
+  "devDependencies": { "esbuild": "^0.28.2" }
+}

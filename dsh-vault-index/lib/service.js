@@ -228,6 +228,27 @@ export class VaultIndexServiceImpl extends Service {
             backlinks: freezeBacklinks(links?.getBacklinks(normalized) ?? []),
         });
     }
+    /**
+     * Read raw bytes for a non-text asset (image, PDF). Blocked paths and Vault
+     * containment are enforced by the same resolver as text reads.
+     */
+    async readAsset(filePath, maxBytes = 64 * 1024 * 1024) {
+        const { normalized, target, info } = await this.resolveFileTarget(filePath);
+        if (!info || info.type !== 'file') {
+            throw new VaultIndexError('VAULT_NOT_FOUND', `文件不存在：${normalized}`, normalized);
+        }
+        if (info.size !== undefined && info.size > maxBytes) {
+            throw new VaultIndexError('VAULT_LIMIT_EXCEEDED', `资源超过 ${maxBytes} 字节上限`, normalized);
+        }
+        const bytes = await this.fs.readBytes(target, this.abort?.signal, maxBytes);
+        return {
+            path: normalized,
+            version: String(info.version),
+            size: bytes.byteLength,
+            mime: mimeForPath(normalized),
+            bytes,
+        };
+    }
     async writeFile(filePath, content, options = {}) {
         if (typeof content !== 'string') {
             throw new VaultIndexError('VAULT_IO_ERROR', '写入内容必须是字符串');

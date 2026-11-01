@@ -4,8 +4,6 @@
 // @ts-nocheck
 import * as React from 'react'
 import { api } from './api.ts'
-import { createWorkspaceStore } from './workspace.ts'
-import { registerBuiltinViews, WorkspacePanes } from './workspace-ui.ts'
 
     const h = React.createElement
 
@@ -709,7 +707,7 @@ import { registerBuiltinViews, WorkspacePanes } from './workspace-ui.ts'
             h(
               'div',
               { style: { flex: '1 1 auto', minWidth: 0, minHeight: 0, display: 'flex' } },
-              h(WorkspacePanes, { store: workspace, t }),
+              workspace.view ? h(workspace.view, { t }) : h('div', { style: styles.empty }, 'cnote-workspace is not loaded'),
             ),
           ),
           right.visible ? h(ResizeHandle, { side: 'right', width: right.width, workspace }) : null,
@@ -838,10 +836,7 @@ export default {
       inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'vault-browser: locale')
-        const workspace = createWorkspaceStore()
-        registerBuiltinViews(workspace)
-        if (typeof ctx.provide === 'function') ctx.provide('cnoteWorkspace', workspace)
-        ctx.effect(() => () => workspace.dispose(), 'cnote: workspace')
+        const workspace = ctx.get ? ctx.get('cnoteWorkspace') : undefined
         const openConfig = () => {
           const nav = ctx.get ? ctx.get('pluginNavigation') : undefined
           if (nav && typeof nav.openBundle === 'function') {
@@ -858,7 +853,10 @@ export default {
         ctx.slots.inject('main', () =>
           ctx.slots.register(
             { name: 'main', key: PANEL, locale: NS },
-            (props) => h(VaultPage, { ...props, openConfig, workspace }),
+            (props) =>
+              workspace
+                ? h(VaultPage, { ...props, openConfig, workspace })
+                : h('div', { style: styles.empty }, 'cnote-workspace plugin is not loaded'),
           ),
         )
       },

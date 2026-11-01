@@ -24,7 +24,7 @@ Frontmatter 属性表根据当前编辑面板宽度自适应：宽面板保持�
 
 DSH Host 插件 **cnote-index** 位于 [dsh-vault-index/](dsh-vault-index/README.md)，实现 `ctx.vaultIndex`：通过 `ctx.fs` 扫描库，解析 Markdown metadata 与双链，使用 `ctx.storageDomain` 按库持久化缓存，并以 `vault-index/ready|changed|resolved|error|config-changed` 事件通知消费者。服务提供 `blockedPaths` 屏蔽路径，以及带 `FsVersion` 守卫的 `readFile`/`writeFile` 和供客户端调用的 `/api/vault-index/*` 路由。它只提供索引、metadata 与一个配置页。
 
-客户端插件 **cnote** 位于 [dsh-vault-browser/](dsh-vault-browser/README.md)，在侧栏提供 **cnote** 工作区：可隐藏/拖宽的侧栏、多 tab、tab 拖拽分屏、内置 CodeMirror 6 编辑器，以及供其他插件注册文件视图的 `cnoteWorkspace` ViewRegistry。所有面板内容都属于 cnote 客户端；编辑保存仍使用版本守卫。两个插件都独立于浏览器版 Cnote；构建、安装、配置和消费方式见各自 README。
+客户端插件拆成：**cnote** 壳层（[dsh-vault-browser/](dsh-vault-browser/README.md)：侧栏、文件树、metadata、反链）、**cnote-workspace**（[cnote-workspace/](cnote-workspace/README.md)：多 tab、拖拽分屏、`cnoteWorkspace` ViewRegistry）、**cnote-cm6**（[cnote-cm6/](cnote-cm6/README.md)：Markdown CM6 编辑/预览）、**cnote-image**（[cnote-image/](cnote-image/README.md)：图片查看器）和 **cnote-pdf**（[cnote-pdf/](cnote-pdf/README.md)：PDF 查看器）。面板内所有内容都属于 cnote 客户端；编辑保存仍使用版本守卫。两个插件都独立于浏览器版 Cnote；构建、安装、配置和消费方式见各自 README。
 
 CM6 支持 `$E=mc^2$` 行内公式及独占一行的 `$$…$$` / 多行 `$$` 块级公式，使用本地打包的 KaTeX（含字体，无需 CDN）。编辑时光标进入公式范围显示源码，离开后渲染；可点击公式编辑，只读预览始终渲染。代码中的美元符号和转义的 `\$` 不作为公式处理，未闭合公式保留源码，语法错误显示错误提示而不中断编辑。“复制预览文本”将公式复制为一份 TeX 表达式，避免 KaTeX 双重 DOM 产生重复内容。
 

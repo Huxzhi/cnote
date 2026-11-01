@@ -65,6 +65,35 @@ export function registerVaultRoutes(ctx, service) {
                 await service.refresh();
                 return { status: service.status };
             }),
+            route('/meta', async (request) => {
+                const body = await jsonBody(request);
+                return service.getFile(requireString(body.path, 'path'));
+            }),
+            {
+                path: `${ROUTE_PREFIX}/asset`,
+                methods: ['GET'],
+                requestBody: 'buffered',
+                async fetch(request) {
+                    try {
+                        const url = new URL(request.url);
+                        const path = url.searchParams.get('path') ?? '';
+                        if (path === '')
+                            return json({ ok: false, error: 'missing path' }, 400);
+                        const asset = await service.readAsset(path);
+                        return new Response(asset.bytes, {
+                            status: 200,
+                            headers: {
+                                'content-type': asset.mime,
+                                'content-length': String(asset.size),
+                                'cache-control': 'no-store',
+                            },
+                        });
+                    }
+                    catch (error) {
+                        return json({ ok: false, error: toErrorInfo(error) }, 404);
+                    }
+                },
+            },
         ];
         routeCtx.effect(() => {
             const disposers = routes.map((item) => bounded(item));
@@ -111,8 +140,9 @@ function requireString(value, field) {
     }
     return value;
 }
-function json(value) {
+function json(value, status = 200) {
     return Response.json(value, {
+        status,
         headers: { 'cache-control': 'no-store' },
     });
 }

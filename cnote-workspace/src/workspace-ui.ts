@@ -1,10 +1,10 @@
 /**
- * Workspace renderer: tab bars, draggable tabs, split panes and the built-in
- * CM6 file view. The store owns all state; this module only renders snapshots.
+ * Workspace renderer: tab bars, draggable tabs and split panes. The store owns
+ * all state; this module only renders snapshots. File content is rendered by
+ * views registered through cnoteWorkspace (cnote-cm6, cnote-image, ...).
  */
 // @ts-nocheck
 import * as React from 'react'
-import { CM6Editor } from './preview.ts'
 
 const h = React.createElement
 const STYLE_ID = 'cnote-workspace-style'
@@ -45,6 +45,7 @@ const css = `
 .cnote-tab-panel[hidden] { display:none !important; }
 .cnote-tab-panel .cnote-cm-editor-host { height:100%; overflow:auto; }
 .cnote-empty { flex:1 1 auto; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; color:var(--dsw-alias-label-secondary, inherit); font-size:12px; padding:24px; text-align:center; }
+.cnote-plain-text { flex:1 1 auto; min-width:0; margin:0; padding:16px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.6 var(--ds-font-family-code, ui-monospace, SFMono-Regular, Consolas, monospace); }
 .cnote-drop { position:absolute; pointer-events:none; z-index:6; background:color-mix(in srgb, var(--dsw-alias-brand-primary, #4ea1ff) 18%, transparent); border:1px solid var(--dsw-alias-brand-primary, #4ea1ff); border-radius:4px; }
 .cnote-view-error { padding:16px; color:var(--dsw-alias-state-error-primary, #e5534b); font-size:12px; white-space:pre-wrap; }
 `
@@ -62,63 +63,21 @@ function fileName(path) {
   return normalized.slice(normalized.lastIndexOf('/') + 1)
 }
 
-function MarkdownFileView({ file, content, active, actions }) {
+function PlainTextView({ file, content }) {
   if (!file) {
     return h('div', { className: 'cnote-empty' }, 'This view has no file document.')
   }
-  return h(CM6Editor, {
-    content,
-    file,
-    editable: true,
-    visible: active !== false,
-    onChange: (value) => actions.setContent(value),
-    onSave: (value) => {
-      if (typeof value === 'string') actions.setContent(value)
-      void actions.save()
-    },
-    onOpen: (path) => void actions.openFile(path),
-  })
+  return h('pre', { className: 'cnote-plain-text' }, content)
 }
 
-function MarkdownPreviewView({ file, content, active, actions }) {
-  if (!file) {
-    return h('div', { className: 'cnote-empty' }, 'This view has no file document.')
-  }
-  return h(CM6Editor, {
-    content,
-    file,
-    editable: false,
-    visible: active !== false,
-    onOpen: (path) => void actions.openFile(path),
-  })
-}
-
-export function registerBuiltinViews(store) {
-  store.registerView({
-    id: 'cnote.markdown',
-    title: 'CM6',
-    match(file) {
-      if (!file || file.metadata?.attachment) return false
-      return /\.(?:md|markdown|mdx)$/i.test(file.path) ? 100 : false
-    },
-    component: MarkdownFileView,
-  })
-  store.registerView({
-    id: 'cnote.preview',
-    title: 'Preview',
-    match(file) {
-      if (!file || file.metadata?.attachment) return false
-      return /\.(?:md|markdown|mdx)$/i.test(file.path) ? 90 : false
-    },
-    component: MarkdownPreviewView,
-  })
+export function registerFallbackViews(store) {
   store.registerView({
     id: 'cnote.text',
     title: 'Plain text',
     match() {
       return 1
     },
-    component: MarkdownFileView,
+    component: PlainTextView,
   })
 }
 

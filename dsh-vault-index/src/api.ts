@@ -132,6 +132,15 @@ export interface VaultFileSnapshot extends VaultFileSummary {
   outgoing: readonly VaultLink[]
 }
 
+/** Raw asset bytes served to image/PDF views. */
+export interface VaultAsset {
+  path: string
+  version: string
+  size: number
+  mime: string
+  bytes: Uint8Array
+}
+
 /** Full text content plus the indexed context of one file. */
 export interface VaultFileContent {
   path: string
@@ -217,6 +226,8 @@ export interface VaultIndexService {
 
   /** Read text content and context. Blocked paths are refused. */
   readFile(path: string): Promise<VaultFileContent>
+  /** Read raw asset bytes (image, PDF) with a size cap. */
+  readAsset(path: string, maxBytes?: number): Promise<VaultAsset>
   /**
    * Write text through `ctx.fs`. Existing files require `expectedVersion`;
    * creating a new file requires `create: true`.

@@ -29,11 +29,12 @@ function makePane(tabs = [], activeTabId = null) {
   return { type: 'pane', id: uid('pane'), tabs, activeTabId }
 }
 
-function makeEmptyTab(path, viewId) {
+function makeEmptyTab(path, viewId, viewPinned = false) {
   return {
     id: uid('tab'),
     path,
     viewId,
+    viewPinned,
     title: basename(path),
     content: '',
     savedContent: '',
@@ -246,9 +247,13 @@ export class CnoteWorkspaceStore {
     this.state.views = [...this.views.values()]
     eachPane(this.state.layout, (pane) => {
       for (const tab of pane.tabs) {
-        if (this.views.has(tab.viewId)) continue
+        const valid = this.views.has(tab.viewId)
+        if (tab.viewPinned && valid) continue
         const fallback = this.resolveView(tab.file)
-        if (fallback) tab.viewId = fallback.id
+        if (fallback) {
+          tab.viewId = fallback.id
+          if (!valid) tab.viewPinned = false
+        }
       }
     })
     this.touch()
@@ -362,7 +367,24 @@ export class CnoteWorkspaceStore {
     if (this.loadingPaths.has(path)) return null
     this.loadingPaths.add(path)
     try {
-      const file = await api('file', { path })
+      let file
+      try {
+        file = await api('file', { path })
+      } catch (readError) {
+        // Images, PDFs and other binary assets cannot be decoded as text.
+        // Fall back to the indexed snapshot so their view plugin can render
+        // the file through the raw asset route.
+        const meta = await api('meta', { path }).catch(() => null)
+        if (!meta) throw readError
+        file = {
+          ...meta,
+          path: meta.path ?? path,
+          version: '',
+          content: '',
+          contentHash: meta.contentHash ?? null,
+          backlinks: [],
+        }
+      }
       if (!file) throw new Error('empty file response')
       const pane = options.paneId ? this.pane(options.paneId) : this.activePane()
       const target = pane ?? this.activePane()
@@ -373,6 +395,7 @@ export class CnoteWorkspaceStore {
         id: uid('tab'),
         path: file.path,
         viewId: view.id,
+        viewPinned: false,
         title: tabTitle(file),
         content: file.content,
         savedContent: file.content,
@@ -412,6 +435,7 @@ export class CnoteWorkspaceStore {
       id: uid('tab'),
       path: options.path ?? null,
       viewId: view.id,
+      viewPinned: true,
       title: options.title ?? view.title,
       content: options.content ?? '',
       savedContent: options.content ?? '',
@@ -539,6 +563,7 @@ export class CnoteWorkspaceStore {
     const found = this.findTab(tabId)
     if (!found || !this.views.has(viewId)) return
     found.tab.viewId = viewId
+    found.tab.viewPinned = true
     this.touch()
   }
 
@@ -636,7 +661,7 @@ export class CnoteWorkspaceStore {
         type: 'pane',
         tabs: node.tabs
           .filter((tab) => typeof tab.path === 'string' && tab.path !== '')
-          .map((tab) => ({ path: tab.path, viewId: tab.viewId })),
+          .map((tab) => ({ path: tab.path, viewId: tab.viewId, pinned: tab.viewPinned === true })),
         activeIndex: Math.max(0, node.tabs.findIndex((tab) => tab.id === node.activeTabId)),
       }
     }
@@ -670,7 +695,11 @@ export class CnoteWorkspaceStore {
       const tabs = Array.isArray(node.tabs)
         ? node.tabs
             .filter((entry) => entry && typeof entry.path === 'string' && entry.path !== '')
-            .map((entry) => makeEmptyTab(entry.path, typeof entry.viewId === 'string' ? entry.viewId : 'cnote.text'))
+            .map((entry) => makeEmptyTab(
+              entry.path,
+              typeof entry.viewId === 'string' ? entry.viewId : 'cnote.text',
+              entry.pinned === true,
+            ))
         : []
       const activeIndex = Number.isInteger(node.activeIndex) ? Math.max(0, Math.min(node.activeIndex, tabs.length - 1)) : 0
       return makePane(tabs, tabs[activeIndex] ? tabs[activeIndex].id : null)
@@ -701,7 +730,7 @@ export class CnoteWorkspaceStore {
       tab.dirty = false
       tab.loading = false
       tab.error = null
-      if (!tab.viewId || !this.views.has(tab.viewId)) {
+      if (!tab.viewPinned && (!tab.viewId || !this.views.has(tab.viewId))) {
         const view = this.resolveView(file)
         if (view) tab.viewId = view.id
       }

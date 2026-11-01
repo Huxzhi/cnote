@@ -6,7 +6,7 @@
  * @module dsh-vault-index/service
  */
 import { Service } from '@deepseek-ai/cordis';
-import type { LinkKind, LinkResolution, VaultBacklink, VaultFileContent, VaultFilePage, VaultFileSnapshot, VaultIndexService, VaultIndexStatus, VaultLink, VaultMetadata, VaultQuery, VaultWriteOptions, VaultWriteResult } from './api.js';
+import type { LinkKind, LinkResolution, VaultAsset, VaultBacklink, VaultFileContent, VaultFilePage, VaultFileSnapshot, VaultIndexService, VaultIndexStatus, VaultLink, VaultMetadata, VaultQuery, VaultWriteOptions, VaultWriteResult } from './api.js';
 import type { Config } from './config.js';
 import type { VaultHostContext } from './context.js';
 export declare class VaultIndexServiceImpl extends Service implements VaultIndexService {
@@ -45,6 +45,11 @@ export declare class VaultIndexServiceImpl extends Service implements VaultIndex
     getFile(path: string): VaultFileSnapshot | null;
     getMetadata(path: string): VaultMetadata | null;
     readFile(filePath: string): Promise<VaultFileContent>;
+    /**
+     * Read raw bytes for a non-text asset (image, PDF). Blocked paths and Vault
+     * containment are enforced by the same resolver as text reads.
+     */
+    readAsset(filePath: string, maxBytes?: number): Promise<VaultAsset>;
     writeFile(filePath: string, content: string, options?: VaultWriteOptions): Promise<VaultWriteResult>;
     getOutgoingLinks(path: string): readonly VaultLink[];
     getBacklinks(path: string): readonly VaultBacklink[];

@@ -1,6 +1,6 @@
 {
   "name": "cnote-index",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "cnote index service for DeepSeek Harness: metadata, tags, wiki/Markdown links, backlinks and version-guarded text IO",
   "type": "module",
   "main": "lib/index.js",

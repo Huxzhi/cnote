@@ -17,7 +17,21 @@ function serviceStub() {
       nextCursor: null,
     }),
     getTags: () => [],
+    getFile: (path: string) => ({
+      path,
+      title: 'A',
+      tags: [],
+      metadata: { title: 'A', aliases: [], tags: [], frontmatter: {}, headings: [], attachment: null },
+      outgoing: [],
+    }),
     readFile: async (path: string) => ({ path, content: '# A' }),
+    readAsset: async (path: string) => ({
+      path,
+      version: 'v1',
+      size: 3,
+      mime: 'image/png',
+      bytes: new Uint8Array([1, 2, 3]),
+    }),
     writeFile: async (path: string, content: string) => ({
       path,
       content,
@@ -65,12 +79,14 @@ async function call(
   return response.json()
 }
 
-test('registers the expected POST routes', () => {
+test('registers the expected routes', () => {
   const routes = setup()
   assert.deepEqual(
     routes.map((route) => route.path).sort(),
     [
+      '/api/vault-index/asset',
       '/api/vault-index/file',
+      '/api/vault-index/meta',
       '/api/vault-index/refresh',
       '/api/vault-index/resolve',
       '/api/vault-index/tree',
@@ -96,6 +112,20 @@ test('routes answer the ok/value envelope', async () => {
   })
   assert.equal(written.ok, true)
   assert.equal(written.value.indexed, true)
+})
+
+test('asset route serves raw bytes', async () => {
+  const routes = setup()
+  const asset = routes.find((item) => item.path.endsWith('/asset'))
+  assert.ok(asset)
+  const response = await asset.fetch(
+    new Request('http://local/api/vault-index/asset?path=img.png', {
+      method: 'GET',
+    }),
+  )
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('content-type'), 'image/png')
+  assert.equal((await response.arrayBuffer()).byteLength, 3)
 })
 
 test('routes keep errors machine-readable', async () => {

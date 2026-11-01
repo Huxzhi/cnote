@@ -9,7 +9,7 @@ DeepSeek Harness Host 插件：把一个 cnote 库目录当作真相源，扫描
 - 递归扫描 Vault，支持排除规则、屏蔽路径、`maxFiles` 上限和符号链接逃逸检查。
 - `blockedPaths` 命中后索引、读取、写入全部拒绝；`exclude` 只影响索引。
 - `readFile` / `writeFile`：文本读取与带 `FsVersion` 守卫的写入；新文件需显式 `create: true`。
-- 同源 HTTP 路由 `/api/vault-index/{tree,file,write,resolve,refresh}`，供 Client 插件通过 DSH `connection` 服务调用。
+- 同源 HTTP 路由 `/api/vault-index/{tree,file,meta,asset,write,resolve,refresh}`，供 Client 插件通过 DSH `connection` 服务调用；`asset` 以 GET 返回图片/PDF 原始字节，`meta` 返回二进制文件的索引快照。
 - Markdown：frontmatter（安全 YAML）、标题、别名、标签（frontmatter + 正文 `#tag`）、`[[wiki]]`、`![[embed]]`、Markdown 链接/图片、引用式链接、自动链接。
 - 其他文件：MIME、文件级 metadata；图片可读取 PNG/JPEG/GIF/WebP/BMP/ICO 头部宽高。
 - 出链、反链、歧义与缺失链接；解析结果在内存中派生，不持久化。
@@ -116,17 +116,19 @@ export function apply(ctx: Context): void {
 
 ### 客户端路由
 
-当 Host 挂载 `connection` 服务时，插件注册以下 POST 路由，供 [dsh-vault-browser](../dsh-vault-browser/README.md) 等同源 Client 使用：
+当 Host 挂载 `connection` 服务时，插件注册以下路由，供 [cnote](../dsh-vault-browser/README.md) 等同源 Client 使用：
 
 ```text
-/api/vault-index/tree     文件列表、status、tags
-/api/vault-index/file     { path } -> 正文 + metadata + 出链/反链
-/api/vault-index/write    { path, content, expectedVersion?, create? }
-/api/vault-index/resolve  { target, from?, kind? }
-/api/vault-index/refresh  重新扫描
+POST /api/vault-index/tree     文件列表、status、tags
+POST /api/vault-index/file     { path } -> 正文 + metadata + 出链/反链
+POST /api/vault-index/meta     { path } -> 文件快照（二进制附件的 metadata）
+GET  /api/vault-index/asset    ?path= -> 图片/PDF 原始字节
+POST /api/vault-index/write    { path, content, expectedVersion?, create? }
+POST /api/vault-index/resolve  { target, from?, kind? }
+POST /api/vault-index/refresh  重新扫描
 ```
 
-路由统一返回 `{ ok: true, value }` 或 `{ ok: false, error: { code, message, path? } }`，并设置 `cache-control: no-store`。没有 `connection` 的 headless profile 不注册路由，Host 服务本身不受影响。
+JSON 路由返回 `{ ok: true, value }` 或 `{ ok: false, error: { code, message, path? } }`；asset 直接返回原始字节和对应 MIME，失败时返回错误 JSON。所有路由设置 `cache-control: no-store`。没有 `connection` 的 headless profile 不注册路由，Host 服务本身不受影响。
 
 ### 事件
 
@@ -160,7 +162,7 @@ vault_index_v1_<sha256(normalizedPath).slice(0, 12)>
 - 写入必须先读取版本；缺少 `expectedVersion` 会拒绝覆盖，避免并发静默覆盖。
 - `blockedPaths` 同时约束索引和文件 API；`exclude` 只约束索引。
 - 单活动 Vault：一个服务实例只服务一个 Vault。
-- 客户端只负责配置页；Vault 浏览器是独立的 [dsh-vault-browser](../dsh-vault-browser/README.md) 包。
+- 客户端只负责配置页；cnote 浏览界面是独立的 [cnote](../dsh-vault-browser/README.md) 包。
 - 不提供全文检索或 Markdown 渲染服务；这些由浏览器客户端或独立消费者实现。
 - 解析失败只影响单个文件；配置/存储错误通过 status 和 `error` 事件暴露。
 
@@ -180,5 +182,5 @@ pnpm build
 - domain 名使用 `vault_index_v1_<key>`（存储 unit 名称限制）。
 - 配置入口在侧栏 Plugins 的行配置页，而不是 Settings；`0.2.1-rc.3` 没有自动生成 Host Config 表单的界面。
 - 服务在只读索引之外增加了 `readFile`/`writeFile`，并新增 `blockedPaths`；设计稿的“只读”约束仍适用于默认索引路径，写操作只走显式 API。
-- 客户端状态/浏览界面拆到独立包 [dsh-vault-browser](../dsh-vault-browser/README.md)，本包只保留配置页。
+- 客户端状态/浏览界面拆到独立包 [cnote](../dsh-vault-browser/README.md)，本包只保留配置页。
 - 增量身份变化时会重新评估所有来源的出链（保证新增同名文件导致的歧义变化正确），而不是只重算 `dirtyLinkSources`；结果仍只广播真实变化。
