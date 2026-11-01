@@ -1,0 +1,25 @@
+{
+  "name": "cnote",
+  "version": "0.7.0",
+  "description": "cnote bundle: required Host index plus optional shell, workspace, Markdown, image and PDF plugins",
+  "type": "module",
+  "main": "index.js",
+  "files": [
+    "cordis.patch.yml",
+    "index.js",
+    "packages",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "keywords": ["dsh", "cnote", "vault", "workspace", "cm6"],
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.1-rc.3 <0.3.0"
+  }
+}

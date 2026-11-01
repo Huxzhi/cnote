@@ -1,0 +1,13 @@
+- insert:
+    - id: cnote-host
+      name: ./packages/host
+    - id: cnote-shell
+      name: ./packages/shell
+    - id: cnote-workspace
+      name: ./packages/workspace
+    - id: cnote-cm6
+      name: ./packages/cm6
+    - id: cnote-image
+      name: ./packages/image
+    - id: cnote-pdf
+      name: ./packages/pdf

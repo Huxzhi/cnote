@@ -1,0 +1,10 @@
+{
+  "meta": {
+    "title": "cnote-host",
+    "description": "cnote 的 Host 索引：扫描库文件、标签、双链与反链，并提供受版本保护的文本读写。"
+  },
+  "config": {
+    "title": "cnote-host",
+    "intro": "配置 cnote 库根目录、屏蔽路径、监听与索引上限。"
+  }
+}
