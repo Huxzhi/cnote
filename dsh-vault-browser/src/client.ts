@@ -3,13 +3,14 @@
  */
 // @ts-nocheck
 import * as React from 'react'
-import { CM6Editor } from './preview.ts'
+import { api } from './api.ts'
+import { createWorkspaceStore } from './workspace.ts'
+import { registerBuiltinViews, WorkspacePanes } from './workspace-ui.ts'
 
     const h = React.createElement
 
     const NS = 'vaultBrowser'
     const PANEL = 'cnote'
-    const API = '/api/vault-index'
 
     const zh = {
       panel: 'cnote',
@@ -55,6 +56,10 @@ import { CM6Editor } from './preview.ts'
       previewLimit: '正文过大，仅显示前 200 KB。',
       filters: '筛选',
       clearFilter: '清除筛选',
+      hideLeft: '隐藏文件栏',
+      showLeft: '显示文件栏',
+      hideRight: '隐藏信息栏',
+      showRight: '显示信息栏',
       kindNote: '笔记',
       kindAttachment: '附件',
       kindOther: '其他',
@@ -106,6 +111,10 @@ import { CM6Editor } from './preview.ts'
       previewLimit: 'The file is large; only the first 200 KB is rendered.',
       filters: 'Filter',
       clearFilter: 'Clear filter',
+      hideLeft: 'Hide files panel',
+      showLeft: 'Show files panel',
+      hideRight: 'Hide info panel',
+      showRight: 'Show info panel',
       kindNote: 'Note',
       kindAttachment: 'Attachment',
       kindOther: 'Other',
@@ -277,40 +286,6 @@ import { CM6Editor } from './preview.ts'
       empty: { padding: '40px 20px', textAlign: 'center', color: 'var(--dsw-alias-label-secondary, inherit)' },
     }
 
-    async function api(action, body = {}) {
-      const response = await fetch(`${API}/${action}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      let payload
-      try {
-        payload = await response.json()
-      } catch {
-        throw new Error(`HTTP ${response.status}`)
-      }
-      if (payload !== null && typeof payload === 'object' && payload.ok === true) {
-        return payload.value
-      }
-      const message =
-        payload && typeof payload === 'object' && payload.error && typeof payload.error.message === 'string'
-          ? payload.error.message
-          : `HTTP ${response.status}`
-      throw new Error(message)
-    }
-
-    function stripFrontmatter(content) {
-      if (!content.startsWith('---')) return content
-      const lines = content.split('\n')
-      for (let index = 1; index < lines.length; index++) {
-        const line = lines[index].replace(/\r$/, '').trim()
-        if (line === '---' || line === '...') {
-          return lines.slice(index + 1).join('\n')
-        }
-      }
-      return content
-    }
-
     function buildTree(files) {
       const root = { dirs: new Map(), files: [] }
       for (const file of files) {
@@ -419,31 +394,75 @@ import { CM6Editor } from './preview.ts'
       return h('span', { style: styles.status }, parts.join(' · '))
     }
 
-    function VaultPage({ t, openConfig }) {
+    function ResizeHandle({ side, width, workspace }) {
+      const start = (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        const origin = event.clientX
+        const initial = width
+        const previous = document.body.style.userSelect
+        document.body.style.userSelect = 'none'
+        const move = (moveEvent) => {
+          const delta = side === 'left' ? moveEvent.clientX - origin : origin - moveEvent.clientX
+          workspace.setRegionWidth(side, initial + delta)
+        }
+        const stop = () => {
+          window.removeEventListener('pointermove', move)
+          window.removeEventListener('pointerup', stop)
+          document.body.style.userSelect = previous
+        }
+        window.addEventListener('pointermove', move)
+        window.addEventListener('pointerup', stop)
+      }
+      return h('div', {
+        role: 'separator',
+        title: 'Drag to resize',
+        style: {
+          flex: '0 0 6px',
+          cursor: 'col-resize',
+          background: 'transparent',
+          position: 'relative',
+          zIndex: 2,
+        },
+        onPointerDown: start,
+      })
+    }
+
+    function VaultPage({ t, openConfig, workspace }) {
       const [snapshot, setSnapshot] = React.useState(null)
       const [loadState, setLoadState] = React.useState('loading')
       const [error, setError] = React.useState(null)
-      const [selected, setSelected] = React.useState(null)
-      const [file, setFile] = React.useState(null)
-      const [fileLoading, setFileLoading] = React.useState(false)
       const [query, setQuery] = React.useState('')
       const [collapsed, setCollapsed] = React.useState(() => new Set())
-      const [editing, setEditing] = React.useState(false)
-      const [draft, setDraft] = React.useState('')
-      const [saving, setSaving] = React.useState(false)
       const [notice, setNotice] = React.useState(null)
+      const restored = React.useRef(false)
+      const workspaceState = React.useSyncExternalStore(
+        workspace.subscribe,
+        workspace.getSnapshot,
+        workspace.getSnapshot,
+      )
+      const activeTab = workspace.activeTab()
+      const file = activeTab ? activeTab.file : null
+      const selected = activeTab ? activeTab.path : null
 
-      async function loadTree() {
-        setLoadState('loading')
+      async function loadTree({ initial = false } = {}) {
+        if (initial) setLoadState('loading')
         setError(null)
         try {
           const value = await api('tree')
           setSnapshot(value)
           setLoadState('ready')
-          if (!selected && value.files.length > 0) {
-            const first =
-              value.files.find((item) => item.kind === 'note') ?? value.files[0]
-            void openFile(first.path)
+          workspace.setAfterSave(() => {
+            void loadTree()
+          })
+          if (!restored.current) {
+            restored.current = true
+            workspace.setVaultKey(value.status && value.status.activePath ? value.status.activePath : 'default')
+            const restoredTabs = await workspace.restore()
+            if (!restoredTabs && value.files.length > 0) {
+              const first = value.files.find((item) => item.kind === 'note') ?? value.files[0]
+              void workspace.openFile(first.path)
+            }
           }
         } catch (cause) {
           setLoadState('error')
@@ -451,32 +470,18 @@ import { CM6Editor } from './preview.ts'
         }
       }
 
-      async function openFile(path) {
-        setSelected(path)
-        setFile(null)
-        setFileLoading(true)
-        setEditing(false)
-        setNotice(null)
-        try {
-          const value = await api('file', { path })
-          setFile(value)
-          setDraft(value.content)
-          // cnote opens notes in the editable CM6 view. The rendered view is
-          // CM6 too, but editing is the default so the panel never falls back
-          // to a separate non-CM6 textarea.
-          setEditing(true)
-        } catch (cause) {
-          setNotice({ kind: 'error', text: cause instanceof Error ? cause.message : String(cause) })
-        } finally {
-          setFileLoading(false)
-        }
-      }
-
       React.useEffect(() => {
-        void loadTree()
+        void loadTree({ initial: true })
         // A single mount read; refresh is explicit.
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [])
+
+      React.useEffect(
+        () => () => {
+          workspace.setAfterSave(null)
+        },
+        [workspace],
+      )
 
       const tree = React.useMemo(() => buildTree(snapshot ? snapshot.files : []), [snapshot])
       const filtered = React.useMemo(() => {
@@ -497,40 +502,23 @@ import { CM6Editor } from './preview.ts'
           return
         }
         try {
-          const resolution = await api('resolve', { target, from: selected || undefined, kind })
+          const resolution = await api('resolve', {
+            target,
+            from: selected || undefined,
+            kind,
+          })
           if (resolution.kind === 'resolved') {
-            await openFile(resolution.path)
+            await workspace.openFile(resolution.path)
           } else if (resolution.kind === 'ambiguous') {
-            setNotice({ kind: 'error', text: `${t('ambiguous')}: ${resolution.candidates.map((item) => item.path).join(', ')}` })
+            setNotice({
+              kind: 'error',
+              text: `${t('ambiguous')}: ${resolution.candidates.map((item) => item.path).join(', ')}`,
+            })
           } else {
             setNotice({ kind: 'error', text: t('missing') })
           }
         } catch (cause) {
           setNotice({ kind: 'error', text: cause instanceof Error ? cause.message : String(cause) })
-        }
-      }
-
-      const save = async (content = draft) => {
-        if (!file) return
-        setSaving(true)
-        setNotice(null)
-        try {
-          const result = await api('write', {
-            path: file.path,
-            content,
-            expectedVersion: file.version,
-          })
-          setEditing(false)
-          await loadTree()
-          await openFile(file.path)
-          setNotice({
-            kind: result.indexed ? 'info' : 'error',
-            text: result.warning ? `${t('saved')} (${result.warning})` : t('saved'),
-          })
-        } catch (cause) {
-          setNotice({ kind: 'error', text: `${t('saveFailed')}: ${cause instanceof Error ? cause.message : String(cause)}` })
-        } finally {
-          setSaving(false)
         }
       }
 
@@ -547,15 +535,18 @@ import { CM6Editor } from './preview.ts'
             create: true,
           })
           await loadTree()
-          await openFile(normalized)
+          await workspace.openFile(normalized)
         } catch (cause) {
-          setNotice({ kind: 'error', text: `${t('createFailed')}: ${cause instanceof Error ? cause.message : String(cause)}` })
+          setNotice({
+            kind: 'error',
+            text: `${t('createFailed')}: ${cause instanceof Error ? cause.message : String(cause)}`,
+          })
         }
       }
 
       const refresh = async () => {
         await loadTree()
-        if (selected) await openFile(selected)
+        await workspace.reloadActive()
       }
 
       if (loadState === 'loading' && snapshot === null) {
@@ -566,8 +557,12 @@ import { CM6Editor } from './preview.ts'
           'div',
           { style: styles.empty },
           h('p', { style: styles.error }, error || t('unconfigured')),
-          h('div', { style: { display: 'flex', gap: '8px', justifyContent: 'center' } },
-            openConfig ? h('button', { type: 'button', style: styles.primary, onClick: openConfig }, t('configure')) : null,
+          h(
+            'div',
+            { style: { display: 'flex', gap: '8px', justifyContent: 'center' } },
+            openConfig
+              ? h('button', { type: 'button', style: styles.primary, onClick: openConfig }, t('configure'))
+              : null,
             h('button', { type: 'button', style: styles.button, onClick: () => void loadTree() }, t('retry')),
           ),
         )
@@ -575,9 +570,9 @@ import { CM6Editor } from './preview.ts'
 
       const status = snapshot ? snapshot.status : null
       const ready = status && status.ready === true
-      const preview = file ? stripFrontmatter(file.content) : ''
-      const limited = preview.length > 200000
-      const visible = file ? (limited ? preview.slice(0, 200000) : preview) : ''
+      const visibleError = notice ? notice.text : workspaceState.error
+      const left = workspaceState.regions.left
+      const right = workspaceState.regions.right
 
       return h(
         'div',
@@ -585,9 +580,13 @@ import { CM6Editor } from './preview.ts'
         h(
           'header',
           { style: styles.header },
-          h('div', { style: styles.heading },
+          h(
+            'div',
+            { style: styles.heading },
             h('span', { style: styles.title }, t('title')),
-            ready ? h(StatusLine, { t, status }) : h('span', { style: styles.status }, status ? status.phase : ''),
+            ready
+              ? h(StatusLine, { t, status })
+              : h('span', { style: styles.status }, status ? status.phase : ''),
           ),
           h('input', {
             style: styles.search,
@@ -597,168 +596,240 @@ import { CM6Editor } from './preview.ts'
             disabled: !ready,
             onChange: (event) => setQuery(event.target.value),
           }),
+          h(
+            'button',
+            {
+              type: 'button',
+              style: { ...styles.button, padding: '5px 9px' },
+              title: left.visible ? t('hideLeft') : t('showLeft'),
+              onClick: () => workspace.toggleRegion('left'),
+            },
+            left.visible ? '◧' : '▢',
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              style: { ...styles.button, padding: '5px 9px' },
+              title: right.visible ? t('hideRight') : t('showRight'),
+              onClick: () => workspace.toggleRegion('right'),
+            },
+            right.visible ? '◨' : '▢',
+          ),
           h('button', { type: 'button', style: styles.button, onClick: () => void refresh(), disabled: !ready }, t('refresh')),
           h('button', { type: 'button', style: styles.button, onClick: () => void createNote(), disabled: !ready }, t('newNote')),
         ),
         h(
           'div',
           { style: styles.body },
-          h(
-            'aside',
-            { style: styles.tree },
-            !ready
-              ? h('div', { style: styles.empty },
-                  h(
-                    'p',
-                    null,
-                    status && status.configError
-                      ? status.configError.message
-                      : status && status.lastError
-                        ? status.lastError.message
-                        : t('unconfigured'),
-                  ),
-                  openConfig ? h('button', { type: 'button', style: styles.primary, onClick: openConfig }, t('configure')) : null,
-                  h('button', { type: 'button', style: styles.button, onClick: () => void loadTree() }, t('retry')),
-                )
-              : filtered !== null
-                ? filtered.length === 0
-                  ? h('div', { style: styles.empty }, t('noMatch'))
-                  : filtered.map((item) =>
-                      h('button', {
-                        key: item.path,
-                        type: 'button',
-                        title: item.path,
-                        style: { ...styles.file, ...(selected === item.path ? styles.activeFile : {}) },
-                        onClick: () => void openFile(item.path),
-                      }, item.path),
+          left.visible
+            ? h(
+                'aside',
+                { className: 'cnote-sidebar-left', style: { ...styles.tree, minWidth: 0, width: `${left.width}px`, flex: `0 0 ${left.width}px` } },
+                !ready
+                  ? h(
+                      'div',
+                      { style: styles.empty },
+                      h(
+                        'p',
+                        null,
+                        status && status.configError
+                          ? status.configError.message
+                          : status && status.lastError
+                            ? status.lastError.message
+                            : t('unconfigured'),
+                      ),
+                      openConfig
+                        ? h('button', { type: 'button', style: styles.primary, onClick: openConfig }, t('configure'))
+                        : null,
+                      h('button', { type: 'button', style: styles.button, onClick: () => void loadTree() }, t('retry')),
                     )
-                : snapshot.files.length === 0
-                  ? h('div', { style: styles.empty }, t('emptyTree'))
-                  : h(TreeNode, {
-                      node: tree,
-                      prefix: '',
-                      depth: 0,
-                      selected,
-                      collapsed,
-                      onToggle: (path) => {
-                        setCollapsed((current) => {
-                          const next = new Set(current)
-                          if (next.has(path)) next.delete(path)
-                          else next.add(path)
-                          return next
-                        })
-                      },
-                      onOpen: (path) => void openFile(path),
-                    }),
-          ),
+                  : filtered !== null
+                    ? filtered.length === 0
+                      ? h('div', { style: styles.empty }, t('noMatch'))
+                      : filtered.map((item) =>
+                          h(
+                            'button',
+                            {
+                              key: item.path,
+                              type: 'button',
+                              title: item.path,
+                              style: { ...styles.file, ...(selected === item.path ? styles.activeFile : {}) },
+                              onClick: () => void workspace.openFile(item.path),
+                            },
+                            item.path,
+                          ),
+                        )
+                    : snapshot.files.length === 0
+                      ? h('div', { style: styles.empty }, t('emptyTree'))
+                      : h(TreeNode, {
+                          node: tree,
+                          prefix: '',
+                          depth: 0,
+                          selected,
+                          collapsed,
+                          onToggle: (path) => {
+                            setCollapsed((current) => {
+                              const next = new Set(current)
+                              if (next.has(path)) next.delete(path)
+                              else next.add(path)
+                              return next
+                            })
+                          },
+                          onOpen: (path) => void workspace.openFile(path),
+                        }),
+              )
+            : null,
+          left.visible ? h(ResizeHandle, { side: 'left', width: left.width, workspace }) : null,
           h(
             'main',
-            { style: styles.content },
-            notice ? h('p', { style: { ...styles.notice, ...(notice.kind === 'error' ? styles.error : {}) } }, notice.text) : null,
-            !file
-              ? h('div', { style: styles.empty },
-                  h('p', null, t('emptyFile')),
-                  snapshot && snapshot.tags.length > 0
-                    ? h('div', { style: { display: 'flex', gap: '6px', justifyContent: 'center', flexWrap: 'wrap' } }, snapshot.tags.slice(0, 20).map((tag) => tagButton(tag, () => setQuery(`tag:${tag}`))))
-                    : null,
-                )
-              : h(
-                  'article',
-                  null,
-                  h(
-                    'div',
-                    { style: { display: 'flex', gap: '12px', alignItems: 'flex-start', marginBottom: '12px' } },
-                    h('div', { style: { flex: '1 1 auto', minWidth: 0 } },
-                      h('h1', { style: { margin: '0 0 4px', fontSize: '22px' } }, file.metadata.title),
-                      h('div', { style: { ...styles.muted, fontSize: '11px', wordBreak: 'break-all' } }, file.path),
-                      file.metadata.tags.length > 0
-                        ? h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' } }, file.metadata.tags.map((tag) => tagButton(tag, () => setQuery(`tag:${tag}`))))
-                        : null,
-                    ),
-                    h('div', { style: { display: 'flex', gap: '8px' } },
-                      editing
-                        ? [
-                            h('button', { key: 'save', type: 'button', style: styles.primary, disabled: saving, onClick: () => void save() }, saving ? t('saving') : t('save')),
-                            h('button', { key: 'cancel', type: 'button', style: styles.button, disabled: saving, onClick: () => { setDraft(file.content); setEditing(false) } }, t('cancel')),
-                          ]
-                        : h('button', { type: 'button', style: styles.button, onClick: () => { setDraft(file.content); setEditing(true) } }, t('edit')),
-                    ),
-                  ),
-                  h(
-                    'div',
-                    null,
-                    limited && !editing
-                      ? h('p', { style: styles.muted }, t('previewLimit'))
-                      : null,
-                    h(CM6Editor, {
-                      content: editing ? draft : visible,
-                      file,
-                      editable: editing,
-                      onChange: (value) => setDraft(value),
-                      onSave: (value) => void save(value),
-                      onOpen: (path) => void openFile(path),
-                    }),
-                  ),
-                ),
-          ),
-          h(
-            'aside',
-            { style: styles.meta },
-            file
+            {
+              style: {
+                ...styles.content,
+                display: 'flex',
+                flexDirection: 'column',
+                padding: 0,
+                overflow: 'hidden',
+              },
+            },
+            visibleError
               ? h(
-                  'div',
-                  null,
-                  h('section', { style: styles.section },
-                    h('h2', { style: styles.sectionTitle }, t('metadata')),
-                    h('div', { style: { display: 'grid', gap: '6px', fontSize: '12px' } },
-                      h('div', null, `${t('size')}: ${file.size}`),
-                      h('div', null, `${t('version')}: ${file.version}`),
-                      h('div', { style: { wordBreak: 'break-all' } }, `${t('hash')}: ${file.contentHash}`),
-                    ),
-                    h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' } }, file.metadata.tags.length > 0 ? file.metadata.tags.map((tag) => tagButton(tag, () => setQuery(`tag:${tag}`))) : h('span', { style: styles.muted }, t('noTags'))),
-                    file.metadata.aliases.length > 0
-                      ? h('div', { style: { marginTop: '10px', fontSize: '12px' } }, h('div', { style: styles.sectionTitle }, t('aliases')), file.metadata.aliases.map((alias) => h('div', { key: alias }, alias)))
-                      : null,
-                  ),
-                  h('section', { style: styles.section },
-                    h('h2', { style: styles.sectionTitle }, t('headings')),
-                    file.metadata.headings.length === 0
-                      ? h('span', { style: styles.muted }, '—')
-                      : file.metadata.headings.map((heading, index) => h('div', { key: index, style: { paddingLeft: `${(heading.level - 1) * 12}px`, fontSize: '12px', marginBottom: '3px' } }, `${heading.text} `, h('span', { style: styles.muted }, `L${heading.line}`))),
-                  ),
-                  h('section', { style: styles.section },
-                    h('h2', { style: styles.sectionTitle }, t('frontmatter')),
-                    h('pre', { style: styles.code }, JSON.stringify(file.metadata.frontmatter, null, 2)),
-                  ),
-                  h('section', { style: styles.section },
-                    h('h2', { style: styles.sectionTitle }, t('backlinks')),
-                    file.backlinks.length === 0
-                      ? h('span', { style: styles.muted }, t('noBacklinks'))
-                      : file.backlinks.map((backlink) =>
-                          h('button', {
-                            key: backlink.source,
-                            type: 'button',
-                            style: { ...styles.file, padding: 0, marginBottom: '4px', color: 'var(--dsw-alias-brand-primary, #0f766e)' },
-                            onClick: () => void openFile(backlink.source),
-                          }, `${backlink.source} (${backlink.links.length})`),
-                        ),
-                  ),
-                  h('section', { style: styles.section },
-                    h('h2', { style: styles.sectionTitle }, t('outgoing')),
-                    file.outgoing.length === 0
-                      ? h('span', { style: styles.muted }, t('noOutgoing'))
-                      : file.outgoing.map((link, index) =>
-                          h('button', {
-                            key: `${index}:${link.targetRaw}`,
-                            type: 'button',
-                            style: { ...styles.file, padding: 0, marginBottom: '4px', color: link.targetPath ? 'var(--dsw-alias-brand-primary, #0f766e)' : 'var(--dsw-alias-label-secondary, inherit)' },
-                            onClick: () => void follow(link.targetRaw, link.kind),
-                          }, `${link.kind === 'embed' ? '📎 ' : ''}${link.targetPath || link.targetRaw}${link.anchor ? `#${link.anchor}` : ''}`),
-                        ),
-                  ),
+                  'p',
+                  {
+                    style: {
+                      ...styles.notice,
+                      margin: '8px 12px',
+                      ...(notice && notice.kind === 'error' ? styles.error : {}),
+                      flex: '0 0 auto',
+                    },
+                  },
+                  visibleError,
                 )
-              : h('div', { style: styles.empty }, t('emptyFile')),
+              : null,
+            h(
+              'div',
+              { style: { flex: '1 1 auto', minWidth: 0, minHeight: 0, display: 'flex' } },
+              h(WorkspacePanes, { store: workspace, t }),
+            ),
           ),
+          right.visible ? h(ResizeHandle, { side: 'right', width: right.width, workspace }) : null,
+          right.visible
+            ? h(
+                'aside',
+                { className: 'cnote-sidebar-right', style: { ...styles.meta, minWidth: 0, width: `${right.width}px`, flex: `0 0 ${right.width}px` } },
+                file
+                  ? h(
+                      'div',
+                      null,
+                      h(
+                        'section',
+                        { style: styles.section },
+                        h('h2', { style: styles.sectionTitle }, t('metadata')),
+                        h(
+                          'div',
+                          { style: { display: 'grid', gap: '6px', fontSize: '12px' } },
+                          h('div', null, `${t('size')}: ${file.size}`),
+                          h('div', null, `${t('version')}: ${file.version}`),
+                          h('div', { style: { wordBreak: 'break-all' } }, `${t('hash')}: ${file.contentHash}`),
+                        ),
+                        h(
+                          'div',
+                          { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
+                          file.metadata.tags.length > 0
+                            ? file.metadata.tags.map((tag) => tagButton(tag, () => setQuery(`tag:${tag}`)))
+                            : h('span', { style: styles.muted }, t('noTags')),
+                        ),
+                        file.metadata.aliases.length > 0
+                          ? h(
+                              'div',
+                              { style: { marginTop: '10px', fontSize: '12px' } },
+                              h('div', { style: styles.sectionTitle }, t('aliases')),
+                              file.metadata.aliases.map((alias) => h('div', { key: alias }, alias)),
+                            )
+                          : null,
+                      ),
+                      h(
+                        'section',
+                        { style: styles.section },
+                        h('h2', { style: styles.sectionTitle }, t('headings')),
+                        file.metadata.headings.length === 0
+                          ? h('span', { style: styles.muted }, '—')
+                          : file.metadata.headings.map((heading, index) =>
+                              h(
+                                'div',
+                                {
+                                  key: index,
+                                  style: {
+                                    paddingLeft: `${(heading.level - 1) * 12}px`,
+                                    fontSize: '12px',
+                                    marginBottom: '3px',
+                                  },
+                                },
+                                `${heading.text} `,
+                                h('span', { style: styles.muted }, `L${heading.line}`),
+                              ),
+                            ),
+                      ),
+                      h(
+                        'section',
+                        { style: styles.section },
+                        h('h2', { style: styles.sectionTitle }, t('frontmatter')),
+                        h('pre', { style: styles.code }, JSON.stringify(file.metadata.frontmatter, null, 2)),
+                      ),
+                      h(
+                        'section',
+                        { style: styles.section },
+                        h('h2', { style: styles.sectionTitle }, t('backlinks')),
+                        file.backlinks.length === 0
+                          ? h('span', { style: styles.muted }, t('noBacklinks'))
+                          : file.backlinks.map((backlink) =>
+                              h(
+                                'button',
+                                {
+                                  key: backlink.source,
+                                  type: 'button',
+                                  style: {
+                                    ...styles.file,
+                                    padding: 0,
+                                    marginBottom: '4px',
+                                    color: 'var(--dsw-alias-brand-primary, #0f766e)',
+                                  },
+                                  onClick: () => void workspace.openFile(backlink.source),
+                                },
+                                `${backlink.source} (${backlink.links.length})`,
+                              ),
+                            ),
+                      ),
+                      h(
+                        'section',
+                        { style: styles.section },
+                        h('h2', { style: styles.sectionTitle }, t('outgoing')),
+                        file.outgoing.length === 0
+                          ? h('span', { style: styles.muted }, t('noOutgoing'))
+                          : file.outgoing.map((link, index) =>
+                              h(
+                                'button',
+                                {
+                                  key: `${index}:${link.targetRaw}`,
+                                  type: 'button',
+                                  style: {
+                                    ...styles.file,
+                                    padding: 0,
+                                    marginBottom: '4px',
+                                    color: link.targetPath
+                                      ? 'var(--dsw-alias-brand-primary, #0f766e)'
+                                      : 'var(--dsw-alias-label-secondary, inherit)',
+                                  },
+                                  onClick: () => void follow(link.targetRaw, link.kind),
+                                },
+                                `${link.kind === 'embed' ? '📎 ' : ''}${link.targetPath || link.targetRaw}${link.anchor ? `#${link.anchor}` : ''}`,
+                              ),
+                            ),
+                      ),
+                    )
+                  : h('div', { style: styles.empty }, t('emptyFile')),
+              )
+            : null,
         ),
       )
     }
@@ -767,6 +838,10 @@ export default {
       inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'vault-browser: locale')
+        const workspace = createWorkspaceStore()
+        registerBuiltinViews(workspace)
+        if (typeof ctx.provide === 'function') ctx.provide('cnoteWorkspace', workspace)
+        ctx.effect(() => () => workspace.dispose(), 'cnote: workspace')
         const openConfig = () => {
           const nav = ctx.get ? ctx.get('pluginNavigation') : undefined
           if (nav && typeof nav.openBundle === 'function') {
@@ -783,7 +858,7 @@ export default {
         ctx.slots.inject('main', () =>
           ctx.slots.register(
             { name: 'main', key: PANEL, locale: NS },
-            (props) => h(VaultPage, { ...props, openConfig }),
+            (props) => h(VaultPage, { ...props, openConfig, workspace }),
           ),
         )
       },

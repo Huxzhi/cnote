@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "cnote",
-    "description": "内置 CM6 编辑器的 cnote 客户端：浏览文件、元信息、反链与双链。"
+    "description": "cnote 工作区客户端：多 tab、分屏、ViewRegistry、内置 CM6 编辑器与双链浏览。"
   }
 }

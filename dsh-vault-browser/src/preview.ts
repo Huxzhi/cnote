@@ -137,6 +137,7 @@ export function CM6Editor({
   content,
   file,
   editable = false,
+  visible = true,
   onChange,
   onSave,
   onOpen,
@@ -144,6 +145,7 @@ export function CM6Editor({
   content: string
   file: PreviewFile
   editable?: boolean
+  visible?: boolean
   onChange?(value: string): void
   onSave?(value: string): void
   onOpen(path: string): void
@@ -187,6 +189,11 @@ export function CM6Editor({
     // parent state changes caused by typing must not be dispatched back into it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file.path, file.outgoing, editable])
+
+  React.useEffect(() => {
+    if (!visible) return
+    viewRef.current?.requestMeasure()
+  }, [visible])
 
   return React.createElement('div', {
     ref: hostRef,

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "cnote",
-    "description": "cnote client with a built-in CM6 editor: files, metadata, backlinks and wiki links."
+    "description": "cnote workspace client: tabs, splits, ViewRegistry, built-in CM6 editor and wiki links."
   }
 }
