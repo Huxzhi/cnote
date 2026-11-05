@@ -14,7 +14,7 @@ test('rename rewrites indexed backlinks and self-links while preserving anchors,
   }))
   await vault.initialize()
   const cache = await MetadataCache.create(vault)
-  const manager = new FileManager(new Workspace(new MemoryStorage()))
+  const manager = new FileManager(new Workspace(new MemoryStorage()), () => true, undefined, () => 'absolute')
   manager.setVault(vault, cache)
   try {
     await cache.rebuild()
@@ -40,6 +40,55 @@ class MemoryStorage {
     this.values.set(key, value)
   }
 }
+
+test('default short links shorten unique names and fall back to full vault paths for duplicates', async () => {
+  for (const duplicate of [false, true]) {
+    const vault = new Vault(new TestOpfsVault({
+      'notes/Old.md': '', 'Ref.md': '[[notes/Old#Heading|Label]] [[notes/Old]]',
+      ...(duplicate ? { 'other/New.md': '' } : {}),
+    }))
+    await vault.initialize()
+    const cache = await MetadataCache.create(vault)
+    const manager = new FileManager(new Workspace(new MemoryStorage()))
+    manager.setVault(vault, cache)
+    try {
+      await cache.rebuild()
+      await manager.renameEntry({ kind: 'file', name: 'Old.md', path: 'notes/Old.md' }, 'notes/New.md')
+      const target = duplicate ? 'notes/New' : 'New'
+      assert.equal(await vault.read('Ref.md'), `[[${target}#Heading|Label]] [[${target}]]`)
+      assert.ok(cache.getBacklinksForFile('notes/New.md').sources.has('Ref.md'))
+    } finally { manager.dispose(); cache.dispose(); vault.dispose() }
+  }
+})
+
+test('relative links resolve, track renames, and preserve outgoing targets when a source moves', async () => {
+  const vault = new Vault(new TestOpfsVault({
+    'notes/Old.md': '', 'notes/Sibling.md': '[[./Old]]',
+    'refs/Ref.md': '[[../notes/Old#Heading|Label]]', 'archive/.keep': '',
+  }))
+  await vault.initialize()
+  const cache = await MetadataCache.create(vault)
+  const manager = new FileManager(new Workspace(new MemoryStorage()), () => true, undefined, () => 'relative')
+  manager.setVault(vault, cache)
+  try {
+    await cache.rebuild()
+    assert.equal(cache.resolveLink('../notes/Old', 'refs/Ref.md').kind, 'resolved')
+    await manager.renameEntry({ kind: 'file', name: 'Old.md', path: 'notes/Old.md' }, 'notes/New.md')
+    assert.equal(await vault.read('notes/Sibling.md'), '[[./New]]')
+    assert.equal(await vault.read('refs/Ref.md'), '[[../notes/New#Heading|Label]]')
+    await manager.renameEntry({ kind: 'file', name: 'Ref.md', path: 'refs/Ref.md' }, 'Ref.md')
+    assert.equal(await vault.read('Ref.md'), '[[./notes/New#Heading|Label]]')
+    await manager.renameEntry({ kind: 'folder', name: 'notes', path: 'notes' }, 'archive/notes')
+    assert.equal(await vault.read('archive/notes/Sibling.md'), '[[./New]]')
+    assert.equal(await vault.read('Ref.md'), '[[./archive/notes/New#Heading|Label]]')
+    assert.ok(cache.getBacklinksForFile('archive/notes/New.md').sources.has('Ref.md'))
+    await vault.write('Ref.md', '[[./Future]]')
+    await cache.whenSettled()
+    await vault.write('Future.md', '')
+    await cache.whenSettled()
+    assert.ok(cache.getBacklinksForFile('Future.md').sources.has('Ref.md'))
+  } finally { manager.dispose(); cache.dispose(); vault.dispose() }
+})
 
 test('disabled automatic updates ask only for existing backlinks and honor all choices', async () => {
   for (const choice of [true, false, null]) {

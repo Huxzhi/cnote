@@ -42,7 +42,7 @@ export interface RelatedPagesContext {
   getMarkdownFiles(): readonly TaggableFile[]
   isBacklinkCollapsed(path: string): boolean
   setBacklinkCollapsed(path: string, collapsed: boolean): void
-  resolveLink(target: string): LinkResolution
+  resolveLink(target: string, sourcePath?: string): LinkResolution
   openFile(path: string): void | Promise<void>
 }
 
@@ -308,7 +308,7 @@ class RelatedPagesRenderer {
     host.title = path
     const view = createMarkdownContextPreview(host, {
       context: { before: null, line: context.line, after: null },
-      resolveLink: this.resolveLink,
+      resolveLink: target => this.resolveLink(target, path),
       openLink: this.openFile,
       openSource: () => this.openFile(path),
     })

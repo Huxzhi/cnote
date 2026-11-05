@@ -43,6 +43,7 @@ flowchart TD
 
 - **保存笔记**：编辑器产生修改 → TextFileView 保存流程 → Vault 带版本校验写入 → MetadataCache 接收解析结果或处理文件变化 → 订阅者刷新。编辑器已解析的数据可以交给索引，避免重复读取正文。
 - **重命名/移动**：FileManager 读取设置，必要时检查入链并询问 → 准备引用修改 → Vault 执行操作 → 成功后改写引用 → 索引与打开页面响应。文件操作与引用改写不是跨文件原子事务，部分失败须明确报告，不能伪装成完整成功。
+- **双链路径**：`metadata/wikiLinkPath.ts` 统一处理短链、库根路径和显式相对路径；重命名计划基于操作后的文件树检查重名。调用 `MetadataCache.resolveLink(target, sourcePath)` 时应传入实际来源笔记，尤其是嵌入和反链上下文；相对链接的增量索引使用解析后的库内路径作为依赖键。
 - **聚合界面**：MetadataCache 提供基础数据 → 查询逻辑过滤、排序 → View 展示。关闭标签或任务界面，不应关闭其他功能需要的基础数据解析。
 - **Markdown 渲染**：共享 Parser 识别语法 → CM6 StateField/ViewPlugin 生成 Decoration/Widget → 交互通过 transaction 更新文档或选区。
 

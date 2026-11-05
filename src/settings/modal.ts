@@ -1,3 +1,4 @@
+import type { WikiLinkPathFormat } from '../metadata/wikiLinkPath.ts'
 import { formatHotkey, type CommandManager } from '../commands.ts'
 import { Modal } from '../components/Modal.ts'
 import type { PluginManager } from '../plugins/plugins.ts'
@@ -32,6 +33,8 @@ type CoreSection = 'appearance' | 'editor' | 'files' | 'hotkeys' | 'plugins'
 type SectionId = CoreSection | `plugin:${string}`
 
 export interface FileSettingsController {
+  getLinkPathFormat(): WikiLinkPathFormat
+  setLinkPathFormat(format: WikiLinkPathFormat): void
   isUpdateLinksOnRenameEnabled(): boolean
   setUpdateLinksOnRename(enabled: boolean): void
   exportCache(): Promise<void>
@@ -475,6 +478,12 @@ export class SettingsModal extends Modal {
       .addToggle(toggle => toggle
         .setValue(this.fileSettings.isUpdateLinksOnRenameEnabled())
         .onChange(enabled => this.fileSettings.setUpdateLinksOnRename(enabled)))
+    new Setting(this.contentEl_)
+      .setName('更新双链的路径格式')
+      .setDesc('重命名或移动时使用。短链默认开启：名称唯一时只使用文件名；有重名时使用从库根目录开始的完整路径。相对路径以链接所在笔记为起点。')
+      .addDropdown(dropdown => dropdown.addOption('short', '短链（默认）').addOption('relative', '相对路径').addOption('absolute', '从库根目录开始的路径')
+        .setValue(this.fileSettings.getLinkPathFormat())
+        .onChange(value => this.fileSettings.setLinkPathFormat(value === 'relative' || value === 'absolute' ? value : 'short')))
     let cachePathDraft = this.fileSettings.getMetadataCachePath()
     let cachePathInput: HTMLInputElement | null = null
     new Setting(this.contentEl_)

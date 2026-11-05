@@ -1,3 +1,4 @@
+import type { WikiLinkPathFormat } from '../metadata/wikiLinkPath.ts'
 import type { StorageLike } from '../workspace/model.ts'
 import { normalizeDateIgnoredFolders } from './managedDates.ts'
 import {
@@ -8,6 +9,7 @@ import {
 export const VAULT_SETTINGS_STORAGE_KEY = 'cnote:settings'
 
 export interface VaultSettings {
+  linkPathFormat: WikiLinkPathFormat
   paragraphIndentSize: 0 | 2 | 4
   pasteLinkTitle: boolean
   chineseBracketConversion: boolean
@@ -19,6 +21,7 @@ export interface VaultSettings {
 }
 
 export const DEFAULT_VAULT_SETTINGS: Readonly<VaultSettings> = {
+  linkPathFormat: 'short',
   paragraphIndentSize: 4,
   pasteLinkTitle: true,
   chineseBracketConversion: true,
@@ -36,6 +39,7 @@ export function readVaultSettings(storage: StorageLike): VaultSettings {
     ) as unknown
     if (!isRecord(value)) return cloneDefaults()
     return {
+      linkPathFormat: value.linkPathFormat === 'relative' || value.linkPathFormat === 'absolute' ? value.linkPathFormat : 'short',
       paragraphIndentSize: value.paragraphIndentSize === 0 || value.paragraphIndentSize === 2 ? value.paragraphIndentSize : 4,
       pasteLinkTitle: typeof value.pasteLinkTitle === 'boolean' ? value.pasteLinkTitle : true,
       chineseBracketConversion: typeof value.chineseBracketConversion === 'boolean' ? value.chineseBracketConversion : true,
@@ -65,6 +69,7 @@ export function writeVaultSettings(
 
 function cloneDefaults(): VaultSettings {
   return {
+    linkPathFormat: 'short',
     paragraphIndentSize: 4,
     pasteLinkTitle: true,
     chineseBracketConversion: true,

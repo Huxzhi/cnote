@@ -96,6 +96,7 @@ test('file exclude rules are stored in the Vault settings snapshot', () => {
     chineseBracketConversion: false,
     pasteLinkTitle: false,
     paragraphIndentSize: 2,
+    linkPathFormat: 'short',
     fileExcludePatterns: ['node_modules', 'build', '*.tmp'],
     metadataCachePath: '.cnote/device-cache',
     dateIgnoredFolders: ['Templates'],
@@ -106,6 +107,7 @@ test('file exclude rules are stored in the Vault settings snapshot', () => {
     chineseBracketConversion: false,
     pasteLinkTitle: false,
     paragraphIndentSize: 2,
+    linkPathFormat: 'short',
     fileExcludePatterns: ['node_modules', 'build', '*.tmp'],
     metadataCachePath: '.cnote/device-cache',
     dateIgnoredFolders: ['Templates'],
@@ -119,6 +121,7 @@ test('file exclude rules are stored in the Vault settings snapshot', () => {
     chineseBracketConversion: false,
     pasteLinkTitle: false,
     paragraphIndentSize: 2,
+    linkPathFormat: 'short',
       metadataCachePath: '.cnote/device-cache',
     dateIgnoredFolders: ['Templates'],
     },
@@ -137,8 +140,19 @@ test('metadata cache path stays inside .cnote', () => {
   assert.equal(readVaultSettings(storage).chineseBracketConversion, true)
   assert.equal(readVaultSettings(storage).pasteLinkTitle, true)
   assert.equal(readVaultSettings(storage).paragraphIndentSize, 4)
+  assert.equal(readVaultSettings(storage).linkPathFormat, 'short')
   assert.equal(
     readVaultSettings(storage).metadataCachePath,
     DEFAULT_VAULT_SETTINGS.metadataCachePath,
   )
+})
+
+test('link path format accepts three choices and migrates missing or invalid values to short', () => {
+  const storage = new MemoryStorage()
+  for (const format of ['short', 'relative', 'absolute']) {
+    storage.setItem(VAULT_SETTINGS_STORAGE_KEY, JSON.stringify({ linkPathFormat: format }))
+    assert.equal(readVaultSettings(storage).linkPathFormat, format)
+  }
+  storage.setItem(VAULT_SETTINGS_STORAGE_KEY, JSON.stringify({ linkPathFormat: 'invalid' }))
+  assert.equal(readVaultSettings(storage).linkPathFormat, 'short')
 })

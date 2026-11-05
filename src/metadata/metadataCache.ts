@@ -1,3 +1,4 @@
+import { resolveRelativeWikiTarget } from './wikiLinkPath.ts'
 import { Events } from '../events.ts'
 import type { FileStat } from '../vault/adapters/VaultAdapter.ts'
 import {
@@ -751,10 +752,11 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     return out
   }
 
-  resolveLink(target: string): LinkResolution {
+  resolveLink(target: string, sourcePath?: string): LinkResolution {
     const raw = target.trim()
     if (!raw) return { kind: 'missing' }
-    const withoutAnchor = raw.split('#', 1)[0]
+    const withoutAnchor = resolveRelativeWikiTarget(raw.split('#', 1)[0], sourcePath)
+    if (withoutAnchor === null) return { kind: 'missing' }
     const candidates = new Map<string, LinkCandidate>()
     const add = (
       paths: Iterable<string> | undefined,
@@ -768,6 +770,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     if (this.files.has(exactPath))
       return { kind: 'resolved', path: exactPath, via: 'path' }
 
+    if (/^\.\.?\//.test(raw)) return { kind: 'missing' }
     add(this.byStem.get(normalizeKey(withoutAnchor)), 'stem')
     add(this.byName.get(normalizeKey(withoutAnchor)), 'filename')
     if (candidates.size === 1) {
@@ -1251,7 +1254,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       const identityRevision = this.linkIdentityRevision
       const entries: Array<{ link: WikiLinkInfo; resolution: LinkResolution }> = []
       for (const link of metadata?.links ?? []) {
-        entries.push({ link, resolution: this.resolveLink(link.target) })
+        entries.push({ link, resolution: this.resolveLink(link.target, source) })
         if (entries.length % LINK_BATCH_REFERENCES === 0) {
           await new Promise<void>(resolve => setTimeout(resolve, 0))
           if (this.disposed || generation !== this.updateGeneration) return
@@ -1261,7 +1264,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       // Keep the source queued and recompute before publishing stale results.
       if (this.pathMetadata.get(source) !== metadata || identityRevision !== this.linkIdentityRevision) continue
       for (const { link, resolution } of this.outgoing.get(source) ?? []) {
-        this.removeFromMap(this.linkSources, normalizeKey(link.target.trim().split('#', 1)[0]), source)
+        this.removeFromMap(this.linkSources, normalizeKey(resolveRelativeWikiTarget(link.target.trim().split('#', 1)[0], source) ?? link.target), source)
         if (resolution.kind === 'resolved') {
           const incoming = this.backlinks.get(resolution.path)
           incoming?.delete(source)
@@ -1275,7 +1278,7 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
         this.outgoing.set(source, entries)
       }
       for (const { link, resolution } of entries) {
-        this.addToMap(this.linkSources, normalizeKey(link.target.trim().split('#', 1)[0]), source)
+        this.addToMap(this.linkSources, normalizeKey(resolveRelativeWikiTarget(link.target.trim().split('#', 1)[0], source) ?? link.target), source)
         if (resolution.kind !== 'resolved') {
           this.addToMap(this.unresolvedLinks, normalizeKey(link.target), source)
           continue

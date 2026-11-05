@@ -102,7 +102,7 @@ export class BacklinksView extends ItemView {
     context.title = sourcePath
     const preview = createMarkdownContextPreview(context, {
       context: link.context,
-      resolveLink: (target) => this.app.metadataCache.resolveLink(target),
+      resolveLink: (target) => this.app.metadataCache.resolveLink(target, sourcePath),
       openLink: async (path) => {
         await this.app.workspace.openFile(path)
       },

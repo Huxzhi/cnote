@@ -8,6 +8,7 @@ import type { Workspace } from './workspace/workspace.ts'
 import type { MetadataCache } from './metadata/metadataCache.ts'
 import { EditableFileView } from './components/FileView.ts'
 import { parseMarkdown } from './lib/cm6/parseMetadataMarkdown.ts'
+import { createWikiLinkFormatter, type WikiLinkPathFormat } from './metadata/wikiLinkPath.ts'
 
 /**
  * 文件打开与文件生命周期协调。
@@ -23,12 +24,15 @@ export class FileManager {
   private vault: Vault | null = null
   private metadata: MetadataCache | null = null
   private readonly shouldUpdateLinks: () => boolean
+  private readonly getLinkPathFormat: () => WikiLinkPathFormat
   private readonly askUpdateLinks: (path: string, count: number) => Promise<boolean | null>
 
   constructor(workspace: Workspace, shouldUpdateLinks: () => boolean = () => true,
-    askUpdateLinks: (path: string, count: number) => Promise<boolean | null> = async () => false) {
+    askUpdateLinks: (path: string, count: number) => Promise<boolean | null> = async () => false,
+    getLinkPathFormat: () => WikiLinkPathFormat = () => 'short') {
     this.workspace = workspace
     this.shouldUpdateLinks = shouldUpdateLinks
+    this.getLinkPathFormat = getLinkPathFormat
     this.askUpdateLinks = askUpdateLinks
   }
 
@@ -114,19 +118,28 @@ export class FileManager {
     await metadata.whenReady()
     await metadata.whenSettled()
     const sources = this.getLinkSources(oldPath)
+    const paths = Object.keys(metadata.getFileMetas())
+    const afterRename = (path: string) => matchesPathOrDescendant(path, oldPath) ? newPath + path.slice(oldPath.length) : path
+    const formatLink = createWikiLinkFormatter(paths.map(afterRename))
+    const format = this.getLinkPathFormat()
+    // Moving a source also changes the base of its relative outgoing links.
+    for (const path of paths) if (matchesPathOrDescendant(path, oldPath) && /\.md$/i.test(path)) sources.add(path)
     for (const path of sources) {
       if (!/\.md$/i.test(path)) continue
       const snapshot = await vault.readTextSnapshot(path)
       let content = snapshot.content
       const edits: Array<{ from: number; to: number; insert: string }> = []
       for (const link of parseMarkdown(content).outLinks) {
-        const resolution = metadata.resolveLink(link.target)
-        if (resolution.kind !== 'resolved' || !matchesPathOrDescendant(resolution.path, oldPath)) continue
+        const resolution = metadata.resolveLink(link.target, path)
+        if (resolution.kind !== 'resolved') continue
+        const targetMoved = matchesPathOrDescendant(resolution.path, oldPath)
+        const relativeSourceMoved = afterRename(path) !== path && /^\.\.?\//.test(link.target.trim())
+        if (!targetMoved && !relativeSourceMoved) continue
         const raw = content.slice(link.from, link.to)
         const match = /^!?\[\[([^#|\]]+)/.exec(raw)
         if (!match) continue
-        const target = newPath + resolution.path.slice(oldPath.length)
-        const replacement = /\.md$/i.test(match[1].trim()) ? target : target.replace(/\.md$/i, '')
+        const target = afterRename(resolution.path)
+        const replacement = formatLink(target, afterRename(path), format, /\.md$/i.test(match[1].trim()))
         const offset = raw.indexOf('[[') + 2
         edits.push({ from: link.from + offset, to: link.from + offset + match[1].length,
           insert: match[1].replace(/\S(?:[\s\S]*\S)?/, () => replacement) })

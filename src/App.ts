@@ -1,3 +1,4 @@
+import type { WikiLinkPathFormat } from './metadata/wikiLinkPath.ts'
 import { Download, Settings } from 'lucide'
 import { CommandManager } from './commands.ts'
 import { EditableFileView } from './components/FileView.ts'
@@ -89,6 +90,7 @@ export class App extends Events<AppEvents> {
   private unmountWorkspace: (() => void) | null = null
   private deviceSettings: DeviceSettings = readDeviceSettings()
   config: VaultSettings = {
+    linkPathFormat: 'short',
     paragraphIndentSize: 4,
     pasteLinkTitle: true,
     chineseBracketConversion: true,
@@ -295,6 +297,13 @@ export class App extends Events<AppEvents> {
     this.trigger('editor-highlight-change')
   }
 
+  getLinkPathFormat(): WikiLinkPathFormat { return this.config.linkPathFormat }
+
+  setLinkPathFormat(format: WikiLinkPathFormat): void {
+    this.config = { ...this.config, linkPathFormat: format }
+    if (this.configStore) writeVaultSettings(this.configStore, this.config)
+  }
+
   isUpdateLinksOnRenameEnabled(): boolean {
     return this.config.updateLinksOnRename
   }
@@ -445,7 +454,7 @@ export class App extends Events<AppEvents> {
   ): void {
     workspace.attachApp(this)
     this.workspace = workspace
-    this.fileManager = new FileManager(workspace, () => this.isUpdateLinksOnRenameEnabled(), askRenameLinks)
+    this.fileManager = new FileManager(workspace, () => this.isUpdateLinksOnRenameEnabled(), askRenameLinks, () => this.getLinkPathFormat())
     this.commands = new CommandManager()
     this.settings = new SettingsRegistry()
     this.pluginData = pluginData
@@ -529,6 +538,8 @@ export class App extends Events<AppEvents> {
         this,
         {
           exportCache: () => this.metadataCache.exportCache(),
+          getLinkPathFormat: () => this.getLinkPathFormat(),
+          setLinkPathFormat: format => this.setLinkPathFormat(format),
           isUpdateLinksOnRenameEnabled: () => this.isUpdateLinksOnRenameEnabled(),
           setUpdateLinksOnRename: enabled => this.setUpdateLinksOnRename(enabled),
           isBackgroundFileScanningEnabled: () =>

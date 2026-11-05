@@ -225,7 +225,7 @@ export class MarkdownView extends TextFileView {
     if (this.cm && this.renderedMode !== this.getMode()) this.destroyEditor()
     if (!this.cm || clear) {
       const resolveLink = (target: string) =>
-        this.app.metadataCache.resolveLink(target)
+        this.app.metadataCache.resolveLink(target, this.file ?? undefined)
       const openLink = async (path: string) => {
         await this.app.workspace.openFile(path)
       }
@@ -236,6 +236,7 @@ export class MarkdownView extends TextFileView {
       const createNestedMarkdownExtensions = (
         context: MarkdownEmbedExtensionContext,
       ): Extension => {
+        const resolveLink = (target: string) => this.app.metadataCache.resolveLink(target, context.sourcePath)
         const extensionContext: MarkdownEditorExtensionContext = {
           app: this.app,
           leaf: this.leaf,
@@ -363,7 +364,7 @@ export class MarkdownView extends TextFileView {
               () => this.app.isTextHighlightEnabled(),
             ),
             createFileDropExtension(this.app.dragManager, (target) =>
-              this.app.metadataCache.resolveLink(target)),
+              this.app.metadataCache.resolveLink(target, this.file ?? undefined)),
             createMarkdownEditorContextMenu({
               app: this.app,
               leaf: this.leaf,
@@ -523,7 +524,7 @@ export class MarkdownView extends TextFileView {
         if (collapsed) this.collapsedBacklinkSources.add(path)
         else this.collapsedBacklinkSources.delete(path)
       },
-      resolveLink: (target) => this.app.metadataCache.resolveLink(target),
+      resolveLink: (target, sourcePath) => this.app.metadataCache.resolveLink(target, sourcePath ?? this.file ?? undefined),
       openFile: async (path) => {
         await this.app.workspace.openFile(path)
       },

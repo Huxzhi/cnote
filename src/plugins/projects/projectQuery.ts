@@ -116,7 +116,7 @@ export interface CollectProjectsOptions {
   folders: readonly ProjectSourceFolder[]
   entries: readonly ProjectSourceEntry[]
   files: readonly ProjectSourceFile[]
-  resolveLink?: (target: string) => string | null
+  resolveLink?: (target: string, sourcePath?: string) => string | null
 }
 
 /** Build the complete project view without retaining a private index. */
@@ -247,7 +247,7 @@ function createProject(
 function projectForTask(
   task: TaskRecord,
   projects: readonly ProjectRecord[],
-  resolveLink?: (target: string) => string | null,
+  resolveLink?: (target: string, sourcePath?: string) => string | null,
 ): ProjectRecord | null {
   const explicit = fieldValue(task.fields, 'project')?.trim()
   if (explicit) {
@@ -264,7 +264,7 @@ function assignProjectFiles(
   projects: readonly ProjectRecord[],
   files: readonly ProjectSourceFile[],
   entries: readonly ProjectSourceEntry[],
-  resolveLink?: (target: string) => string | null,
+  resolveLink?: (target: string, sourcePath?: string) => string | null,
 ): void {
   const entriesByPath = new Map(entries
     .filter((entry) => entry.kind === 'file')
@@ -338,7 +338,7 @@ function collectProjectMentions(
   projects: readonly ProjectRecord[],
   files: readonly ProjectSourceFile[],
   entries: readonly ProjectSourceEntry[],
-  resolveLink?: (target: string) => string | null,
+  resolveLink?: (target: string, sourcePath?: string) => string | null,
 ): void {
   const modified = new Map(entries.map((entry) => [entry.path, entry.mtime]))
   for (const project of projects) {
@@ -361,7 +361,7 @@ function collectProjectMentions(
     for (const file of files) {
       const sourceIsMember = members.has(file.path)
       for (const link of file.links) {
-        const targetPath = resolveLink?.(link.target) ?? null
+        const targetPath = resolveLink?.(link.target, file.path) ?? null
         if (!targetPath || members.has(file.path) === members.has(targetPath)) continue
         const targetIsMember = members.has(targetPath)
         const kind: ProjectMentionKind = sourceIsMember
@@ -390,7 +390,7 @@ function collectProjectMentions(
 function projectForReference(
   value: string,
   projects: readonly ProjectRecord[],
-  resolveLink?: (target: string) => string | null,
+  resolveLink?: (target: string, sourcePath?: string) => string | null,
 ): ProjectRecord | null {
   const target = projectReferenceTarget(value)
   const resolved = resolveLink?.(target) ?? null

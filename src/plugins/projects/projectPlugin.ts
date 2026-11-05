@@ -164,8 +164,8 @@ export class ProjectPlugin extends Plugin {
         kind: entry.kind,
       })),
       files: metadata.values(),
-      resolveLink: (target) => {
-        const resolved = metadata.resolveLink(target)
+      resolveLink: (target, sourcePath) => {
+        const resolved = metadata.resolveLink(target, sourcePath)
         return resolved.kind === 'resolved' ? resolved.path : null
       },
     })
