@@ -6,7 +6,7 @@
 
 Cnote 是 TypeScript + Vite 的浏览器笔记应用。Vault 统一文件访问，MetadataCache 管理解析及索引，Workspace 管理标签页、分屏与视图，插件提供功能，Markdown 编辑器基于 CodeMirror 6。
 
-一个 App 实例绑定一个 Vault，负责创建、连接和关闭本次运行的服务。
+一个 App 实例绑定一个 Vault，负责创建、连接和关闭本次运行的服务。浏览器启动和注入 Workspace 的调用共用 Vault 文件树、索引初始化和工作区绑定逻辑。文件观察和首次索引在插件激活前启动，工作区挂载后再安排周期维护。
 
 | 位置 | 职责 |
 | --- | --- |
@@ -21,7 +21,7 @@ Cnote 是 TypeScript + Vite 的浏览器笔记应用。Vault 统一文件访问�
 | `src/components/` | 视图基类、菜单、弹窗、通知等共享组件 |
 | `src/plugins/` | 插件管理器、注册与动态加载、SDK、具体功能 |
 | `src/plugins/core/editor/cm6/` | Markdown 编辑快捷键、装饰、Widget、实时预览 |
-| `src/settings/` | 设置界面、控件、Vault/设备配置 |
+| `src/settings/` | 设置界面、控件、Vault/设备配置；`VaultAppearance` 加载外观、管理背景图片并释放对象 URL |
 | `src/theme.ts`、`src/themeExtension.ts` | 主题及可配置样式变量 |
 | `test/`、`scripts/` | 单元/集成测试和浏览器验证工具 |
 

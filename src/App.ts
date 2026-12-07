@@ -20,18 +20,13 @@ import { openSettingsModal, SettingsRegistry } from './settings/index.ts'
 import { askRenameLinks } from './components/RenameLinksModal.ts'
 import { normalizeDateIgnoredFolders } from './settings/managedDates.ts'
 import {
-  DEFAULT_VAULT_SETTINGS,
+  createDefaultVaultSettings,
   normalizeMetadataCachePath,
   readVaultSettings,
   type VaultSettings,
   writeVaultSettings,
 } from './settings/vaultSettings.ts'
-import {
-  applyAppearance,
-  readAppearance,
-  setBackgroundImage,
-  type AppearanceConfig,
-} from './theme.ts'
+import { VaultAppearance, type BackgroundImageEntry } from './settings/vaultAppearance.ts'
 import { OpfsVault } from './vault/adapters/opfs.ts'
 import { VaultAdapter } from './vault/adapters/VaultAdapter.ts'
 import {
@@ -62,12 +57,8 @@ export type AppStartCondition = 'local' | 'opfs'
 
 const FILE_POLL_INTERVAL = 5 * 60_000
 const FILE_OBSERVER_VERIFY_INTERVAL = 30 * 60_000
-const BACKGROUND_IMAGE_DIR = '.cnote/backgrounds'
 
-export interface BackgroundImageEntry {
-  name: string
-  path: string
-}
+export type { BackgroundImageEntry } from './settings/vaultAppearance.ts'
 
 // 一个 App 永久绑定一个 Vault，并直接持有它的全部运行服务。
 export class App extends Events<AppEvents> {
@@ -80,35 +71,26 @@ export class App extends Events<AppEvents> {
   commands!: CommandManager
   settings!: SettingsRegistry
   startCondition!: AppStartCondition
+  config: VaultSettings = createDefaultVaultSettings()
+
   private readonly container: HTMLElement | null
   private pluginData: PluginDataStore | null = null
   private pluginManager: PluginManager | null = null
   private readonly pluginRegistry = new PluginRegistry()
-  private pluginRegistrationClosed = false
   private configStore: VaultConfigStore | null = null
   private pluginApis = new Map<string, unknown>()
   private unmountWorkspace: (() => void) | null = null
   private deviceSettings: DeviceSettings = readDeviceSettings()
-  config: VaultSettings = {
-    linkPathFormat: 'short',
-    paragraphIndentSize: 4,
-    pasteLinkTitle: true,
-    chineseBracketConversion: true,
-    textHighlight: true,
-    updateLinksOnRename: true,
-    dateIgnoredFolders: [],
-    fileExcludePatterns: [...DEFAULT_VAULT_SETTINGS.fileExcludePatterns],
-    metadataCachePath: DEFAULT_VAULT_SETTINGS.metadataCachePath,
-  }
   private fileMaintenanceTimer: ReturnType<typeof setInterval> | null = null
   private fileMaintenanceRun: Promise<void> | null = null
   private lastFileMaintenanceAt = 0
-  private backgroundImages: BackgroundImageEntry[] = []
-  private backgroundImageUrl: string | null = null
+  private appearance: VaultAppearance | null = null
   private stopBrowserLifecycle: (() => void) | null = null
   private stopVaultWatching: (() => void) | null = null
   private disposers: Array<() => void> = []
+  private startup: Promise<void> | null = null
   private closePromise: Promise<void> | null = null
+
   constructor(container: HTMLElement | null, adapter: VaultAdapter) {
     super()
     this.adapter = adapter
@@ -117,91 +99,83 @@ export class App extends Events<AppEvents> {
   }
 
   async start(options: AppStartOptions = {}): Promise<void> {
-    if (this.workspace) throw new Error('App 已经启动')
-    if (!options.workspace && !options.condition)
-      throw new Error('App.start() 需要 main 提供启动条件')
-    this.pluginRegistrationClosed = true
+    if (this.startup || this.closePromise) throw new Error('App 已经启动或关闭')
     this.startCondition = options.condition ?? 'local'
-    if (!options.workspace) {
-      const isOpfsVault = this.adapter instanceof OpfsVault
-      if (this.startCondition === 'opfs' && !isOpfsVault)
-        throw new Error('OPFS 启动条件需要 OpfsVault')
-      if (this.startCondition === 'local' && isOpfsVault)
-        throw new Error('本地启动条件不能使用 OpfsVault')
-    }
-    this.vault = new Vault(this.adapter)
-
     if (options.workspace) {
-      this.vault.setExcludePatterns(this.config.fileExcludePatterns)
-      this.vault.setBackgroundScanning(
-        this.deviceSettings.backgroundFileScanning,
-      )
-      await this.vault.initialize()
-      this.metadataCache = await MetadataCache.create(this.vault, {
-        archivePath: this.config.metadataCachePath,
-      })
-      this.createWorkspaceServices(
-        options.workspace,
-        options.pluginData ?? null,
-      )
-      this.fileManager.setVault(this.vault, this.metadataCache)
-      this.stopVaultWatching = this.vault.startWatching()
-      void this.metadataCache.rebuild()
-      return
-    }
-    if (!this.container) throw new Error('App.start() 需要挂载容器')
+      this.vault = new Vault(this.adapter)
+      this.startup = this.startWithWorkspace(options.workspace, options.pluginData ?? null)
+    } else {
+      if (!options.condition) throw new Error('App.start() 需要 main 提供启动条件')
+      if (!this.container) throw new Error('App.start() 需要挂载容器')
+      const isOpfsVault = this.adapter instanceof OpfsVault
+      if (options.condition === 'opfs' && !isOpfsVault)
+        throw new Error('OPFS 启动条件需要 OpfsVault')
+      if (options.condition === 'local' && isOpfsVault)
+        throw new Error('本地启动条件不能使用 OpfsVault')
 
-    // 1. Vault 先完整加载 .cnote 配置；此时不创建 MetadataCache、Workspace 或插件。
+      this.vault = new Vault(this.adapter)
+      this.startup = this.startBrowser(this.container)
+    }
+    await this.startup
+  }
+
+  close(): Promise<void> {
+    this.closePromise ??= this.closeApp().catch(error => {
+      this.closePromise = null
+      throw error
+    })
+    return this.closePromise
+  }
+
+  private async startWithWorkspace(
+    workspace: Workspace,
+    pluginData: PluginDataStore | null,
+  ): Promise<void> {
+    await this.initializeVaultIndex()
+    this.attachWorkspace(workspace, pluginData)
+  }
+
+  private async startBrowser(container: HTMLElement): Promise<void> {
     const config = new VaultConfigStore(this.vault)
     await config.initialize()
+    this.configStore = config
     this.config = readVaultSettings(config)
-    const appearance = readAppearance(config)
-    await this.loadBackgroundImages()
-    await this.applyVaultAppearance(appearance)
+    this.appearance = new VaultAppearance(this.vault, config)
+    await this.appearance.initialize()
 
-    this.vault.setExcludePatterns(this.config.fileExcludePatterns)
-    this.vault.setBackgroundScanning(this.deviceSettings.backgroundFileScanning)
-    await this.vault.initialize()
-
-    // 2. 创建 MetadataCache；服务内部自动恢复本地缓存归档。
-    this.metadataCache = await MetadataCache.create(this.vault, {
-      archivePath: this.config.metadataCachePath,
-    })
+    await this.initializeVaultIndex()
     this.disposers.push(this.metadataCache.on('export-status', message => { new Notice(message) }))
     this.disposers.push(watchIndexingNotice(() => this.metadataCache.getIndexingStatus()))
 
-    // 3. 创建并绑定本次 Vault 独占的 Workspace 服务。
-    this.container.innerHTML = ''
+    container.replaceChildren()
     const workspace = createWorkspace(config)
     workspace.setStatusBar('left', 'cnote workspace')
-    this.createWorkspaceServices(workspace, config)
-    this.configStore = config
-    this.fileManager.setVault(this.vault, this.metadataCache)
-    this.stopVaultWatching = this.vault.startWatching()
-
-    // 4. 插件加载完成后再挂载工作区，避免用户看到半初始化界面。
-    const manager = this.createPluginManager(config)
+    this.attachWorkspace(workspace, config)
+    const manager = this.createPluginManager(config, container)
     this.pluginManager = manager
-    // Start independently of plugin activation: a plugin may await whenReady().
-    // This first scan also runs when periodic background scanning is disabled.
-    void this.metadataCache.rebuild()
     await manager.refreshExternal()
     await manager.loadInitial()
-    this.unmountWorkspace = mountWorkspace(
-      workspace,
-      this.container,
-      this.dragManager,
-    )
+    this.unmountWorkspace = mountWorkspace(workspace, container, this.dragManager)
     workspace.markLayoutReady()
 
-    // 5. UI 可交互后启动设备侧的持续 metadata 维护。
     this.registerBrowserLifecycle()
-    this.restartFileMaintenance()
+    this.lastFileMaintenanceAt = Date.now()
+    if (!this.deviceSettings.backgroundFileScanning) void this.runFileMaintenance(false)
+    this.scheduleFileMaintenance()
+  }
+
+  private async initializeVaultIndex(): Promise<void> {
+    this.vault.setExcludePatterns(this.config.fileExcludePatterns)
+    this.vault.setBackgroundScanning(this.deviceSettings.backgroundFileScanning)
+    await this.vault.initialize()
+    this.metadataCache = await MetadataCache.create(this.vault, {
+      archivePath: this.config.metadataCachePath,
+    })
   }
 
   /** Plugin entry points register definitions before start; onload registers runtime features. */
   registerPlugin(plugin: PluginClass, options: PluginRegistrationOptions = {}): void {
-    if (this.pluginRegistrationClosed)
+    if (this.startup || this.closePromise)
       throw new Error('请在 App.start() 之前注册插件')
     this.pluginRegistry.register(plugin, options)
   }
@@ -256,7 +230,11 @@ export class App extends Events<AppEvents> {
     writeDeviceSettings(this.deviceSettings)
     this.vault?.setBackgroundScanning(enabled)
     if (!enabled) this.metadataCache?.cancelRebuild()
-    this.restartFileMaintenance()
+    if (this.workspace) {
+      this.stopFileMaintenance()
+      void this.runFileMaintenance(false)
+      this.scheduleFileMaintenance()
+    }
   }
 
   getFileExcludePatterns(): readonly string[] {
@@ -389,51 +367,21 @@ export class App extends Events<AppEvents> {
   }
 
   getBackgroundImages(): readonly BackgroundImageEntry[] {
-    return this.backgroundImages
+    return this.appearance?.getBackgroundImages() ?? []
   }
 
   getBackgroundImageUrl(): string | null {
-    return this.backgroundImageUrl
+    return this.appearance?.getBackgroundImageUrl() ?? null
   }
 
   async importBackgroundImage(file: File): Promise<void> {
-    if (!this.configStore) throw new Error('App 尚未加载 Vault 配置')
-    if (!(await this.vault.stat(BACKGROUND_IMAGE_DIR)))
-      await this.vault.mkdir(BACKGROUND_IMAGE_DIR)
-    const name = await this.uniqueBackgroundImageName(file.name)
-    const path = `${BACKGROUND_IMAGE_DIR}/${name}`
-    await this.vault.writeBinary(
-      path,
-      new Uint8Array(await file.arrayBuffer()),
-    )
-    this.backgroundImages = [...this.backgroundImages, { name, path }].sort(
-      (left, right) => left.name.localeCompare(right.name, 'zh-CN'),
-    )
-    await this.selectBackgroundImage(path)
+    if (!this.appearance) throw new Error('App 尚未加载 Vault 配置')
+    await this.appearance.importBackgroundImage(file)
   }
 
   async selectBackgroundImage(path: string | null): Promise<void> {
-    if (!this.configStore) throw new Error('App 尚未加载 Vault 配置')
-    if (path === null) {
-      this.releaseBackgroundImageUrl()
-      setBackgroundImage(this.configStore, null, null, null)
-      return
-    }
-    const entry = this.backgroundImages.find((image) => image.path === path)
-    if (!entry) throw new Error('背景图片不存在')
-    const nextUrl = await this.createBackgroundImageUrl(path)
-    const previousUrl = this.backgroundImageUrl
-    this.backgroundImageUrl = nextUrl
-    setBackgroundImage(this.configStore, entry.path, entry.name, nextUrl)
-    if (previousUrl) URL.revokeObjectURL(previousUrl)
-  }
-
-  close(): Promise<void> {
-    this.closePromise ??= this.closeApp().catch(error => {
-      this.closePromise = null
-      throw error
-    })
-    return this.closePromise
+    if (!this.appearance) throw new Error('App 尚未加载 Vault 配置')
+    await this.appearance.selectBackgroundImage(path)
   }
 
   /** 单例视图 tab 的去重打开（设置页等） */
@@ -448,17 +396,39 @@ export class App extends Events<AppEvents> {
     this.workspace.createLeaf({ type, title, state: null })
   }
 
-  private createWorkspaceServices(
+  private attachWorkspace(
     workspace: Workspace,
     pluginData: PluginDataStore | null,
   ): void {
     workspace.attachApp(this)
     this.workspace = workspace
-    this.fileManager = new FileManager(workspace, () => this.isUpdateLinksOnRenameEnabled(), askRenameLinks, () => this.getLinkPathFormat())
+    this.fileManager = new FileManager(
+      workspace,
+      () => this.isUpdateLinksOnRenameEnabled(),
+      askRenameLinks,
+      () => this.getLinkPathFormat(),
+    )
+    this.fileManager.setVault(this.vault, this.metadataCache)
     this.commands = new CommandManager()
     this.settings = new SettingsRegistry()
     this.pluginData = pluginData
 
+    this.registerWorkspaceActions(workspace)
+    this.disposers.push(
+      workspace.on('active-leaf-change', (leaf) => {
+        const path = this.filePathFromState(leaf?.getViewState()?.state)
+        if (!path) return
+        void this.metadataCache.refreshFile(path).catch((error) => {
+          console.error(`Current file refresh failed: ${path}`, error)
+        })
+      }),
+    )
+    this.stopVaultWatching = this.vault.startWatching()
+    // 插件可以在加载时等待 whenReady()，首次索引必须先发起。
+    void this.metadataCache.rebuild()
+  }
+
+  private registerWorkspaceActions(workspace: Workspace): void {
     this.commands.addCommand({
       id: 'app:open-command-palette',
       name: '打开命令面板',
@@ -507,20 +477,9 @@ export class App extends Events<AppEvents> {
         }
       },
     })
-    this.disposers.push(
-      workspace.on('active-leaf-change', (leaf) => {
-        const path = this.filePathFromState(leaf?.getViewState()?.state)
-        if (!path) return
-        void this.metadataCache.refreshFile(path).catch((error) => {
-          console.error(`Current file refresh failed: ${path}`, error)
-        })
-      }),
-    )
   }
 
-  private createPluginManager(config: VaultConfigStore): PluginManager {
-    const container = this.container
-    if (!container) throw new Error('App.start() 需要挂载容器')
+  private createPluginManager(config: VaultConfigStore, container: HTMLElement): PluginManager {
     const { plugins, corePlugins } = this.pluginRegistry.forCondition(this.startCondition)
     const manager = new PluginManager(
       this,
@@ -605,11 +564,8 @@ export class App extends Events<AppEvents> {
     }
   }
 
-  private restartFileMaintenance(): void {
-    this.stopFileMaintenance()
-    // Vault.initialize() has just produced the canonical fileMap. The first
-    // metadata pass can reuse it instead of immediately scanning storage again.
-    void this.runFileMaintenance(false)
+  private scheduleFileMaintenance(): void {
+    if (this.fileMaintenanceTimer !== null) return
     this.fileMaintenanceTimer = setInterval(
       () => void this.runFileMaintenance(),
       this.stopVaultWatching !== null
@@ -660,6 +616,8 @@ export class App extends Events<AppEvents> {
   }
 
   private async closeApp(): Promise<void> {
+    // 启动失败时也要清理已创建的服务。
+    await this.startup?.catch(() => {})
     const views = this.workspace?.listViewInstances() ?? []
     await Promise.all(
       views
@@ -694,8 +652,8 @@ export class App extends Events<AppEvents> {
     }
     this.metadataCache?.dispose()
     this.vault?.dispose()
-    this.releaseBackgroundImageUrl()
-    this.backgroundImages = []
+    this.appearance?.dispose()
+    this.appearance = null
     this.pluginData = null
     this.pluginApis.clear()
   }
@@ -712,90 +670,4 @@ export class App extends Events<AppEvents> {
     await Promise.all([workspaceSave, metadataSave])
     await this.configStore?.flush()
   }
-
-  private async loadBackgroundImages(): Promise<void> {
-    try {
-      this.backgroundImages = (await this.vault.list(BACKGROUND_IMAGE_DIR))
-        .filter(
-          (entry) =>
-            entry.kind === 'file' && isSupportedBackgroundImage(entry.name),
-        )
-        .map(({ name, path }) => ({ name, path }))
-        .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN'))
-    } catch {
-      this.backgroundImages = []
-    }
-  }
-
-  private async applyVaultAppearance(
-    appearance: AppearanceConfig,
-  ): Promise<void> {
-    const selected = appearance.backgroundImagePath
-    if (!selected) {
-      applyAppearance(appearance, undefined, null)
-      return
-    }
-    try {
-      this.backgroundImageUrl = await this.createBackgroundImageUrl(selected)
-      applyAppearance(appearance, undefined, this.backgroundImageUrl)
-    } catch {
-      this.backgroundImageUrl = null
-      applyAppearance(appearance, undefined, null)
-    }
-  }
-
-  private async createBackgroundImageUrl(path: string): Promise<string> {
-    const bytes = await this.vault.readBinary(path)
-    return URL.createObjectURL(
-      new Blob([bytes.slice().buffer], {
-        type: backgroundImageMimeType(path),
-      }),
-    )
-  }
-
-  private async uniqueBackgroundImageName(sourceName: string): Promise<string> {
-    const safeName = sanitizeBackgroundImageName(sourceName)
-    const dot = safeName.lastIndexOf('.')
-    const stem = dot > 0 ? safeName.slice(0, dot) : safeName
-    const extension = dot > 0 ? safeName.slice(dot) : ''
-    let candidate = `${stem}${extension}`
-    let suffix = 2
-    while (await this.vault.stat(`${BACKGROUND_IMAGE_DIR}/${candidate}`)) {
-      candidate = `${stem}-${suffix}${extension}`
-      suffix += 1
-    }
-    return candidate
-  }
-
-  private releaseBackgroundImageUrl(): void {
-    if (this.backgroundImageUrl)
-      URL.revokeObjectURL(this.backgroundImageUrl)
-    this.backgroundImageUrl = null
-  }
-}
-
-function sanitizeBackgroundImageName(value: string): string {
-  const normalized = value
-    .trim()
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-')
-    .replace(/[. ]+$/g, '')
-    .slice(0, 160)
-  return isSupportedBackgroundImage(normalized)
-    ? normalized
-    : `background-${Date.now()}.png`
-}
-
-function isSupportedBackgroundImage(path: string): boolean {
-  return /\.(?:png|jpe?g|webp|gif|svg|avif|bmp)$/i.test(path)
-}
-
-function backgroundImageMimeType(path: string): string {
-  const extension = path.split('.').pop()?.toLowerCase()
-  if (extension === 'jpg' || extension === 'jpeg') return 'image/jpeg'
-  if (extension === 'svg') return 'image/svg+xml'
-  if (extension === 'avif') return 'image/avif'
-  if (extension === 'webp') return 'image/webp'
-  if (extension === 'gif') return 'image/gif'
-  if (extension === 'bmp') return 'image/bmp'
-  return 'image/png'
 }

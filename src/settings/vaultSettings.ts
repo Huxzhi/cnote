@@ -37,7 +37,7 @@ export function readVaultSettings(storage: StorageLike): VaultSettings {
     const value = JSON.parse(
       storage.getItem(VAULT_SETTINGS_STORAGE_KEY) ?? 'null',
     ) as unknown
-    if (!isRecord(value)) return cloneDefaults()
+    if (!isRecord(value)) return createDefaultVaultSettings()
     return {
       linkPathFormat: value.linkPathFormat === 'relative' || value.linkPathFormat === 'absolute' ? value.linkPathFormat : 'short',
       paragraphIndentSize: value.paragraphIndentSize === 0 || value.paragraphIndentSize === 2 ? value.paragraphIndentSize : 4,
@@ -56,7 +56,7 @@ export function readVaultSettings(storage: StorageLike): VaultSettings {
       metadataCachePath: normalizeMetadataCachePath(value.metadataCachePath),
     }
   } catch {
-    return cloneDefaults()
+    return createDefaultVaultSettings()
   }
 }
 
@@ -67,17 +67,11 @@ export function writeVaultSettings(
   storage.setItem(VAULT_SETTINGS_STORAGE_KEY, JSON.stringify(settings))
 }
 
-function cloneDefaults(): VaultSettings {
+export function createDefaultVaultSettings(): VaultSettings {
   return {
-    linkPathFormat: 'short',
-    paragraphIndentSize: 4,
-    pasteLinkTitle: true,
-    chineseBracketConversion: true,
-    textHighlight: true,
-    updateLinksOnRename: true,
-    dateIgnoredFolders: [],
+    ...DEFAULT_VAULT_SETTINGS,
+    dateIgnoredFolders: [...DEFAULT_VAULT_SETTINGS.dateIgnoredFolders],
     fileExcludePatterns: [...DEFAULT_VAULT_SETTINGS.fileExcludePatterns],
-    metadataCachePath: DEFAULT_VAULT_SETTINGS.metadataCachePath,
   }
 }
 

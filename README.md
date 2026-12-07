@@ -198,7 +198,7 @@ navigator.storage.getDirectory()
 
 `src/App.ts` 是单 Vault 的组合根，启动顺序有意保持严格：
 
-`new App(container, adapter)` 只记录挂载容器和 `VaultAdapter`，并创建当前 App 独占的 `DragManager`；此时还没有 Vault、Workspace、MetadataCache 或插件。所有其余运行服务统一由 `start()` 创建。App 不支持关闭后再次启动，切换 Vault 时应创建新 App。
+`new App(container, adapter)` 只记录挂载容器和 `VaultAdapter`，并创建当前 App 独占的 `DragManager`；此时还没有 Vault、Workspace、MetadataCache 或插件。所有其余运行服务统一由 `start()` 创建。同一 App 只接受一次有效启动。启动期间调用 `close()` 会等待启动结束，再保存并清理已创建的服务。切换 Vault 时应创建新 App。
 
 正式启动必须由 `main.ts` 调用 `app.start({ condition })`。`condition` 只有 `local` 和 `opfs` 两种：前者使用用户授权的本地文件夹；后者使用 `cnote-vaults/<vault-name>` 下名称不重复的浏览器根目录。WebDAV/GitHub 不是 App 启动类型，而是 OPFS App 启动后加载的内置 SyncPlugin 配置。
 
@@ -206,10 +206,10 @@ navigator.storage.getDirectory()
 2. 创建 `VaultConfigStore`，确保 `.cnote` 和 `.cnote/plugins` 存在，并完整读取配置快照；在 UI 出现前加载 Vault 设置、主题和背景图片。
 3. 把排除规则和后台扫描偏好交给 Vault，随后由 `Vault.initialize()` 扫描用户文件，建立唯一的 `fileMap`、`root` 和父子引用，同时把扫描条目暴露到 `adapter.files`。
 4. 调用 `MetadataCache.create(vault, { archivePath: app.config.metadataCachePath })` 创建本 App 独占的缓存、变更日志和归档基线；工厂方法内部自动从配置位置导入 checkpoint 与 delta，调用方不负责启动导入。
-5. `MetadataCache` 把导入记录与实际文件 stat 合并，解析需要更新的 Markdown，并在第二阶段重建反链、链接解析、标签汇总和 `key → value → contentHash` 的 List 属性倒排表；格式错误时清理归档状态并根据 Vault 文件重建。
-6. 创建 Workspace、FileManager、CommandManager 和 SettingsRegistry，将 App 挂到 Workspace，然后注册 App 级命令和 Ribbon。
-7. 先加载不可禁用的核心插件，再按配置加载可选插件；插件全部就绪后才挂载 Workspace DOM。
-8. UI 可交互后启动浏览器生命周期处理、文件观察和周期校验。支持观察的 adapter 每 30 分钟做一次完整验证；不支持观察的环境每 5 分钟轮询。关闭后台扫描时只刷新当前活动文件。
+5. 创建并绑定 Workspace、FileManager、CommandManager 和 SettingsRegistry，注册 App 级命令和 Ribbon。App 开始观察文件变化，并发起首次 metadata 索引。索引使用 Vault 已建立的文件树，即使设备关闭了后台扫描，也会执行这一次初始化。
+6. 扫描外部插件，先加载核心插件，再按配置加载可选插件。首次索引与插件加载可以同时进行，需要完整索引的插件可等待 `whenReady()`。
+7. 插件加载完成后挂载 Workspace，并通知视图布局已就绪。
+8. 注册浏览器生命周期处理并启动周期维护计时器。挂载工作区时跳过额外的全库索引。支持文件观察的 adapter 每 30 分钟校验一次，其他环境每 5 分钟轮询。关闭后台扫描时只刷新当前活动文件。
 
 `.cnote` 中同步下载的新配置不会替换正在运行的内存快照，而是在下次 App 启动时生效。
 

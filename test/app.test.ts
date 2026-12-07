@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Workspace } from '../src/workspace/workspace.ts';
 import { App } from '../src/App.ts';
+import { VaultAppearance } from '../src/settings/vaultAppearance.ts';
 import { readAppearance } from '../src/theme.ts';
 import { VaultConfigStore } from '../src/vault/config.ts';
 import { TestOpfsVault } from './support/opfs.ts';
@@ -74,6 +75,20 @@ test('App constructor defers service creation to start()', async () => {
   await app.close();
 });
 
+test('a close requested during startup waits for services and prevents a second start', async () => {
+  const app = new App(null, new TestOpfsVault());
+  const workspace = new Workspace(new MemoryStorage());
+  const starting = app.start({ workspace });
+  const duplicate = app.start({ workspace });
+  const closing = app.close();
+
+  await assert.rejects(duplicate, /已经启动/);
+  await starting;
+  await closing;
+  await assert.rejects(app.metadataCache.whenReady(), /已关闭/);
+  await assert.rejects(app.start({ workspace }), /关闭/);
+});
+
 test('App start accepts only the local or OPFS storage condition', async () => {
   const app = new App(null, new TestOpfsVault());
   await app.start({
@@ -127,20 +142,21 @@ test('App exposes metadata cache export as a core ribbon action', async () => {
   assert.equal(action?.position, 'bottom');
 });
 
-test('App copies background images into .cnote and keeps them selectable', async () => {
+test('Vault appearance copies background images into .cnote and keeps them selectable', async () => {
   const { app } = await makeApp();
   const config = new VaultConfigStore(app.vault);
   await config.initialize();
-  app.configStore = config;
+  const appearance = new VaultAppearance(app.vault, config);
+  await appearance.initialize();
 
-  await app.importBackgroundImage(
+  await appearance.importBackgroundImage(
     new File([new Uint8Array([1, 2, 3])], 'wall.png', { type: 'image/png' }),
   );
-  await app.importBackgroundImage(
+  await appearance.importBackgroundImage(
     new File([new Uint8Array([4, 5])], 'wall.png', { type: 'image/png' }),
   );
 
-  assert.deepEqual(app.getBackgroundImages(), [
+  assert.deepEqual(appearance.getBackgroundImages(), [
     { name: 'wall-2.png', path: '.cnote/backgrounds/wall-2.png' },
     { name: 'wall.png', path: '.cnote/backgrounds/wall.png' },
   ]);
@@ -153,13 +169,14 @@ test('App copies background images into .cnote and keeps them selectable', async
     '.cnote/backgrounds/wall-2.png',
   );
 
-  await app.selectBackgroundImage('.cnote/backgrounds/wall.png');
+  await appearance.selectBackgroundImage('.cnote/backgrounds/wall.png');
   assert.equal(
     readAppearance(config).backgroundImagePath,
     '.cnote/backgrounds/wall.png',
   );
-  await app.selectBackgroundImage(null);
+  await appearance.selectBackgroundImage(null);
   assert.equal(readAppearance(config).backgroundImagePath, null);
+  appearance.dispose();
   await app.close();
 });
 
