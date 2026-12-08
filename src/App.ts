@@ -10,7 +10,10 @@ import { Events } from './events.ts'
 import { FileManager } from './fileManager.ts'
 import { MetadataCache } from './metadata/metadataCache.ts'
 import { PluginManager, type PluginClass } from './plugins/plugins.ts'
-import { PluginRegistry, type PluginRegistrationOptions } from './plugins/pluginRegistry.ts'
+import {
+  PluginRegistry,
+  type PluginRegistrationOptions,
+} from './plugins/pluginRegistry.ts'
 import {
   type DeviceSettings,
   readDeviceSettings,
@@ -26,7 +29,10 @@ import {
   type VaultSettings,
   writeVaultSettings,
 } from './settings/vaultSettings.ts'
-import { VaultAppearance, type BackgroundImageEntry } from './settings/vaultAppearance.ts'
+import {
+  VaultAppearance,
+  type BackgroundImageEntry,
+} from './settings/vaultAppearance.ts'
 import { OpfsVault } from './vault/adapters/opfs.ts'
 import { VaultAdapter } from './vault/adapters/VaultAdapter.ts'
 import {
@@ -36,10 +42,7 @@ import {
 } from './vault/config.ts'
 import { Vault } from './vault/vault.ts'
 import { mountWorkspace } from './workspace/layout.ts'
-import {
-  createWorkspace,
-  Workspace,
-} from './workspace/workspace.ts'
+import { createWorkspace, Workspace } from './workspace/workspace.ts'
 
 export type AppEvents = {
   'editor-highlight-change': () => void
@@ -103,9 +106,13 @@ export class App extends Events<AppEvents> {
     this.startCondition = options.condition ?? 'local'
     if (options.workspace) {
       this.vault = new Vault(this.adapter)
-      this.startup = this.startWithWorkspace(options.workspace, options.pluginData ?? null)
+      this.startup = this.startWithWorkspace(
+        options.workspace,
+        options.pluginData ?? null,
+      )
     } else {
-      if (!options.condition) throw new Error('App.start() 需要 main 提供启动条件')
+      if (!options.condition)
+        throw new Error('App.start() 需要 main 提供启动条件')
       if (!this.container) throw new Error('App.start() 需要挂载容器')
       const isOpfsVault = this.adapter instanceof OpfsVault
       if (options.condition === 'opfs' && !isOpfsVault)
@@ -120,7 +127,7 @@ export class App extends Events<AppEvents> {
   }
 
   close(): Promise<void> {
-    this.closePromise ??= this.closeApp().catch(error => {
+    this.closePromise ??= this.closeApp().catch((error) => {
       this.closePromise = null
       throw error
     })
@@ -144,8 +151,14 @@ export class App extends Events<AppEvents> {
     await this.appearance.initialize()
 
     await this.initializeVaultIndex()
-    this.disposers.push(this.metadataCache.on('export-status', message => { new Notice(message) }))
-    this.disposers.push(watchIndexingNotice(() => this.metadataCache.getIndexingStatus()))
+    this.disposers.push(
+      this.metadataCache.on('export-status', (message) => {
+        new Notice(message)
+      }),
+    )
+    this.disposers.push(
+      watchIndexingNotice(() => this.metadataCache.getIndexingStatus()),
+    )
 
     container.replaceChildren()
     const workspace = createWorkspace(config)
@@ -155,12 +168,17 @@ export class App extends Events<AppEvents> {
     this.pluginManager = manager
     await manager.refreshExternal()
     await manager.loadInitial()
-    this.unmountWorkspace = mountWorkspace(workspace, container, this.dragManager)
+    this.unmountWorkspace = mountWorkspace(
+      workspace,
+      container,
+      this.dragManager,
+    )
     workspace.markLayoutReady()
 
     this.registerBrowserLifecycle()
     this.lastFileMaintenanceAt = Date.now()
-    if (!this.deviceSettings.backgroundFileScanning) void this.runFileMaintenance(false)
+    if (!this.deviceSettings.backgroundFileScanning)
+      void this.runFileMaintenance(false)
     this.scheduleFileMaintenance()
   }
 
@@ -174,7 +192,10 @@ export class App extends Events<AppEvents> {
   }
 
   /** Plugin entry points register definitions before start; onload registers runtime features. */
-  registerPlugin(plugin: PluginClass, options: PluginRegistrationOptions = {}): void {
+  registerPlugin(
+    plugin: PluginClass,
+    options: PluginRegistrationOptions = {},
+  ): void {
     if (this.startup || this.closePromise)
       throw new Error('请在 App.start() 之前注册插件')
     this.pluginRegistry.register(plugin, options)
@@ -245,23 +266,31 @@ export class App extends Events<AppEvents> {
     return [...this.config.dateIgnoredFolders]
   }
 
-  isTextHighlightEnabled(): boolean { return this.config.textHighlight }
+  isTextHighlightEnabled(): boolean {
+    return this.config.textHighlight
+  }
 
-  getParagraphIndentSize(): 0 | 2 | 4 { return this.config.paragraphIndentSize }
+  getParagraphIndentSize(): 0 | 2 | 4 {
+    return this.config.paragraphIndentSize
+  }
 
   setParagraphIndentSize(size: 0 | 2 | 4): void {
     this.config = { ...this.config, paragraphIndentSize: size }
     if (this.configStore) writeVaultSettings(this.configStore, this.config)
   }
 
-  isPasteLinkTitleEnabled(): boolean { return this.config.pasteLinkTitle }
+  isPasteLinkTitleEnabled(): boolean {
+    return this.config.pasteLinkTitle
+  }
 
   setPasteLinkTitle(enabled: boolean): void {
     this.config = { ...this.config, pasteLinkTitle: enabled }
     if (this.configStore) writeVaultSettings(this.configStore, this.config)
   }
 
-  isChineseBracketConversionEnabled(): boolean { return this.config.chineseBracketConversion }
+  isChineseBracketConversionEnabled(): boolean {
+    return this.config.chineseBracketConversion
+  }
 
   setChineseBracketConversion(enabled: boolean): void {
     this.config = { ...this.config, chineseBracketConversion: enabled }
@@ -275,7 +304,9 @@ export class App extends Events<AppEvents> {
     this.trigger('editor-highlight-change')
   }
 
-  getLinkPathFormat(): WikiLinkPathFormat { return this.config.linkPathFormat }
+  getLinkPathFormat(): WikiLinkPathFormat {
+    return this.config.linkPathFormat
+  }
 
   setLinkPathFormat(format: WikiLinkPathFormat): void {
     this.config = { ...this.config, linkPathFormat: format }
@@ -296,7 +327,10 @@ export class App extends Events<AppEvents> {
   }
 
   setDateIgnoredFolders(folders: readonly string[]): void {
-    this.config = { ...this.config, dateIgnoredFolders: normalizeDateIgnoredFolders(folders) }
+    this.config = {
+      ...this.config,
+      dateIgnoredFolders: normalizeDateIgnoredFolders(folders),
+    }
     if (this.configStore) writeVaultSettings(this.configStore, this.config)
   }
 
@@ -305,8 +339,7 @@ export class App extends Events<AppEvents> {
     if (
       normalized.length === this.config.fileExcludePatterns.length &&
       normalized.every(
-        (pattern, index) =>
-          pattern === this.config.fileExcludePatterns[index],
+        (pattern, index) => pattern === this.config.fileExcludePatterns[index],
       )
     )
       return
@@ -479,14 +512,14 @@ export class App extends Events<AppEvents> {
     })
   }
 
-  private createPluginManager(config: VaultConfigStore, container: HTMLElement): PluginManager {
-    const { plugins, corePlugins } = this.pluginRegistry.forCondition(this.startCondition)
-    const manager = new PluginManager(
-      this,
-      config,
-      plugins,
-      corePlugins,
+  private createPluginManager(
+    config: VaultConfigStore,
+    container: HTMLElement,
+  ): PluginManager {
+    const { plugins, corePlugins } = this.pluginRegistry.forCondition(
+      this.startCondition,
     )
+    const manager = new PluginManager(this, config, plugins, corePlugins)
     const openSettings = () =>
       openSettingsModal(
         container,
@@ -498,9 +531,11 @@ export class App extends Events<AppEvents> {
         {
           exportCache: () => this.metadataCache.exportCache(),
           getLinkPathFormat: () => this.getLinkPathFormat(),
-          setLinkPathFormat: format => this.setLinkPathFormat(format),
-          isUpdateLinksOnRenameEnabled: () => this.isUpdateLinksOnRenameEnabled(),
-          setUpdateLinksOnRename: enabled => this.setUpdateLinksOnRename(enabled),
+          setLinkPathFormat: (format) => this.setLinkPathFormat(format),
+          isUpdateLinksOnRenameEnabled: () =>
+            this.isUpdateLinksOnRenameEnabled(),
+          setUpdateLinksOnRename: (enabled) =>
+            this.setUpdateLinksOnRename(enabled),
           isBackgroundFileScanningEnabled: () =>
             this.isBackgroundFileScanningEnabled(),
           setBackgroundFileScanning: (enabled) =>
@@ -641,7 +676,11 @@ export class App extends Events<AppEvents> {
     this.stopVaultWatching?.()
     this.stopVaultWatching = null
     for (const dispose of this.disposers.splice(0).reverse()) {
-      try { dispose() } catch (error) { console.error('App subscription cleanup failed:', error) }
+      try {
+        dispose()
+      } catch (error) {
+        console.error('App subscription cleanup failed:', error)
+      }
     }
     this.unmountWorkspace?.()
     this.unmountWorkspace = null
@@ -661,7 +700,7 @@ export class App extends Events<AppEvents> {
   private async flushAppState(): Promise<void> {
     const workspaceSave = this.workspace
       ? this.workspace.save()
-      : this.configStore?.flush() ?? Promise.resolve()
+      : (this.configStore?.flush() ?? Promise.resolve())
     const metadataSave = this.metadataCache
       ? this.metadataCache.save().catch((error) => {
           console.error('Metadata cache export failed:', error)
