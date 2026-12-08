@@ -1,0 +1,13 @@
+{
+  "nodes": [
+    {"id":"goal","type":"text","x":0,"y":0,"width":320,"height":180,"text":"# 一个有联系的工作台\n记录 → 连接 → 行动 → 复盘","color":"4"},
+    {"id":"project","type":"file","x":420,"y":0,"width":380,"height":380,"file":"Projects/Knowledge-Workbench.md"},
+    {"id":"reading","type":"file","x":0,"y":290,"width":320,"height":280,"file":"Notes/Reading-Workflow.md"},
+    {"id":"review","type":"file","x":900,"y":80,"width":340,"height":310,"file":"Journal/Weekly-Review.md"}
+  ],
+  "edges": [
+    {"id":"e1","fromNode":"goal","fromSide":"right","toNode":"project","toSide":"left","label":"形成项目"},
+    {"id":"e2","fromNode":"reading","fromSide":"right","toNode":"project","toSide":"bottom","label":"提供输入"},
+    {"id":"e3","fromNode":"project","fromSide":"right","toNode":"review","toSide":"left","label":"回看行动"}
+  ]
+}

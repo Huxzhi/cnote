@@ -10,8 +10,7 @@ import {
   openManagedVault,
 } from './vault/adapters/opfs.ts'
 import type { VaultAdapter } from './vault/adapters/VaultAdapter.ts'
-import { createDemoVault, syncDemoVault } from './demoVault.ts'
-import type { OpfsVault } from './vault/adapters/opfs.ts'
+import { populateDemoVault } from './demoVault.ts'
 
 export type VaultOpenKind = 'local' | 'opfs'
 
@@ -44,7 +43,7 @@ export function renderVaultGate(
   const localError = createError()
   local.body.append(pick, localHistoryTitle, localList, localError)
 
-  const managed = createColumn('OPFS', '文件只保存在当前浏览器，可选配置远程同步')
+  const managed = createColumn('OPFS', '文件保存在当前浏览器，新建笔记库会附带可编辑的示例笔记')
   const createRow = document.createElement('form')
   createRow.className = 'vault-gate__create'
   const nameInput = document.createElement('input')
@@ -69,38 +68,8 @@ export function renderVaultGate(
   )
 
   choices.append(local.section, managed.section)
-  const demo = document.createElement('section')
-  demo.className = 'vault-gate__demo'
-  const demoButton = document.createElement('button')
-  demoButton.className = 'vault-gate__btn vault-gate__demo-button'
-  demoButton.textContent = '体验示例笔记库'
-  const demoHint = document.createElement('p')
-  demoHint.textContent = '一键体验双链、标签、任务、Base 和 Canvas。自动下载公开示例到独立的浏览器笔记库，无需 Token。'
-  const demoStatus = document.createElement('div')
-  demoStatus.setAttribute('role', 'status')
-  demoStatus.setAttribute('aria-live', 'polite')
-  demo.append(demoButton, demoHint, demoStatus)
-  gate.append(title, hint, demo, choices)
+  gate.append(title, hint, choices)
   root.appendChild(gate)
-
-  let demoVault: OpfsVault | null = null
-  demoButton.addEventListener('click', async () => {
-    const controls = [...gate.querySelectorAll<HTMLInputElement | HTMLButtonElement>('button, input')]
-    const disabled = controls.map(control => control.disabled)
-    controls.forEach(control => { control.disabled = true })
-    try {
-      demoStatus.textContent = '正在准备示例笔记库…'
-      demoVault ??= await createDemoVault()
-      await syncDemoVault(demoVault, message => { demoStatus.textContent = message })
-      demoStatus.textContent = '正在打开示例首页…'
-      await onOpen(demoVault, 'opfs', 'Home.md')
-    } catch (error) {
-      demoStatus.textContent = `示例加载失败：${error instanceof Error ? error.message : String(error)}`
-      demoButton.textContent = '重试加载示例'
-    } finally {
-      controls.forEach((control, index) => { control.disabled = disabled[index]! })
-    }
-  })
 
   const showError = (element: HTMLElement, error: unknown) => {
     element.textContent = error instanceof Error ? error.message : String(error)
@@ -119,16 +88,27 @@ export function renderVaultGate(
       })
   })
 
-  createRow.addEventListener('submit', (event) => {
+  const unfinished = new Set<string>()
+  createRow.addEventListener('submit', async (event) => {
     event.preventDefault()
-    createButton.disabled = true
+    if (gate.inert) return
+    gate.inert = true
+    const name = nameInput.value.trim()
     managedError.hidden = true
-    void createManagedVault(nameInput.value)
-      .then((vault) => onOpen(vault, 'opfs'))
-      .catch((error) => {
-        createButton.disabled = false
-        showError(managedError, error)
-      })
+    try {
+      const vault = unfinished.has(name)
+        ? await openManagedVault(name)
+        : await createManagedVault(name)
+      unfinished.add(name)
+      await populateDemoVault(vault, message => { createButton.textContent = message })
+      await onOpen(vault, 'opfs', 'Home.md')
+      unfinished.delete(name)
+    } catch (error) {
+      showError(managedError, error)
+    } finally {
+      createButton.textContent = '新建'
+      gate.inert = false
+    }
   })
 
   void listStoredVaults()

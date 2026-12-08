@@ -80,7 +80,7 @@ navigator.storage.getDirectory()
 
 新建 OPFS Vault 前必须输入合法且不重复的名称。名称同时参与生成设备侧 `cacheKey`，用于隔离不同 Vault 的 IndexedDB 数据。
 
-首次进入或切换 Vault 的选择页提供“体验示例笔记库”：无需 Token，自动连接 `huxzhi/cnote-demo-vault` 的 `main` 分支、`vault` 目录，下载示例正文并完成初始索引后打开 `Home.md`。每次从该入口创建独立的“Cnote 示例”副本，同名时自动编号；本页失败重试复用已创建副本及已下载文件。进度与 GitHub 限流等错误在首页显示。后续可从 OPFS 历史列表打开已有副本，避免重复下载；公开 API 仍受未认证额度限制，不包含共享 Token。
+OPFS 新建流程使用 `src/demo-notes/` 下的 Markdown、Base 和 Canvas 文件。Vite 在构建时将正文作为字符串打入应用，目录结构决定库内路径。创建命名库后，`populateDemoVault` 通过 Vault 写入示例，首次索引完成后打开 `Home.md`。创建页内重试同名库时继续写入缺失文件；从历史列表或刷新恢复已有库时直接打开，保留对示例的编辑和删除。
 
 ### `App.start()`
 

@@ -1,0 +1,36 @@
+filters:
+  and:
+    - 'type == "project"'
+properties:
+  status:
+    displayName: 状态
+  priority:
+    displayName: 优先级
+  owner:
+    displayName: 负责人
+views:
+  - type: table
+    name: 全部项目
+    order:
+      - file.name
+      - status
+      - priority
+      - file.tags
+      - file.backlinks
+  - type: table
+    name: 进行中
+    filters:
+      and:
+        - 'status == "active"'
+    order:
+      - file.name
+      - status
+      - priority
+  - type: table
+    name: 已完成
+    filters:
+      and:
+        - 'status == "completed"'
+    order:
+      - file.name
+      - status

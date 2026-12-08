@@ -1,60 +1,89 @@
+// Run pnpm build first, then pass the Playwright module and Chrome executable paths.
 import assert from 'node:assert/strict'
+import { globSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
-import { createServer } from 'vite'
+import { preview } from 'vite'
+
 const { chromium } = await import(pathToFileURL(process.argv[2]).href)
-const server = await createServer({ server: { host: '127.0.0.1', port: 4189, strictPort: true } })
+const server = await preview({ preview: { host: '127.0.0.1', port: 4189, strictPort: true } })
 let browser
 try {
-  await server.listen()
   browser = await chromium.launch({ headless: true, executablePath: process.argv[3] })
-  const page = await browser.newPage()
-  let fail = true
-  const requests = []
-  const notes = { 'Home.md': '# Demo Home\n\n[[Project]]', 'Project.md': '---\ntype: project\nstatus: active\ntags: [demo]\n---\n# Project' }
-  await page.route('https://api.github.com/**', async route => {
-    const request = route.request()
-    assert.equal(request.headers().authorization, undefined)
-    const url = new URL(request.url())
-    requests.push(url.pathname)
-    const headers = { 'access-control-allow-origin': '*' }
-    if (fail) {
-      await route.fulfill({ status: 403, headers: { ...headers, 'x-ratelimit-remaining': '0' },
-        contentType: 'application/json', body: JSON.stringify({ message: 'API rate limit exceeded' }) })
-    } else if (url.pathname.includes('/git/trees/')) {
-      await route.fulfill({ headers, contentType: 'application/json', body: JSON.stringify({
-        truncated: false, tree: Object.entries(notes).map(([path, body]) => ({
-          path: `vault/${path}`, type: 'blob', sha: path, size: Buffer.byteLength(body),
-        })),
-      }) })
-    } else {
-      const name = decodeURIComponent(url.pathname.split('/').at(-1))
-      assert.ok(notes[name])
-      await route.fulfill({ headers, body: notes[name] })
+  const context = await browser.newContext()
+  const githubRequests = []
+  context.on('request', request => {
+    if (/^https?:\/\/([^/]+\.)?(github\.com|githubusercontent\.com)\//i.test(request.url()))
+      githubRequests.push(request.url())
+  })
+  const page = await context.newPage()
+  await page.goto(server.resolvedUrls.local[0])
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
+  await context.setOffline(true)
+  await page.reload()
+  const create = page.getByRole('button', { name: '新建', exact: true })
+  await page.locator('.vault-gate__input').fill('My Notes')
+
+  // Fail one directory creation partway through. The same form must resume this vault.
+  await page.evaluate(() => {
+    const proto = FileSystemDirectoryHandle.prototype
+    const original = proto.getDirectoryHandle
+    proto.getDirectoryHandle = async function (name, options) {
+      if (name === 'Views' && options?.create) {
+        proto.getDirectoryHandle = original
+        throw new Error('模拟存储中断')
+      }
+      return original.call(this, name, options)
     }
   })
-  await page.goto('http://127.0.0.1:4189')
-  await page.getByRole('button', { name: '体验示例笔记库', exact: true }).click()
-  await page.locator('.vault-gate__demo [role="status"]').filter({ hasText: '限流' }).waitFor()
-  fail = false
-  await page.getByRole('button', { name: '重试加载示例', exact: true }).click()
-  await page.waitForFunction(() => window.cnoteApp?.workspace?.activeLeaf?.getView()?.file === 'Home.md')
-  const result = await page.evaluate(async () => {
-    const app = window.cnoteApp
-    const { listManagedVaults } = await import('/src/vault/adapters/opfs.ts')
-    return {
-      initialized: app.metadataCache.initialized,
-      linked: app.metadataCache.resolveLink('Project').kind,
-      downloaded: app.vault.isFileDownloaded('Project.md'),
-      config: app.getPluginApi('sync').getConfig(),
-      copies: (await listManagedVaults()).filter(v => v.name.startsWith('Cnote 示例')).length,
+  await create.click()
+  await page.getByText('模拟存储中断', { exact: true }).waitFor()
+  await create.click()
+  await page.locator('.file-tree__toolbar').waitFor()
+  await page.getByText('从一条笔记开始', { exact: false }).first().waitFor()
+
+  const notesRoot = new URL('../src/demo-notes/', import.meta.url)
+  const paths = globSync('**/*.{md,base,canvas}', { cwd: notesRoot }).map(path => path.replaceAll('\\', '/'))
+  const actual = await page.evaluate(async paths => {
+    const storage = await navigator.storage.getDirectory()
+    const managed = await storage.getDirectoryHandle('cnote-vaults')
+    const vault = await managed.getDirectoryHandle('My Notes')
+    const files = {}
+    for (const path of paths) {
+      const parts = path.split('/')
+      const filename = parts.pop()
+      let parent = vault
+      for (const part of parts) parent = await parent.getDirectoryHandle(part)
+      const file = await (await parent.getFileHandle(filename)).getFile()
+      files[path] = await file.text()
     }
+    return { files, names: await Array.fromAsync(managed.keys()) }
+  }, paths)
+  assert.deepEqual(actual.names, ['My Notes'])
+  for (const path of paths) {
+    const expected = readFileSync(new URL(path, notesRoot), 'utf8')
+    assert.equal(actual.files[path].replaceAll('\r\n', '\n'), expected.replaceAll('\r\n', '\n'), path)
+  }
+
+  // Make changes to two inactive notes and reopen the same vault offline.
+  await page.evaluate(async () => {
+    const storage = await navigator.storage.getDirectory()
+    const managed = await storage.getDirectoryHandle('cnote-vaults')
+    const vault = await managed.getDirectoryHandle('My Notes')
+    const notes = await vault.getDirectoryHandle('Notes')
+    const writer = await (await notes.getFileHandle('Reading-Card.md')).createWritable()
+    await writer.write('# My reading card')
+    await writer.close()
+    await notes.removeEntry('Reading-Workflow.md')
   })
-  assert.equal(result.initialized, true)
-  assert.equal(result.linked, 'resolved')
-  assert.equal(result.downloaded, true)
-  assert.equal(result.config.repository, 'cnote-demo-vault')
-  assert.equal(result.config.token, '')
-  assert.equal(result.copies, 1)
-  assert.equal(requests.filter(path => path.includes('/contents/')).length, 2)
-  console.log('PASS: one-click demo, anonymous sync, rate-limit retry, single copy, downloaded metadata and Home navigation')
-} finally { await browser?.close(); await server.close() }
+  await page.reload()
+  await page.locator('.file-tree__toolbar').waitFor()
+  await page.locator('.file-tree__row[data-path="Notes"]').click()
+  await page.locator('.file-tree__row[data-path="Notes/Reading-Card.md"]').click()
+  await page.getByText('My reading card', { exact: false }).first().waitFor()
+  assert.equal(await page.locator('.file-tree__row[data-path="Notes/Reading-Workflow.md"]').count(), 0)
+  assert.deepEqual(githubRequests, [])
+  console.log(`PASS: offline OPFS creation, same-name retry, ${paths.length} bundled files, Home navigation, persisted edits/deletion, zero GitHub requests`)
+} finally {
+  await browser?.close()
+  await new Promise(resolve => server.httpServer.close(resolve))
+}
