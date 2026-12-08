@@ -2,6 +2,13 @@
 
 本文记录当前实现的职责边界及新增功能的推荐方式。架构调整后应同步更新；插件接口细节以 [插件开发规范](plugin-development.md) 和当前类型定义为准。
 
+| 开发指南分册 | 可查阅的约定 |
+| --- | --- |
+| [运行时、存储与索引](runtime.md) | App 启停顺序、Vault 读写与版本校验、MetadataCache 事件和归档、OPFS 同步、构建与测试 |
+| [工作区与 Markdown 编辑器](workspace-editor.md) | 文件打开与标签复用、View 状态与嵌入、输入与预览、自动保存、主题变量 |
+| [内置插件与扩展点](builtin-plugins.md) | 视图与命令注册、菜单事件、Projects 与 Tasks 的数据来源、Base 表达式 |
+| [插件开发规范](plugin-development.md) | manifest、权限与依赖声明、SDK 接口、动态加载与卸载 |
+
 ## 1. 总体结构
 
 Cnote 是 TypeScript + Vite 的浏览器笔记应用。Vault 统一文件访问，MetadataCache 管理解析及索引，Workspace 管理标签页、分屏与视图，插件提供功能，Markdown 编辑器基于 CodeMirror 6。
@@ -166,5 +173,5 @@ if (ctx.metadata.initialized) refresh()
 1. 明确层级和现有扩展点，保持范围与用户需求一致。
 2. 实现业务逻辑、持久化、必要的生命周期清理及错误处理。
 3. 按风险验证：纯逻辑与索引用测试；光标、焦点、快捷键和 Widget 用浏览器操作验证；构建依赖变更检查生产构建。
-4. 功能变更同步 README；接口或架构变化更新相应开发文档。
+4. 功能变更同步 README 中面向用户的介绍和截图；函数签名、事件时序、持久化细节及兼容约定记录在对应的开发指南分册。
 5. 检查 diff，仅提交本次相关改动。每次完成后创建 Git commit，记录验证结果及实际限制。
