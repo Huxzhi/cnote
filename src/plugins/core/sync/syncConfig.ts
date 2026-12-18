@@ -6,6 +6,8 @@ export interface DisabledSyncConfig {
 
 export interface WebDavSyncConfig {
   provider: 'webdav'
+  /** Absent on existing pull-only connections. */
+  direct?: boolean
   endpoint: string
   rootPath: string
   username: string
@@ -59,6 +61,7 @@ export function normalizeSyncConfig(config: SyncConfig): SyncConfig {
   if (config.provider === 'webdav') {
     return {
       provider: 'webdav',
+      ...(config.direct === true ? { direct: true } : {}),
       endpoint: config.endpoint.trim(),
       rootPath: normalizeRemoteRoot(config.rootPath),
       username: config.username.trim(),
@@ -91,6 +94,9 @@ export function validateSyncConfig(config: SyncConfig): void {
     }
     if (url.protocol !== 'https:' && url.protocol !== 'http:')
       throw new Error('WebDAV 地址必须使用 HTTP 或 HTTPS')
+    if (config.direct && (url.username || url.password || url.search || url.hash ||
+      config.rootPath.includes('//')))
+      throw new Error('请使用不含凭据、查询参数或片段的 WebDAV 目录地址，并检查根目录')
     if (config.authMode === 'basic' && !config.username)
       throw new Error('Basic 认证需要用户名')
     if (!config.secret) throw new Error('请输入 WebDAV 密码或 Token')

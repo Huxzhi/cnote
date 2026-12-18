@@ -10,6 +10,8 @@ import { Plugin } from '../../plugins.ts'
 import { OpfsVault } from '../../../vault/adapters/opfs.ts'
 import { SyncDownloadService, type SyncDownloadResult } from './pullService.ts'
 import { createRemoteProvider } from './remoteProvider.ts'
+import { directProvider, WebDavSession } from './webDavSession.ts'
+import { canPublish, type DirectResult } from './directWebDav.ts'
 import {
   emptySyncConfig,
   normalizeSyncConfig,
@@ -31,6 +33,7 @@ export type SyncState = 'idle' | 'downloading' | 'completed' | 'error'
 type SyncEvents = {
   state: (state: SyncState) => void
   config: (config: Readonly<SyncConfig>) => void
+  status: () => void
 }
 
 class SyncEventBus extends Events<SyncEvents> {
@@ -58,7 +61,7 @@ export class SyncPlugin extends Plugin {
 
     id: 'sync',
     name: '同步',
-    description: '从 WebDAV 或 GitHub 下载文件到浏览器 OPFS Vault。',
+    description: '将 OPFS 笔记库连接到 WebDAV，或从 WebDAV、GitHub 单向拉取。',
   }
 
   private readonly events = new SyncEventBus()
@@ -66,9 +69,12 @@ export class SyncPlugin extends Plugin {
   private store: SyncConfigStore | null = null
   private state: SyncState = 'idle'
   private running: Promise<SyncDownloadResult> | null = null
+  private direct: WebDavSession | null = null
+  private configVersion = 0
+  directStatus = ''
 
   watchStatus(callback: () => void): () => void {
-    const stops = [this.events.on('state', callback), this.events.on('config', callback),
+    const stops = [this.events.on('state', callback), this.events.on('config', callback), this.events.on('status', callback),
       this.app.vault.on('modify', callback), this.app.vault.on('entry-change', callback)]
     return () => stops.forEach(stop => stop())
   }
@@ -83,7 +89,8 @@ export class SyncPlugin extends Plugin {
     try { if (this.config.provider !== 'none') providerId = createRemoteProvider(this.config).id } catch { /* Incomplete settings. */ }
     const files = this.app.vault.getFiles()
     const downloaded = files.filter(file => this.app.vault.isFileDownloaded(file.path)).length
-    return { downloaded, remoteOnly: files.length - downloaded, pending, archives,
+    return { downloaded, remoteOnly: files.length - downloaded,
+      pending: this.direct ? pending.filter(change => canPublish(change.path)) : pending, archives,
       conflicts: syncConflictPaths(pending, revisions, providerId, archives.map(archive => archive.root)) }
   }
 
@@ -137,19 +144,20 @@ export class SyncPlugin extends Plugin {
     this.store = new SyncConfigStore(this.app.adapter.cacheKey)
     this.config = await this.store.load()
     this.configureRemoteSource(this.config)
+    if (this.direct) void this.direct.sync(true).catch(() => {})
     this.addSettingTab(new SyncSettingTab(this.app, this))
 
     const download = () => this.downloadWithNotice()
     this.addRibbonIcon({
       id: 'sync',
-      title: '同步下载',
+      title: '同步',
       icon: RefreshCw,
       position: 'bottom',
       onClick: download,
     })
     this.addCommand({
       id: 'download-now',
-      name: '立即同步下载',
+      name: '立即同步',
       callback: download,
     })
     this.registerApi<SyncApi>({
@@ -162,6 +170,8 @@ export class SyncPlugin extends Plugin {
   }
 
   onunload(): void {
+    this.direct?.stop()
+    this.direct = null
     this.app.workspace.setStatusBar('right', '')
     if (this.app.adapter instanceof OpfsVault)
       this.app.adapter.setRemoteSource(null)
@@ -178,17 +188,42 @@ export class SyncPlugin extends Plugin {
   }
 
   async updateConfig(config: SyncConfig): Promise<void> {
+    if (this.running) throw new Error('请等待本次同步结束后再更改连接')
+    const version = ++this.configVersion
     const normalized = normalizeSyncConfig(config)
+    if (normalized.provider === 'webdav' && normalized.direct) {
+      validateSyncConfig(normalized)
+      await directProvider(normalized, this.signal).checkConnection()
+      if (version !== this.configVersion || this.signal.aborted) return
+    }
     await this.store?.save(normalized)
+    if (version !== this.configVersion || this.signal.aborted) return
     this.configureRemoteSource(normalized)
     this.config = normalized
     this.events.emit('config', normalized)
+    if (this.direct) await this.direct.sync(true)
   }
 
   private configureRemoteSource(config: SyncConfig): void {
     if (!(this.app.adapter instanceof OpfsVault)) return
+    if (this.direct) {
+      this.direct.stop()
+      this.direct = null
+      this.directStatus = ''
+      this.app.workspace.setStatusBar('left', 'cnote workspace')
+    }
     try {
       validateSyncConfig(config)
+      if (config.provider === 'webdav' && config.direct) {
+        this.direct = new WebDavSession(this.app.adapter, config, message => {
+          if (this.signal.aborted) return
+          this.directStatus = message
+          this.app.workspace.setStatusBar('left', `WebDAV · ${message}`)
+          this.events.emit('status')
+        })
+        this.direct.start()
+        return
+      }
       this.app.adapter.setRemoteSource(config.provider === 'none'
         ? null : createRemoteProvider(config))
     } catch {
@@ -199,7 +234,7 @@ export class SyncPlugin extends Plugin {
 
   download(): Promise<SyncDownloadResult> {
     if (this.running) return this.running
-    const run = this.runDownload()
+    const run = this.direct ? this.direct.sync(true) : this.runDownload()
     this.running = run
     void run
       .finally(() => {
@@ -212,6 +247,12 @@ export class SyncPlugin extends Plugin {
   async downloadWithNotice(): Promise<void> {
     try {
       const result = await this.download()
+      if (this.signal.aborted) return
+      if ('uploaded' in result) {
+        const direct = result as DirectResult
+        new Notice(`WebDAV 上传 ${direct.uploaded}，下载 ${direct.downloaded}，删除 ${direct.deleted}，冲突 ${direct.conflicts.length}。${direct.errors[0] ?? ''}`)
+        return
+      }
       const conflictText =
         result.conflicts.length > 0
           ? `，保留 ${result.conflicts.length} 个本地冲突文件`
@@ -224,7 +265,7 @@ export class SyncPlugin extends Plugin {
       )
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
-      new Notice(`同步下载失败：${detail}`)
+      if (!this.signal.aborted) new Notice(`同步失败：${detail}`)
     }
   }
 
@@ -281,11 +322,17 @@ class SyncSettingTab extends PluginSettingTab {
     this.sync = plugin
   }
 
-  display(): void {
+  display(draft?: WebDavSyncConfig): void {
     this.hide()
     this.containerEl.replaceChildren()
-    const config = this.sync.getConfig()
-    const summaryNotice = new SettingNotice(this.containerEl).setTitle('拉取模式 · 本地修改不会上传').setMessage('正在读取本地状态…')
+    const active = this.sync.getConfig()
+    const config = draft ?? active
+    const direct = active.provider === 'webdav' && active.direct
+    const selectingDirect = config.provider === 'webdav' && config.direct && !direct
+    const summaryNotice = new SettingNotice(this.containerEl)
+      .setTitle(direct ? 'WebDAV 直连 · OPFS 本地副本'
+        : selectingDirect ? '连接后将自动上传已有文件' : '拉取模式 · 本地修改不会上传')
+      .setMessage('正在读取本地状态…')
     const details = document.createElement('details')
     const heading = document.createElement('summary')
     heading.textContent = '冲突与未上传文件'
@@ -297,11 +344,15 @@ class SyncSettingTab extends PluginSettingTab {
       try {
         const summary = await this.sync.getSummary()
         if (current !== request || !this.containerEl.contains(summaryNotice.noticeEl)) return
-        summaryNotice.setMessage(`已下载 ${summary.downloaded} · 仅远端 ${summary.remoteOnly} · 未上传修改 ${summary.pending.length} · 未上传 metadata 归档 ${summary.archives.length} · 冲突 ${summary.conflicts.length}`)
+        const counts = `已下载 ${summary.downloaded} · 仅远端 ${summary.remoteOnly} · 未上传修改 ${summary.pending.length}`
+        summaryNotice.setMessage(direct
+          ? `${this.sync.directStatus} · ${counts} · 冲突 ${summary.conflicts.length}`
+          : `${counts} · 未上传 metadata 归档 ${summary.archives.length} · 冲突 ${summary.conflicts.length}`)
         list.replaceChildren()
         const conflicts = new Set(summary.conflicts)
         const paths = new Map(summary.pending.map(change => [change.path, change.operation === 'remove' ? '本地已删除，未上传' : '本地已修改，未上传']))
-        for (const path of conflicts) paths.set(path, '本地与远端冲突，已保留本地')
+        for (const path of conflicts) paths.set(path, direct
+          ? '版本冲突或缺少强 ETag，未覆盖远端' : '本地与远端冲突，已保留本地')
         for (const [path, state] of paths) {
           const row = document.createElement('div')
           const button = document.createElement('button')
@@ -332,17 +383,24 @@ class SyncSettingTab extends PluginSettingTab {
       )
     new Setting(this.containerEl)
       .setName('同步服务')
-      .setDesc('当前实现采用拉取下载，不会删除或上传浏览器中的文件。')
+      .setDesc('直连会自动写回远程文件。仅拉取模式保留所有本地修改，不上传。')
       .addDropdown((dropdown) =>
         dropdown
           .addOption('none', '不配置')
-          .addOption('webdav', 'WebDAV')
-          .addOption('github', 'GitHub')
-          .setValue(config.provider)
+          .addOption('webdav-direct', 'WebDAV 直连')
+          .addOption('webdav', 'WebDAV（仅拉取）')
+          .addOption('github', 'GitHub（仅拉取）')
+          .setValue(config.provider === 'webdav' && config.direct ? 'webdav-direct' : config.provider)
           .onChange(async (provider) => {
-            await this.sync.updateConfig(
-              emptySyncConfig(provider as SyncProvider),
-            )
+            if (provider === 'webdav-direct') {
+              const webdav = active.provider === 'webdav' ? active : emptySyncConfig('webdav') as WebDavSyncConfig
+              this.display({ ...webdav, direct: true })
+              return
+            }
+            try {
+              await this.sync.updateConfig(provider === 'webdav' && active.provider === 'webdav'
+                ? { ...active, direct: false } : emptySyncConfig(provider as SyncProvider))
+            } catch (error) { new Notice(String(error)) }
             this.display()
           }),
       )
@@ -350,7 +408,7 @@ class SyncSettingTab extends PluginSettingTab {
     if (config.provider === 'webdav') this.renderWebDav(config)
     else if (config.provider === 'github') this.renderGitHub(config)
 
-    if (config.provider !== 'none') {
+    if (config.provider !== 'none' && !(config.provider === 'webdav' && config.direct)) {
       new Setting(this.containerEl)
         .setName('立即下载')
         .setDesc('刷新远程目录与缓存；普通文件按需下载，本地修改不会上传。')
@@ -372,9 +430,9 @@ class SyncSettingTab extends PluginSettingTab {
 
   private renderWebDav(config: WebDavSyncConfig): void {
     let draft = config
-    const update = (patch: Partial<WebDavSyncConfig>) => {
+    const update = async (patch: Partial<WebDavSyncConfig>) => {
       draft = { ...draft, ...patch }
-      return this.sync.updateConfig(draft)
+      if (!draft.direct) await this.sync.updateConfig(draft)
     }
     new Setting(this.containerEl)
       .setName('WebDAV 地址')
@@ -401,7 +459,7 @@ class SyncSettingTab extends PluginSettingTab {
         .setValue(config.authMode)
         .onChange(async (authMode) => {
           await update({ authMode: authMode as WebDavSyncConfig['authMode'] })
-          this.display()
+          this.display(draft)
         }),
     )
     if (config.authMode === 'basic') {
@@ -421,6 +479,22 @@ class SyncSettingTab extends PluginSettingTab {
           .setValue(config.secret)
           .onChange((secret) => update({ secret })),
       )
+    if (config.direct) {
+      new Setting(this.containerEl)
+        .setName('自动写回 WebDAV')
+        .setDesc('连接后上传库中已有文件（含示例，跳过 .cnote）。之后自动同步编辑和文件删除，离线修改联网后重试。同名内容不同时保留两边。')
+        .addButton(button => button.setButtonText('连接并同步').setCta().onClick(async () => {
+          button.setDisabled(true).setButtonText('连接中…')
+          try {
+            await this.sync.updateConfig(draft)
+            if (!this.sync.signal.aborted) new Notice(`WebDAV · ${this.sync.directStatus}`)
+          } catch (error) {
+            if (!this.sync.signal.aborted) new Notice(`WebDAV 连接失败：${String(error)}`)
+          } finally {
+            if (button.buttonEl.isConnected && !this.sync.signal.aborted) this.display(draft)
+          }
+        }))
+    }
   }
 
   private renderGitHub(config: GitHubSyncConfig): void {

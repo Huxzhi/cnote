@@ -139,7 +139,7 @@ OPFS 新建流程使用 `src/demo-notes/` 下的 Markdown、Base 和 Canvas 文�
 | Commands | `src/commands.ts`、`src/components/CommandPalette.ts` | 全局命令注册、可用性判断、快捷键分发和 `Ctrl/Cmd+P` 命令面板 | 保存插件私有配置 |
 | Settings | `src/settings/` | 设置分类、控件、设备设置与 Vault 设置 | 存储同步密钥到 `.cnote` |
 | Drag | `src/drag/` | 当前 App 内的拖拽 Session 和 Vault entry payload | 跨 Vault 共享运行状态 |
-| Sync 插件 | `src/plugins/core/sync/` | 实现 GitHub/WebDAV 远程源、设备侧配置、三方 revision、安全拉取和 MetadataCache 归档发布边界 | 上层文件树渲染、Markdown 解析或通用文件 I/O |
+| Sync 插件 | `src/plugins/core/sync/` | 实现 GitHub/WebDAV 远程源、设备侧配置、三方 revision、单向拉取和 WebDAV 条件写回 | 上层文件树渲染、Markdown 解析或通用文件 I/O |
 | Markdown 编辑器 | `src/plugins/core/editor/` | Markdown FileView、CM6 编辑/预览、frontmatter、表格、嵌入、右键菜单和关联页面 | Vault 扫描、插件启停或同步协议 |
 | Recall 插件 | `src/plugins/core/recall/` | 在 Markdown 预览状态上增加概念卡和挖空遮罩 | 定义通用 FileView mode 或持久化独立卡片数据库 |
 | Bases 插件 | `src/plugins/core/bases/` | 独立处理 `.base` YAML、MetadataCache 查询、内嵌 Base 与可编辑文件视图 | Canvas 文档、文件树或额外数据库 |
@@ -277,11 +277,11 @@ Metadata 双链索引区分批量扫描与日常更新：批量扫描完成后�
 
 ## 同步插件现状
 
-同步能力位于 `src/plugins/core/sync/`，只在以 `opfs` 条件启动的 App 中加载。未配置同步时，OPFS Vault 仍然完全离线可用。插件的 WebDAV 账号/密码、Bearer Token 或 GitHub Token 从当前 OPFS Vault 的设备侧配置读取；GitHub 公开仓库可以不填写 Token。当前同步只读取远程文件，并把下载内容写入 main 已创建或打开的命名 OPFS 根目录。
+同步能力位于 `src/plugins/core/sync/`，只在以 `opfs` 条件启动的 App 中加载。未配置同步时，OPFS Vault 仍然完全离线可用。插件的 WebDAV 账号/密码、Bearer Token 或 GitHub Token 从当前 OPFS Vault 的设备侧配置读取。GitHub 公开仓库可以不填写 Token。连接 WebDAV 继续使用同一个 OPFS 根目录和 cacheKey。
 
-远程协议实现 `RemoteFileSource`，并由 SyncPlugin 注入 `OpfsVault`。Vault 和 MetadataCache 不依赖 GitHub/WebDAV。OPFS 把最新远程清单持久化到设备侧 IndexedDB，重开后即使离线也能恢复完整逻辑文件树；本地没有某个已知远程普通文件时，`read/readBinary` 才按需下载该文件。`.cnote` 是启动和跨 Adapter 可移植状态，仍完整下载到 OPFS。
+远程协议实现 `RemoteFileSource`，并由 SyncPlugin 注入 `OpfsVault`。Vault 和 MetadataCache 不依赖 GitHub/WebDAV。OPFS 把最新远程清单持久化到设备侧 IndexedDB，重开后即使离线也能恢复完整逻辑文件树。本地没有某个已知远程普通文件时，`read/readBinary` 才按需下载该文件。
 
-当前同步模型是安全优先的单向拉取：
+### GitHub 和 WebDAV 单向拉取
 
 1. WebDAV 或 GitHub provider 获取远程完整文件列表。
 2. 校验路径、重复项、revision 和文件大小。
@@ -290,7 +290,15 @@ Metadata 双链索引区分批量扫描与日常更新：批量扫描完成后�
 5. 远端变化且本地没有修改时，只更新远程占位状态，或在文件已经物化时刷新本地副本；本地和远端都变化时保留本地并报告冲突。远端缺失不会自动删除本地文件。
 6. 下载结束后让 Vault 刷新完整逻辑 `fileMap`，再调用 MetadataCache `reload()` 并以 Worker 优先模式对账。远程未物化文件仍会跳过，不触发按需下载；只有本地已有且确实失效的 Markdown 才进入 Worker，运行时双链由导入和对账后的基础缓存重建。
 
-OPFS 的普通 write/rename/remove 会把文件级 set/remove 合并到自己的 `pending-file-changes`；远程下载不写该日志。MetadataCache 自动导出则写入 `pending-archive-changes`，后续上传必须将整个归档作为一个发布单元处理。当前明确不做：上传、删除本地独有文件、根据远程缺失删除文件、自动解决内容冲突。扩展同步协议时应实现 `RemoteFileSource`，且凭据和下载确认状态必须保留在同步插件的设备侧存储。
+OPFS 的普通 write/rename/remove 会把文件级 set/remove 合并到 `pending-file-changes`，远程下载不写该日志。MetadataCache 自动导出单独写入 `pending-archive-changes`。拉取模式不会上传、删除本地独有文件或自动合并冲突。
+
+### WebDAV 直连
+
+- 只有显式设置 `direct: true` 才启用。设置页编辑连接信息时保留草稿，点击「连接并同步」通过 PROPFIND 验证目录后才保存到设备。直连与仅拉取的 provider ID 分开。切换连接、卸载插件时停止旧会话、请求和定时器。
+- `WebDavSession` 在开库、恢复联网、手动刷新时请求完整目录。直连跳过根目录 `.cnote` 和临时文件，保留空目录。首次将已有 OPFS 正文纳入待上传记录，包括没有本地修改日志的文件。远端独有正文按需读取。对已下载且未编辑的文件，远端版本变化时刷新正文，下载落盘前再次检查本地修改。
+- 用户保存先完成 OPFS 写入和日志记录，随后通知会话合并上传，普通编辑不会重新遍历远程目录。Web Locks 按库串行协调同步。网络失败退避重试。切换库或关闭页面时未完成的修改留在原库，重开后继续处理。
+- `DirectWebDavSync` 使用 `download-revisions` 中确认过的远端版本。新建用 `If-None-Match: *`，改写和删除用强 ETag 的 `If-Match`。同名文件、条件失败或响应丢失时比对正文，只有内容相同才接受已有版本。冲突保留本地文件和待处理记录。成功后更新版本和清单，按 localRevision 精确确认，不能清除请求期间发生的新修改。
+- 只向删除时绑定的直连目标传播文件删除。历史删除不上传。移动按新路径写入与旧路径删除处理，若本轮写入有冲突或失败，暂缓删除。目录用 MKCOL 创建，不递归删除远程目录。远端缺失时保留已缓存的本地正文。
 
 ### 离线文件树与应用启动
 
@@ -310,7 +318,7 @@ GitHub 同步失败会显示 API 返回的原因，区分限流、Token 失效�
 - `getFileTreeStatus()`：查询远端文件能力、刷新失败状态和是否已有远端目录快照。
 - `isFileDownloaded(path)`：查询当前树节点是否在本地可用；`read()` / `readBinary()` 优先读取本地正文，按需获取远端正文。
 
-OPFS 文件树合并实际文件与 IndexedDB 保存的远端目录，标记“已下载 / 仅远端”，并支持“只看已下载”。没有历史目录时只扫描实际 OPFS 文件。断网不会阻止打开已下载文件；未下载文件显示“此文件尚未下载，需要联网”。文件树的刷新只更新目录，同步插件仍负责下载配置和 metadata 归档。GitHub 递归列表被截断时逐级读取子树；WebDAV 使用 `Depth: 1` 遍历目录，子目录失败不会发布半份目录。
+OPFS 文件树合并实际文件与 IndexedDB 保存的远端目录，标记“已下载 / 仅远端”，并支持“只看已下载”。没有历史目录时只扫描实际 OPFS 文件。断网不会阻止打开已下载文件，未下载文件显示“此文件尚未下载，需要联网”。文件树刷新在拉取模式只更新目录，在直连模式触发同步。GitHub 递归列表被截断时逐级读取子树。WebDAV 使用 `Depth: 1` 遍历目录，子目录失败不会发布半份目录。
 
 生产构建会生成 `sw.js`，首次联网访问成功缓存完整应用资源后，可以断网刷新或重新打开应用。资源包括动态模块、Worker、CSS 和构建输出的字体；不缓存 Vault 正文、同步凭据或远端 API 响应。需要 HTTPS 或 localhost；开发服务器不注册 Service Worker。新版本等待旧页面全部关闭后激活，避免混用两个版本。清理浏览器站点数据会同时移除离线缓存及 OPFS 文件。
 
@@ -324,7 +332,7 @@ node scripts/test-offline-browser.mjs <playwright/index.mjs路径> <Chrome可执
 
 ### 同步状态与备份
 
-同步设置常驻显示已下载、仅远端、未上传文件修改、未上传 metadata 归档和冲突数量，可展开查看文件路径。同步仍为单向拉取，完成提示明确说明本地修改未上传。状态依据本地待同步记录和最近一次远端目录观察，不代表实时查询远端。
+同步设置显示已下载、仅远端、未上传文件修改和冲突数量，可展开查看文件路径。拉取模式还会显示未上传 metadata 归档数量。直连模式通过左侧状态栏区分本地保存与远端确认。状态依据本地待同步记录和最近一次远端目录观察，不代表实时查询远端。
 
 「导出 ZIP」备份 OPFS 中已下载且已保存的文件（包括 `.cnote`），不读取远端正文、不导出 IndexedDB 中的同步凭据。ZIP 内 `vault/` 是可重新打开的本地 Vault，`backup-manifest.json` 记录远端未下载文件和本地待同步状态；它不是远端内容的完整备份。为控制浏览器内存，单次最多 256 MiB、65535 个条目；有未保存内容或冲突时需先处理。导出期间请避免修改文件。
 
@@ -350,7 +358,7 @@ src/
 │   │   ├── recall/         # 回忆语法、遮罩扩展和菜单/命令
 │   │   ├── bases/          # .base 文档、查询和 FileView
 │   │   ├── canvas/         # .canvas 文档和 FileView
-│   │   ├── sync/           # OPFS 的 GitHub/WebDAV 单向拉取
+│   │   ├── sync/           # OPFS 的 GitHub/WebDAV 单向拉取、WebDAV 直连
 │   │   └── ...             # 文件树、双链、标签、搜索、预览等核心插件
 │   ├── tasks/              # MetadataCache 任务汇总、过滤方案和 TaskView
 │   ├── projects/           # 项目发现、任务归属、持久过滤和 ProjectView

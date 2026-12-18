@@ -1,5 +1,6 @@
 /** A remote file known to an OPFS working copy. */
 export interface RemoteFileEntry {
+  folder?: boolean
   path: string
   size: number
   /** Provider-native revision, for example a GitHub blob SHA or WebDAV ETag. */
@@ -16,5 +17,5 @@ export interface RemoteFileSource {
   readonly id: string
   readonly readOnly: boolean
   listFiles(): Promise<RemoteFileEntry[]>
-  readFile(path: string): Promise<Uint8Array>
+  readFile(path: string, revision?: string): Promise<Uint8Array>
 }

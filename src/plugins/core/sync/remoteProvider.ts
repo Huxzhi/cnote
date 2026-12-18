@@ -9,6 +9,7 @@ import type {
 } from './syncConfig.ts'
 
 import { isSwapPath } from '../../../vault/adapters/fileSystemWrite.ts'
+import { dirname, isVaultInternalPath } from '../../../vault/adapters/VaultAdapter.ts'
 
 export type { RemoteFileEntry, RemoteFileSource }
 
@@ -27,18 +28,41 @@ export function createRemoteProvider(
     : new GitHubProvider(config, fetcher)
 }
 
-class WebDavProvider implements RemoteFileSource {
+export class WebDavProvider implements RemoteFileSource {
   readonly id: string
-  readonly readOnly = true
+  readonly readOnly: boolean
   private readonly config: WebDavSyncConfig
   private readonly fetcher: FetchLike
   private readonly root: URL
 
-  constructor(config: WebDavSyncConfig, fetcher: FetchLike) {
+  constructor(config: WebDavSyncConfig, fetcher: FetchLike = (url, init) => globalThis.fetch(url, init)) {
     this.config = config
     this.fetcher = fetcher
     this.root = remoteRootUrl(config.endpoint, config.rootPath)
-    this.id = `webdav:${this.root.href}:${config.authMode}:${config.username}`
+    this.readOnly = !config.direct
+    this.id = `${config.direct ? 'direct-' : ''}webdav:${this.root.href}:${config.authMode}:${config.username}`
+  }
+
+  async checkConnection(): Promise<void> {
+    const xml = await this.propfind(this.root, '0')
+    const document = new DOMParser().parseFromString(xml, 'application/xml')
+    if (document.querySelector('parsererror') || !elementsByLocalName(document, 'collection').length)
+      throw new Error('请检查 WebDAV 地址及远程根目录是否为可访问的文件夹')
+  }
+
+  private async propfind(url: URL, depth: '0' | '1'): Promise<string> {
+    const response = await this.fetcher(url, {
+      method: 'PROPFIND',
+      headers: {
+        ...this.authHeaders(),
+        Depth: depth,
+        'Content-Type': 'application/xml; charset=utf-8',
+      },
+      body: '<?xml version="1.0"?><propfind xmlns="DAV:"><prop><resourcetype/><getcontentlength/><getetag/><getlastmodified/></prop></propfind>',
+    })
+    if (response.status !== 207)
+      throw new Error(`WebDAV 文件列表请求失败（HTTP ${response.status}）`)
+    return response.text()
   }
 
   async listFiles(): Promise<RemoteFileEntry[]> {
@@ -49,20 +73,9 @@ class WebDavProvider implements RemoteFileSource {
       const directory = pending.shift()!
       if (visited.has(directory.href)) continue
       visited.add(directory.href)
-      const response = await this.fetcher(directory, {
-        method: 'PROPFIND',
-        headers: {
-          ...this.authHeaders(),
-          Depth: '1',
-          'Content-Type': 'application/xml; charset=utf-8',
-        },
-        body: '<?xml version="1.0"?><propfind xmlns="DAV:"><prop><resourcetype/><getcontentlength/><getetag/><getlastmodified/></prop></propfind>',
-      })
-      if (response.status !== 207)
-        throw new Error(`WebDAV 文件列表请求失败（HTTP ${response.status}）`)
-      const xml = await response.text()
+      const xml = await this.propfind(directory, '1')
       for (const entry of parseWebDavListing(xml, this.root, directory))
-        entries.set(entry.path, entry)
+        if (this.readOnly || !isVaultInternalPath(entry.path)) entries.set(entry.path, entry)
       const document = new DOMParser().parseFromString(xml, 'application/xml')
       for (const item of elementsByLocalName(document, 'response')) {
         const type = firstByLocalName(item, 'resourcetype')
@@ -74,7 +87,12 @@ class WebDavProvider implements RemoteFileSource {
         const path = decodeURIComponent(url.pathname).replace(/\/+$/, '')
         const current = decodeURIComponent(directory.pathname).replace(/\/+$/, '')
         if (!path.startsWith(`${rootPath}/`) || !path.startsWith(`${current}/`)) continue
-        if (!isRemoteFilePath(path.slice(rootPath.length + 1))) continue
+        const relative = path.slice(rootPath.length + 1)
+        if (!isRemoteFilePath(relative)) continue
+        if (!this.readOnly) {
+          if (isVaultInternalPath(relative)) continue
+          entries.set(relative, { path: relative, size: 0, revision: 'folder', folder: true })
+        }
         url.pathname = url.pathname.replace(/\/+$/, '') + '/'
         url.search = ''
         url.hash = ''
@@ -84,13 +102,87 @@ class WebDavProvider implements RemoteFileSource {
     return [...entries.values()].sort((a, b) => a.path.localeCompare(b.path))
   }
 
-  async readFile(path: string): Promise<Uint8Array> {
+  async readFile(path: string, revision?: string): Promise<Uint8Array> {
+    const etag = !this.readOnly && strongEtag(revision)
     const response = await this.fetcher(resolveRemotePath(this.root, path), {
-      headers: this.authHeaders(),
+      headers: { ...this.authHeaders(), ...(etag ? { 'If-Match': etag } : {}) },
+      cache: 'no-store',
     })
+    if (response.status === 412) throw new Error(`远端文件已变化，请刷新目录：${path}`)
     if (!response.ok)
       throw new Error(`下载 ${path} 失败（HTTP ${response.status}）`)
     return new Uint8Array(await response.arrayBuffer())
+  }
+
+  async createFolder(path: string): Promise<void> {
+    const response = await this.mutate(path, 'MKCOL', {})
+    // A parent may already have been created by a previous request.
+    if (response.status !== 405 && !response.ok)
+      throw new Error(`创建目录 ${path} 失败（HTTP ${response.status}）`)
+  }
+
+  /** A failed precondition can also mean a successful PUT whose response was lost. */
+  async publish(path: string, bytes: Uint8Array, base: string | null): Promise<string | null> {
+    const etag = strongEtag(base)
+    if (base && !etag) return this.matchContent(path, bytes)
+    const put = () => this.mutate(path, 'PUT', {
+      'Content-Type': 'application/octet-stream',
+      ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }),
+    }, bytes)
+    let response = await put()
+    if (!base && response.status === 409 && dirname(path)) {
+      let parent = ''
+      for (const name of dirname(path).split('/')) {
+        parent = parent ? `${parent}/${name}` : name
+        await this.createFolder(parent)
+      }
+      response = await put()
+    }
+    if (response.status === 412) return this.matchContent(path, bytes)
+    if (![200, 201, 204].includes(response.status))
+      throw new Error(`上传 ${path} 失败（HTTP ${response.status}）`)
+    const revision = `etag:${response.headers.get('ETag') ?? ''}`
+    return strongEtag(revision) ? revision : this.matchContent(path, bytes)
+  }
+
+  async deleteFile(path: string, base: string): Promise<boolean> {
+    const etag = strongEtag(base)
+    if (!etag) return false
+    const response = await this.mutate(path, 'DELETE', { 'If-Match': etag })
+    if (response.status === 412) return false
+    if (![200, 204, 404].includes(response.status))
+      throw new Error(`删除 ${path} 失败（HTTP ${response.status}）`)
+    return true
+  }
+
+  async matchContent(path: string, bytes: Uint8Array, listed?: string): Promise<string | null> {
+    const etag = strongEtag(listed)
+    const response = await this.fetcher(resolveRemotePath(this.root, path), {
+      headers: { ...this.authHeaders(), ...(etag ? { 'If-Match': etag } : {}) }, cache: 'no-store',
+    })
+    if (response.status === 404 || response.status === 412) return null
+    if (!response.ok) throw new Error(`校验 ${path} 失败（HTTP ${response.status}）`)
+    const remote = new Uint8Array(await response.arrayBuffer())
+    if (remote.length !== bytes.length || !remote.every((byte, i) => byte === bytes[i])) return null
+    const tag = response.headers.get('ETag')
+    if (tag) return `etag:${tag}`
+    if (listed) return listed
+    // CORS may hide the header. Verify bytes under the tag from PROPFIND
+    // before treating it as a safe baseline for future writes.
+    const url = resolveRemotePath(this.root, path)
+    const xml = await this.propfind(url, '0')
+    const revision = parseWebDavListing(xml, this.root, url).find(item => item.path === path)?.revision
+    return strongEtag(revision) ? this.matchContent(path, bytes, revision) : 'verified-without-etag'
+  }
+
+  private mutate(path: string, method: string, headers: Record<string, string>, bytes?: Uint8Array) {
+    if (this.readOnly || isVaultInternalPath(path)) throw new Error('此路径不允许远程写入')
+    const url = resolveRemotePath(this.root, path)
+    if (method === 'MKCOL') url.pathname += '/'
+    return this.fetcher(url, {
+      method, headers: { ...this.authHeaders(), ...headers },
+      body: bytes ? Uint8Array.from(bytes).buffer : undefined, redirect: 'error',
+    })
   }
 
   private authHeaders(): Record<string, string> {
@@ -101,6 +193,10 @@ class WebDavProvider implements RemoteFileSource {
     )
     return { Authorization: `Basic ${value}` }
   }
+}
+
+function strongEtag(revision?: string | null): string | null {
+  return revision && /^etag:"[^"\r\n]*"$/.test(revision) ? revision.slice(5) : null
 }
 
 class GitHubProvider implements RemoteFileSource {

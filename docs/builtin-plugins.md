@@ -85,7 +85,7 @@ export default function register(app: App): void {
 | 可选 | Tags | 标签汇总和标签交互 |
 | 核心 | Excalidraw | `.excalidraw`、`.excalidraw.md` 编辑/预览和新建命令 |
 | 核心 | Templates / Daily Notes | 模板插入与按日期打开或创建日记 |
-| OPFS 核心 | Sync | 仅 OPFS 启动条件加载的 GitHub/WebDAV 拉取插件 |
+| OPFS 核心 | Sync | 仅 OPFS 启动时加载，支持 GitHub/WebDAV 单向拉取或 WebDAV 直连写回 |
 | 可选 | Recent Files | 最近打开文件列表 |
 | 可选 | Folder Notes | 从文件夹打开同名笔记，或在文件夹菜单中创建项目说明 |
 | 可选 | Calendar | 从 metadata 和外部接口汇总的日/周/月日历；日页面含提醒、外部日程与前后日切换 |

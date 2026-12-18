@@ -91,6 +91,30 @@ export class SyncRevisionStore {
   save(values: ReadonlyMap<string, SyncFileRevisionState>): Promise<void> {
     return replaceRecords(this.vaultKey, 'download-revisions', values)
   }
+
+  /** An autosave must not rewrite every other file's confirmation record. */
+  async patch(changes: ReadonlyMap<string, SyncFileRevisionState | null>): Promise<void> {
+    if (!changes.size) return
+    const vaultKey = this.vaultKey
+    if (hasIndexedDb()) {
+      await usingIndexedDatabase(DATABASE, async database => {
+        const transaction = database.transaction('download-revisions', 'readwrite')
+        const store = transaction.objectStore('download-revisions')
+        for (const [key, value] of changes) {
+          if (value) store.put({ vaultKey, key, value } satisfies SyncStorageRecord)
+          else store.delete([vaultKey, key])
+        }
+        await transactionComplete(transaction)
+      })
+    }
+    const key = memoryKey(vaultKey, 'download-revisions')
+    const next = memory.get(key) ?? new Map()
+    for (const [path, state] of changes) {
+      if (state) next.set(path, state)
+      else next.delete(path)
+    }
+    memory.set(key, next)
+  }
 }
 
 async function readRecords(
@@ -132,7 +156,7 @@ async function replaceRecords(
       store.put({ vaultKey, key, value } satisfies SyncStorageRecord)
     }
     await transactionComplete(transaction)
-  }).catch(() => {})
+  })
 }
 
 function memoryCollection(
@@ -151,6 +175,7 @@ function parseStoredConfig(value: unknown): SyncConfig {
   if (value.provider === 'webdav') {
     return normalizeSyncConfig({
       provider: 'webdav',
+      direct: value.direct === true,
       endpoint: stringValue(value.endpoint),
       rootPath: stringValue(value.rootPath),
       username: stringValue(value.username),

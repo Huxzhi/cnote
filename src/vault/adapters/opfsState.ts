@@ -44,6 +44,8 @@ interface OperationIntentRecord {
 
 export interface PendingFileChange {
   vaultKey: string
+  /** Only deletions made while connected may be propagated to that destination. */
+  destination?: string
   path: string
   operation: 'set' | 'remove'
   localRevision: number
@@ -60,6 +62,7 @@ export interface PendingArchiveChange {
 }
 
 export interface PersistedRemoteFileEntry {
+  folder?: boolean
   path: string
   size: number
   revision: string
@@ -133,6 +136,7 @@ export async function removeOperationIntent(
 /** Reads durable OPFS edits that a sync uploader may publish later. */
 export async function readPendingFileChanges(
   vaultKey: string,
+  strict = false,
 ): Promise<PendingFileChange[]> {
   if (!hasIndexedDb()) return [...changeMemory(vaultKey).values()]
   try {
@@ -148,7 +152,8 @@ export async function readPendingFileChanges(
       await transactionComplete(transaction)
       return values.filter(isPendingFileChange)
     })
-  } catch {
+  } catch (error) {
+    if (strict) throw error
     return [...changeMemory(vaultKey).values()]
   }
 }
@@ -157,43 +162,36 @@ export async function recordPendingFileChange(
   vaultKey: string,
   path: string,
   operation: PendingFileChange['operation'],
+  destination?: string,
 ): Promise<PendingFileChange> {
   const memory = changeMemory(vaultKey)
   const fallback: PendingFileChange = {
+    ...(destination ? { destination } : {}),
     vaultKey,
     path,
     operation,
     localRevision: (memory.get(path)?.localRevision ?? 0) + 1,
     changedAt: Date.now(),
   }
-  memory.set(path, fallback)
-  if (!hasIndexedDb()) return fallback
-  try {
-    const stored = await usingIndexedDatabase(DATABASE, async (database) => {
-      const transaction = database.transaction(
-        'pending-file-changes',
-        'readwrite',
-      )
-      const store = transaction.objectStore('pending-file-changes')
-      const previous = await requestResult(store.get([vaultKey, path]))
-      const next: PendingFileChange = {
-        vaultKey,
-        path,
-        operation,
-        localRevision: isPendingFileChange(previous)
-          ? previous.localRevision + 1
-          : 1,
-        changedAt: Date.now(),
-      }
-      store.put(next)
-      await transactionComplete(transaction)
-      return next
-    })
-    memory.set(path, stored)
-    return stored
-  } catch {
+  if (!hasIndexedDb()) {
+    memory.set(path, fallback)
     return fallback
   }
+  // A failed journal commit must leave the OPFS recovery intent intact.
+  const stored = await usingIndexedDatabase(DATABASE, async (database) => {
+    const transaction = database.transaction('pending-file-changes', 'readwrite')
+    const store = transaction.objectStore('pending-file-changes')
+    const previous = await requestResult(store.get([vaultKey, path]))
+    const next: PendingFileChange = {
+      ...fallback,
+      localRevision: isPendingFileChange(previous) ? previous.localRevision + 1 : 1,
+    }
+    store.put(next)
+    await transactionComplete(transaction)
+    return next
+  })
+  memory.set(path, stored)
+  return stored
 }
 
 export async function acknowledgePendingFileChanges(
@@ -223,7 +221,7 @@ export async function acknowledgePendingFileChanges(
       }
     }
     await transactionComplete(transaction)
-  }).catch(() => {})
+  })
 }
 
 export async function readPendingArchiveChanges(
