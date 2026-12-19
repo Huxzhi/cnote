@@ -247,6 +247,7 @@ export class OpfsVault extends VaultAdapter {
         createParents: true,
         mutation: { origin: 'remote-download' },
       })
+      await source.onMaterialized?.(path, content, entry.revision)
     })
     const written = await this.localStat(path)
     if (written?.kind !== 'file')

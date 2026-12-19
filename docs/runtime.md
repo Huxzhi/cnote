@@ -297,7 +297,9 @@ OPFS 的普通 write/rename/remove 会把文件级 set/remove 合并到 `pending
 - 只有显式设置 `direct: true` 才启用。设置页编辑连接信息时保留草稿，点击「连接并同步」通过 PROPFIND 验证目录后才保存到设备。直连与仅拉取的 provider ID 分开。切换连接、卸载插件时停止旧会话、请求和定时器。
 - `WebDavSession` 在开库、恢复联网、手动刷新时请求完整目录。直连跳过根目录 `.cnote` 和临时文件，保留空目录。首次将已有 OPFS 正文纳入待上传记录，包括没有本地修改日志的文件。远端独有正文按需读取。对已下载且未编辑的文件，远端版本变化时刷新正文，下载落盘前再次检查本地修改。
 - 用户保存先完成 OPFS 写入和日志记录，随后通知会话合并上传，普通编辑不会重新遍历远程目录。Web Locks 按库串行协调同步。网络失败退避重试。切换库或关闭页面时未完成的修改留在原库，重开后继续处理。
-- `DirectWebDavSync` 使用 `download-revisions` 中确认过的远端版本。新建用 `If-None-Match: *`，改写和删除用强 ETag 的 `If-Match`。同名文件、条件失败或响应丢失时比对正文，只有内容相同才接受已有版本。冲突保留本地文件和待处理记录。成功后更新版本和清单，按 localRevision 精确确认，不能清除请求期间发生的新修改。
+- `DirectWebDavSync` 使用 `download-revisions` 中确认过的远端版本。普通直连新建用 `If-None-Match: *`，改写和删除用强 ETag 的 `If-Match`。同名文件、条件失败或响应丢失时比对正文，只有内容相同才接受已有版本。冲突保留本地文件和待处理记录。成功后更新版本和清单，按 localRevision 精确确认，不能清除请求期间发生的新修改。
+- OpenList 兼容模式使用 `direct: true, openList: true` 和独立的 provider ID。目录中的版本只用于判断何时更新缓存。下载在 OPFS 写锁内通过 `onMaterialized` 记录原始字节的 SHA-256 到 `base.local`，同步批次只按路径更新版本记录，避免覆盖按需下载的摘要。
+- OpenList 写回不发送 HTTP 条件头。先 GET，若内容已等于待写入版本则直接确认。只有远端摘要匹配基线，或全新路径经 GET 确认为 404，才发 PUT。上传后重新 GET 校验，无法确认时保留待处理日志。删除也需先核对内容。检查与写操作之间仍存在并发窗口，不能保证原子更新。用 `node scripts/test-webdav-direct-browser.mjs <playwright-module> <chrome-executable> --openlist` 验证无 ETag 场景。
 - 只向删除时绑定的直连目标传播文件删除。历史删除不上传。移动按新路径写入与旧路径删除处理，若本轮写入有冲突或失败，暂缓删除。目录用 MKCOL 创建，不递归删除远程目录。远端缺失时保留已缓存的本地正文。
 
 ### 离线文件树与应用启动

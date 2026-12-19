@@ -2,6 +2,7 @@ import { dirname, isVaultInternalPath } from '../../../vault/adapters/VaultAdapt
 import type { OpfsVault } from '../../../vault/adapters/opfs.ts'
 import { readPendingFileChanges, recordPendingFileChange, type PendingFileChange } from '../../../vault/adapters/opfsState.ts'
 import { isSwapPath } from '../../../vault/adapters/fileSystemWrite.ts'
+import { hashBytes } from '../../../lib/hash.ts'
 import type { RemoteFileEntry, WebDavProvider } from './remoteProvider.ts'
 import { SyncRevisionStore, type SyncFileRevisionState } from './syncStorage.ts'
 import type { SyncDownloadResult } from './pullService.ts'
@@ -14,6 +15,10 @@ export interface DirectResult extends SyncDownloadResult {
   uploaded: number
   deleted: number
   errors: string[]
+}
+
+function confirmed(path: string, providerId: string, remote: string, local: string | null): SyncFileRevisionState {
+  return { path, providerId, updatedAt: Date.now(), local, remote, base: { local, remote } }
 }
 
 /** OPFS is the working copy. Only a confirmed server version can authorize an overwrite. */
@@ -29,6 +34,14 @@ export class DirectWebDavSync {
     this.source = source
     this.signal = signal
     this.revisions = new SyncRevisionStore(vault.cacheKey)
+    if (source.openList) {
+      source.onMaterialized = async (path, bytes, revision) => {
+        const hash = await hashBytes(bytes)
+        signal.throwIfAborted()
+        if (vault.getRemoteSource() !== source) throw new Error('WebDAV 连接已变更')
+        await this.revisions.patch(new Map([[path, confirmed(path, source.id, revision, hash)]]))
+      }
+    }
   }
 
   async run(refresh: boolean): Promise<DirectResult> {
@@ -51,13 +64,12 @@ export class DirectWebDavSync {
     const changes = new Map<string, SyncFileRevisionState | null>()
     const updates = new Map<string, RemoteFileEntry | null>()
     const folders = new Set<string>()
-    const remember = (path: string, revision: string | null, conflict = false) => {
-      const state: SyncFileRevisionState = {
-        path, providerId: source.id, updatedAt: Date.now(), local: null, remote: revision,
-        base: conflict ? null : { local: null, remote: revision },
-      }
+    const remember = (path: string, revision: string | null, conflict = false, hash: string | null = null) => {
+      const state = conflict || !revision
+        ? { path, providerId: source.id, updatedAt: Date.now(), local: null, remote: revision, base: null }
+        : confirmed(path, source.id, revision, hash)
       states.set(path, state)
-      if (!refresh) changes.set(path, state)
+      if (!refresh || source.openList) changes.set(path, state)
       if (conflict) result.conflicts.push(path)
     }
     const failure = (path: string, error: unknown) => {
@@ -93,12 +105,13 @@ export class DirectWebDavSync {
         if (entry.folder || pending.has(path)) continue
         const base = states.get(path)?.base?.remote
         if (!local.has(path) || base === entry.revision) {
-          remember(path, entry.revision)
+          // A directory listing alone must never establish a content baseline.
+          if (!source.openList) remember(path, entry.revision)
           result.skipped++
         } else if (base) {
           try {
             const written = await vault.downloadRemoteFile(path)
-            remember(path, entry.revision)
+            if (!source.openList) remember(path, entry.revision)
             result.downloaded++
             result.bytes += written.size
           } catch (error) { failure(path, error) }
@@ -106,12 +119,16 @@ export class DirectWebDavSync {
           remember(path, entry.revision, true)
         }
       }
-      // Keep a cached file when it disappears remotely. Its old ETag still
-      // guards against accidentally recreating or replacing another version.
+      // Keep a cached file and its last confirmed version after a remote removal.
       for (const [path, state] of states) {
         if (!catalog.has(path) && !pending.has(path)) {
-          if (!local.has(path)) states.delete(path)
-          else state.remote = null
+          if (!local.has(path)) {
+            states.delete(path)
+            changes.set(path, null)
+          } else {
+            state.remote = null
+            changes.set(path, state)
+          }
         }
       }
     }
@@ -144,6 +161,20 @@ export class DirectWebDavSync {
         }
         const bytes = await vault.readBinary(path)
         await ensureFolders(dirname(path))
+        if (source.openList) {
+          const baseline = states.get(path)?.base?.local ?? null
+          const verified = await source.publishByContent(path, bytes, baseline, !entry && !states.has(path))
+          if (!verified) {
+            remember(path, entry?.revision ?? null, true)
+            continue
+          }
+          if (verified.uploaded) result.uploaded++
+          const revision = !verified.uploaded && entry ? entry.revision : `sha256:${verified.hash}`
+          remember(path, revision, false, verified.hash)
+          updates.set(path, { path, size: bytes.length, revision })
+          acknowledged.push(change)
+          continue
+        }
         // First contact with a name already in use: only adopt identical bytes.
         // Never advance a dirty file's base just because a fresh listing arrived.
         const compare = states.get(path)?.base === null ||
@@ -176,8 +207,11 @@ export class DirectWebDavSync {
             remember(path, entry?.revision ?? null, true)
             continue
           }
-          if (entry && (entry.folder || !base || !(await source.deleteFile(path, base)))) {
-            remember(path, entry.revision, true)
+          const removed = !entry?.folder && (source.openList
+            ? await source.deleteByContent(path, states.get(path)?.base?.local ?? null)
+            : !entry || (base && await source.deleteFile(path, base)))
+          if (!removed) {
+            remember(path, entry?.revision ?? null, true)
             continue
           }
           if (entry) result.deleted++
@@ -191,7 +225,8 @@ export class DirectWebDavSync {
 
     signal.throwIfAborted()
     if (refresh || pending.size) {
-      if (refresh) await this.revisions.save(states)
+      // Lazy OPFS reads can commit baselines while this batch is in flight.
+      if (refresh && !source.openList) await this.revisions.save(states)
       else await this.revisions.patch(changes)
       await vault.acceptPublished(source, updates, acknowledged)
     }

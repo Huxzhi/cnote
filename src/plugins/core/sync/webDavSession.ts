@@ -6,7 +6,8 @@ import { SyncConfigStore } from './syncStorage.ts'
 
 export function directProvider(config: WebDavSyncConfig, signal: AbortSignal): WebDavProvider {
   return new WebDavProvider(config, (url, init) => fetch(url, {
-    ...init, redirect: 'error', credentials: 'omit', cache: 'no-store',
+    ...init, redirect: config.openList && !init?.method ? 'follow' : 'error',
+    credentials: 'omit', cache: 'no-store',
     signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]),
   }))
 }

@@ -27,7 +27,7 @@ Cnote 是一个在浏览器中使用的 Markdown 笔记工作台。你可以直�
 
 ### 把已有 OPFS 库连接到 WebDAV
 
-1. 打开原来的 OPFS 库，在「设置 → 同步 → 同步服务」选择「WebDAV 直连」。
+1. 打开原来的 OPFS 库，在「设置 → 同步 → 同步服务」选择「WebDAV 直连」。使用 OpenList 时，选择 **「WebDAV 直连（OpenList）」**。
 2. 输入 WebDAV 目录地址、可选的相对根目录和账号密码或 Bearer Token。目标文件夹需要已存在。
 3. 点击「连接并同步」。**首次连接会上传库中已有的文件，包括示例笔记，跳过库根目录的 `.cnote`。** 远端文件出现在同一个文件树中，打开时才下载。同名文件内容相同会直接沿用，内容不同会保留两边并在同步设置中列出。
 
@@ -35,7 +35,11 @@ Cnote 是一个在浏览器中使用的 Markdown 笔记工作台。你可以直�
 
 直连后删除本地文件也会尝试删除远端对应版本。移动文件会先上传新路径，再删除旧路径。远端删除不会自动清除本地缓存。若发生冲突，先备份本地文件，再对照服务器上的版本合并。两边内容一致后重新同步即可。只需要下载时，选择「WebDAV（仅拉取）」或「GitHub（仅拉取）」。旧配置仍然只拉取。
 
-建议使用 HTTPS。服务器需要支持强 ETag 和条件请求才能安全改写已有文件。跨域时需允许 Cnote 来源、`PROPFIND`、`GET`、`PUT`、`MKCOL`、`DELETE` 及 `Authorization`、`Depth`、`Content-Type`、`If-Match`、`If-None-Match` 请求头，建议暴露 `ETag` 响应头。
+**OpenList 兼容模式**无需强 ETag。地址示例为 `https://openlist.example.com/dav/`，远程根目录填写挂载路径，如 `云盘/笔记`。请为账号开启 WebDAV 读取、管理及相应的上传和目录权限。如果下载被跨域策略拦截，可在 OpenList 中改用代理下载。详见 [OpenList WebDAV 文档](https://openlistteam.github.io/OpenList-Docs/guide/advanced/webdav)。
+
+兼容模式在写入前读取远端文件，和上次确认的内容比对，上传后再读回确认。这会增加下载流量。若发现远端已变化，或首次接入时同名文件内容不同，Cnote 会保留本地修改并显示冲突。删除前也会比对内容，没下载过的文件缺少比对依据，不会直接从远端删除。**检查和写入是两次请求，请避免多台设备同时编辑同一文件。**
+
+建议使用 HTTPS。跨域时需允许 Cnote 来源、`PROPFIND`、`GET`、`PUT`、`MKCOL`、`DELETE` 及 `Authorization`、`Depth`、`Content-Type` 请求头。普通「WebDAV 直连」还需要服务器支持强 ETag 和条件请求，允许 `If-Match`、`If-None-Match` 请求头，建议暴露 `ETag` 响应头。
 
 ### 在本机运行或部署到内网
 

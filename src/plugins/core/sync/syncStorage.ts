@@ -176,6 +176,7 @@ function parseStoredConfig(value: unknown): SyncConfig {
     return normalizeSyncConfig({
       provider: 'webdav',
       direct: value.direct === true,
+      openList: value.openList === true,
       endpoint: stringValue(value.endpoint),
       rootPath: stringValue(value.rootPath),
       username: stringValue(value.username),

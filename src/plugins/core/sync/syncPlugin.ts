@@ -218,7 +218,7 @@ export class SyncPlugin extends Plugin {
         this.direct = new WebDavSession(this.app.adapter, config, message => {
           if (this.signal.aborted) return
           this.directStatus = message
-          this.app.workspace.setStatusBar('left', `WebDAV · ${message}`)
+          this.app.workspace.setStatusBar('left', `${config.openList ? 'OpenList' : 'WebDAV'} · ${message}`)
           this.events.emit('status')
         })
         this.direct.start()
@@ -330,7 +330,7 @@ class SyncSettingTab extends PluginSettingTab {
     const direct = active.provider === 'webdav' && active.direct
     const selectingDirect = config.provider === 'webdav' && config.direct && !direct
     const summaryNotice = new SettingNotice(this.containerEl)
-      .setTitle(direct ? 'WebDAV 直连 · OPFS 本地副本'
+      .setTitle(direct ? (active.openList ? 'OpenList 直连 · 内容校验' : 'WebDAV 直连 · OPFS 本地副本')
         : selectingDirect ? '连接后将自动上传已有文件' : '拉取模式 · 本地修改不会上传')
       .setMessage('正在读取本地状态…')
     const details = document.createElement('details')
@@ -351,8 +351,8 @@ class SyncSettingTab extends PluginSettingTab {
         list.replaceChildren()
         const conflicts = new Set(summary.conflicts)
         const paths = new Map(summary.pending.map(change => [change.path, change.operation === 'remove' ? '本地已删除，未上传' : '本地已修改，未上传']))
-        for (const path of conflicts) paths.set(path, direct
-          ? '版本冲突或缺少强 ETag，未覆盖远端' : '本地与远端冲突，已保留本地')
+        for (const path of conflicts) paths.set(path, direct && !active.openList
+          ? '版本冲突或缺少强 ETag，未覆盖远端' : '本地与远端冲突，已暂停此文件的同步')
         for (const [path, state] of paths) {
           const row = document.createElement('div')
           const button = document.createElement('button')
@@ -388,13 +388,15 @@ class SyncSettingTab extends PluginSettingTab {
         dropdown
           .addOption('none', '不配置')
           .addOption('webdav-direct', 'WebDAV 直连')
+          .addOption('webdav-openlist', 'WebDAV 直连（OpenList）')
           .addOption('webdav', 'WebDAV（仅拉取）')
           .addOption('github', 'GitHub（仅拉取）')
-          .setValue(config.provider === 'webdav' && config.direct ? 'webdav-direct' : config.provider)
+          .setValue(config.provider === 'webdav' && config.direct
+            ? (config.openList ? 'webdav-openlist' : 'webdav-direct') : config.provider)
           .onChange(async (provider) => {
-            if (provider === 'webdav-direct') {
-              const webdav = active.provider === 'webdav' ? active : emptySyncConfig('webdav') as WebDavSyncConfig
-              this.display({ ...webdav, direct: true })
+            if (provider === 'webdav-direct' || provider === 'webdav-openlist') {
+              const webdav = config.provider === 'webdav' ? config : emptySyncConfig('webdav') as WebDavSyncConfig
+              this.display({ ...webdav, direct: true, openList: provider === 'webdav-openlist' })
               return
             }
             try {
@@ -480,6 +482,11 @@ class SyncSettingTab extends PluginSettingTab {
           .onChange((secret) => update({ secret })),
       )
     if (config.direct) {
+      if (config.openList) {
+        new SettingNotice(this.containerEl)
+          .setTitle('OpenList 兼容模式')
+          .setMessage('写入前比对文件内容，上传后读回确认，无需强 ETag。请避免多台设备同时编辑同一文件。')
+      }
       new Setting(this.containerEl)
         .setName('自动写回 WebDAV')
         .setDesc('连接后上传库中已有文件（含示例，跳过 .cnote）。之后自动同步编辑和文件删除，离线修改联网后重试。同名内容不同时保留两边。')

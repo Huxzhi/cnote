@@ -1,10 +1,11 @@
-// node scripts/test-webdav-direct-browser.mjs <playwright-module> [chrome-executable]
+// node scripts/test-webdav-direct-browser.mjs <playwright-module> [chrome-executable] [--openlist]
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 
 const { chromium } = await import(pathToFileURL(process.argv[2]).href)
+const openList = process.argv.includes('--openlist')
 const files = new Map()
 const folders = new Set(['', 'empty', '.cnote'])
 const log = []
@@ -28,7 +29,7 @@ const dav = async (req, res) => {
       if (key !== path && (key.slice(0, Math.max(0, key.lastIndexOf('/'))) !== path || !key)) continue
       const value = files.get(key)
       const props = value
-        ? `<d:resourcetype/><d:getcontentlength>${value.data.length}</d:getcontentlength><d:getetag>${value.tag}</d:getetag>`
+        ? `<d:resourcetype/><d:getcontentlength>${value.data.length}</d:getcontentlength>${openList ? '' : '<d:getetag>' + value.tag + '</d:getetag>'}`
         : '<d:resourcetype><d:collection/></d:resourcetype>'
       items.push(`<d:response><d:href>/dav/${key.split('/').map(encodeURIComponent).join('/')}${value || !key ? '' : '/'}</d:href><d:propstat><d:prop>${props}</d:prop></d:propstat></d:response>`)
     }
@@ -38,16 +39,16 @@ const dav = async (req, res) => {
   if (req.headers['if-match'] && req.headers['if-match'] !== file?.tag) return reply(412)
   if (req.method === 'GET') {
     if (!file) return reply(404)
-    res.setHeader('ETag', file.tag)
+    if (!openList) res.setHeader('ETag', file.tag)
     return reply(200, file.data)
   }
   if (req.method === 'DELETE' && req.headers['if-match']) { files.delete(path); return reply(204) }
   if (req.method !== 'PUT') return reply(405)
-  if (file ? !req.headers['if-match'] : req.headers['if-none-match'] !== '*') return reply(412)
+  if (!openList && (file ? !req.headers['if-match'] : req.headers['if-none-match'] !== '*')) return reply(412)
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
   save(path, Buffer.concat(chunks))
-  res.setHeader('ETag', files.get(path).tag)
+  if (!openList) res.setHeader('ETag', files.get(path).tag)
   return reply(file ? 204 : 201)
 }
 
@@ -87,7 +88,7 @@ try {
     tab.containerEl.style.cssText = 'position:fixed;inset:0;background:white;z-index:9999;overflow:auto'
   })
   const tab = page.locator('body > .settings-tab')
-  await tab.locator('select').first().selectOption('webdav-direct')
+  await tab.locator('select').first().selectOption(openList ? 'webdav-openlist' : 'webdav-direct')
   const inputs = tab.locator('input')
   await inputs.nth(0).fill(url + 'dav/')
   await inputs.nth(2).fill('test')
@@ -115,7 +116,11 @@ try {
   await page.keyboard.press('Control+End')
   await page.keyboard.insertText(' edited')
   await until(() => files.get('远程.md').data.toString().includes(' edited'), 'autosave')
-  assert.ok(log.some(([method,path,match]) => method === 'PUT' && path === '远程.md' && match === '"v1"'))
+  if (!openList) assert.ok(log.some(([method,path,match]) => method === 'PUT' && path === '远程.md' && match === '"v1"'))
+  await until(() => page.evaluate(async () => {
+    const { readPendingFileChanges } = await import('/src/vault/adapters/opfsState.ts')
+    return !(await readPendingFileChanges(window.cnoteApp.vault.cacheKey)).some(item => item.path === '远程.md')
+  }), 'remote confirmation')
   await context.setOffline(true)
   await page.evaluate(() => window.cnoteApp.vault.write('远程.md', 'Offline copy'))
   await delay(650)
@@ -131,7 +136,13 @@ try {
   await until(() => files.get('远程.md').data.toString() === 'Offline copy', 'reconnect')
   save('远程.md', 'New external edit')
   await page.evaluate(() => window.cnoteApp.vault.write('远程.md', 'My new version'))
-  await until(() => log.filter(([method, path]) => method === 'PUT' && path === '远程.md').length >= 3, 'ETag collision')
+  if (openList) {
+    await until(() => page.evaluate(() => document.body.innerText.includes('2 个冲突')), 'content conflict')
+    assert.ok(log.every(([, , match, none]) => !match && !none))
+    assert.equal(log.filter(([method, path]) => method === 'PUT' && path === '远程.md').length, 2)
+  } else {
+    await until(() => log.filter(([method, path]) => method === 'PUT' && path === '远程.md').length >= 3, 'ETag collision')
+  }
   assert.equal(files.get('远程.md').data.toString(), 'New external edit')
   assert.equal(await page.evaluate(() => window.cnoteApp.vault.read('远程.md')), 'My new version')
   await page.evaluate(() => {
@@ -145,5 +156,5 @@ try {
   await delay(750)
   assert.equal(files.get('example.md').data.toString(), 'My example')
   assert.deepEqual(errors, [])
-  console.log('PASS WebDAV activation, demo migration, lazy read, editor autosave, offline reopen, retry, conflict and pull-only switch')
+  console.log('PASS', openList ? 'OpenList (no ETag)' : 'WebDAV', 'activation, demo migration, lazy read, editor autosave, offline reopen, retry, conflict and pull-only switch')
 } finally { await browser?.close(); await server.close() }

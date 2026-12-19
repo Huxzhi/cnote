@@ -18,4 +18,6 @@ export interface RemoteFileSource {
   readonly readOnly: boolean
   listFiles(): Promise<RemoteFileEntry[]>
   readFile(path: string, revision?: string): Promise<Uint8Array>
+  /** Runs under the local write lock once the downloaded bytes are in OPFS. */
+  onMaterialized?(path: string, bytes: Uint8Array, revision: string): Promise<void>
 }

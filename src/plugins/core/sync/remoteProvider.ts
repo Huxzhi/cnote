@@ -10,6 +10,7 @@ import type {
 
 import { isSwapPath } from '../../../vault/adapters/fileSystemWrite.ts'
 import { dirname, isVaultInternalPath } from '../../../vault/adapters/VaultAdapter.ts'
+import { hashBytes } from '../../../lib/hash.ts'
 
 export type { RemoteFileEntry, RemoteFileSource }
 
@@ -31,6 +32,8 @@ export function createRemoteProvider(
 export class WebDavProvider implements RemoteFileSource {
   readonly id: string
   readonly readOnly: boolean
+  readonly openList: boolean
+  onMaterialized?: RemoteFileSource['onMaterialized']
   private readonly config: WebDavSyncConfig
   private readonly fetcher: FetchLike
   private readonly root: URL
@@ -40,7 +43,9 @@ export class WebDavProvider implements RemoteFileSource {
     this.fetcher = fetcher
     this.root = remoteRootUrl(config.endpoint, config.rootPath)
     this.readOnly = !config.direct
-    this.id = `${config.direct ? 'direct-' : ''}webdav:${this.root.href}:${config.authMode}:${config.username}`
+    this.openList = !!(config.direct && config.openList)
+    const prefix = this.openList ? 'openlist-' : config.direct ? 'direct-' : ''
+    this.id = `${prefix}webdav:${this.root.href}:${config.authMode}:${config.username}`
   }
 
   async checkConnection(): Promise<void> {
@@ -103,7 +108,7 @@ export class WebDavProvider implements RemoteFileSource {
   }
 
   async readFile(path: string, revision?: string): Promise<Uint8Array> {
-    const etag = !this.readOnly && strongEtag(revision)
+    const etag = !this.readOnly && !this.openList && strongEtag(revision)
     const response = await this.fetcher(resolveRemotePath(this.root, path), {
       headers: { ...this.authHeaders(), ...(etag ? { 'If-Match': etag } : {}) },
       cache: 'no-store',
@@ -121,8 +126,51 @@ export class WebDavProvider implements RemoteFileSource {
       throw new Error(`创建目录 ${path} 失败（HTTP ${response.status}）`)
   }
 
+  private async remoteHash(path: string): Promise<string | null> {
+    const response = await this.fetcher(resolveRemotePath(this.root, path), {
+      headers: this.authHeaders(), cache: 'no-store',
+    })
+    // A missing signed download URL does not prove the WebDAV path is free.
+    if (response.status === 404 && !response.redirected) return null
+    if (response.status !== 200)
+      throw new Error(`读取远端版本失败（HTTP ${response.status}）`)
+    return hashBytes(new Uint8Array(await response.arrayBuffer()))
+  }
+
+  /** OpenList may ignore HTTP preconditions even when it advertises an ETag.
+   * A preflight and read-back detect divergence, but cannot make PUT atomic. */
+  async publishByContent(
+    path: string, bytes: Uint8Array, baseline: string | null, allowCreate: boolean,
+  ): Promise<{ hash: string; uploaded: boolean } | null> {
+    if (!this.openList || isVaultInternalPath(path)) throw new Error('未启用内容校验写回')
+    const hash = await hashBytes(bytes)
+    const before = await this.remoteHash(path)
+    if (before === hash) return { hash, uploaded: false }
+    if (before !== baseline || (before === null && !allowCreate)) return null
+
+    const response = await this.mutate(path, 'PUT', { 'Content-Type': 'application/octet-stream' }, bytes)
+    if (![200, 201, 204].includes(response.status))
+      throw new Error(`上传失败（HTTP ${response.status}）`)
+    const after = await this.remoteHash(path)
+    if (after === hash) return { hash, uploaded: true }
+    if (after === null || after === before) throw new Error('远端暂未确认新内容，稍后重试')
+    return null
+  }
+
+  async deleteByContent(path: string, baseline: string | null): Promise<boolean> {
+    if (!this.openList || isVaultInternalPath(path)) throw new Error('未启用内容校验删除')
+    const before = await this.remoteHash(path)
+    if (before === null) return true
+    if (!baseline || before !== baseline) return false
+    const response = await this.mutate(path, 'DELETE', {})
+    if (![200, 204, 404].includes(response.status))
+      throw new Error(`删除失败（HTTP ${response.status}）`)
+    return await this.remoteHash(path) === null
+  }
+
   /** A failed precondition can also mean a successful PUT whose response was lost. */
   async publish(path: string, bytes: Uint8Array, base: string | null): Promise<string | null> {
+    if (this.openList) throw new Error('OpenList 写回需要校验文件内容')
     const etag = strongEtag(base)
     if (base && !etag) return this.matchContent(path, bytes)
     const put = () => this.mutate(path, 'PUT', {
@@ -146,6 +194,7 @@ export class WebDavProvider implements RemoteFileSource {
   }
 
   async deleteFile(path: string, base: string): Promise<boolean> {
+    if (this.openList) throw new Error('OpenList 删除需要校验文件内容')
     const etag = strongEtag(base)
     if (!etag) return false
     const response = await this.mutate(path, 'DELETE', { 'If-Match': etag })

@@ -12,7 +12,7 @@ const config = {
   username: 'alice', secret: 'secret', authMode: 'basic',
 } as const
 
-function fixture(vault: OpfsVault, seed: Record<string, string> = {}) {
+function fixture(vault: OpfsVault, seed: Record<string, string> = {}, openList = false) {
   const files = new Map<string, { bytes: Uint8Array; tag: string }>()
   const methods: string[] = []
   let version = 0
@@ -20,8 +20,9 @@ function fixture(vault: OpfsVault, seed: Record<string, string> = {}) {
     files.set(path, { bytes: typeof value === 'string' ? new TextEncoder().encode(value) : value, tag: `"${++version}"` })
   }
   for (const [path, value] of Object.entries(seed)) save(path, value)
-  const hooks = { offline: false, lostResponse: false, beforePut: async () => {}, beforeGet: async () => {} }
-  const provider = new WebDavProvider({ ...config, direct: true }, async (url, init) => {
+  const hooks = { offline: false, lostResponse: false, beforePut: async () => {},
+    afterPut: async () => {}, beforeGet: async () => {} }
+  const provider = new WebDavProvider({ ...config, direct: true, openList }, async (url, init) => {
     if (hooks.offline) throw new Error('offline')
     const pathname = decodeURIComponent(new URL(String(url)).pathname)
     assert.ok(pathname.startsWith('/笔记/'))
@@ -29,6 +30,10 @@ function fixture(vault: OpfsVault, seed: Record<string, string> = {}) {
     const method = init?.method ?? 'GET'
     methods.push(method + ' ' + path)
     const headers = new Headers(init?.headers)
+    if (openList) {
+      assert.equal(headers.has('If-Match'), false)
+      assert.equal(headers.has('If-None-Match'), false)
+    }
     if (method === 'MKCOL') return new Response(null, { status: 201 })
     if (method === 'PUT') await hooks.beforePut()
     if (method === 'GET') await hooks.beforeGet()
@@ -36,23 +41,26 @@ function fixture(vault: OpfsVault, seed: Record<string, string> = {}) {
     if (headers.has('If-Match') && headers.get('If-Match') !== file?.tag)
       return new Response(null, { status: 412 })
     if (method === 'GET') return file
-      ? new Response(Uint8Array.from(file.bytes), { headers: { ETag: file.tag } })
+      ? new Response(Uint8Array.from(file.bytes), { headers: openList ? {} : { ETag: file.tag } })
       : new Response(null, { status: 404 })
     if (method === 'DELETE') {
-      assert.ok(headers.has('If-Match'))
+      if (!openList) assert.ok(headers.has('If-Match'))
       files.delete(path)
       return new Response(null, { status: 204 })
     }
     assert.equal(method, 'PUT')
     if (file && headers.get('If-None-Match') === '*') return new Response(null, { status: 412 })
-    if (file) assert.equal(headers.get('If-Match'), file.tag)
-    else assert.equal(headers.get('If-None-Match'), '*')
+    if (!openList) {
+      if (file) assert.equal(headers.get('If-Match'), file.tag)
+      else assert.equal(headers.get('If-None-Match'), '*')
+    }
     save(path, new Uint8Array(init!.body as ArrayBuffer))
+    await hooks.afterPut()
     if (hooks.lostResponse) throw new Error('disconnected after PUT')
-    return new Response(null, { status: 204, headers: { ETag: files.get(path)!.tag } })
+    return new Response(null, { status: 204, headers: openList ? {} : { ETag: files.get(path)!.tag } })
   })
   provider.listFiles = async (): Promise<RemoteFileEntry[]> => [...files].map(([path, file]) => ({
-    path, size: file.bytes.length, revision: 'etag:' + file.tag,
+    path, size: file.bytes.length, revision: openList ? 'etag:"unreliable"' : 'etag:' + file.tag,
   }))
   const connect = (adapter: OpfsVault) => {
     adapter.setRemoteSource(provider)
@@ -61,6 +69,79 @@ function fixture(vault: OpfsVault, seed: Record<string, string> = {}) {
   return { service: connect(vault), files, save, methods, hooks, connect,
     text: (path: string) => new TextDecoder().decode(files.get(path)?.bytes) }
 }
+
+test('OpenList records lazy reads before offline edits and verifies uploads without any conditional headers', async () => {
+  const vault = new TestOpfsVault({})
+  const remote = fixture(vault, { 'a.md': 'before', 'b.md': 'before' }, true)
+  await remote.service.run(true)
+  assert.deepEqual(remote.methods, [])
+  assert.equal(await vault.read('a.md'), 'before')
+  assert.equal(await vault.read('b.md'), 'before')
+  await vault.write('a.md', 'offline')
+  await vault.write('b.md', 'locally changed')
+  remote.save('b.md', 'after!')
+  const reopened = new OpfsVault(vault.testRoot as unknown as FileSystemDirectoryHandle, vault.cacheKey)
+  await reopened.restoreDeviceState()
+  const service = remote.connect(reopened)
+  remote.methods.length = 0
+  const result = await service.run(true)
+  assert.deepEqual(result.errors, [])
+  assert.deepEqual(result.conflicts, ['b.md'])
+  assert.deepEqual(remote.methods, ['GET a.md', 'PUT a.md', 'GET a.md', 'GET b.md'])
+  assert.equal(remote.text('a.md'), 'offline')
+  assert.equal(remote.text('b.md'), 'after!')
+  assert.equal(await reopened.read('b.md'), 'locally changed')
+  await reopened.write('a.md', 'second')
+  assert.equal((await service.run(false)).uploaded, 1)
+  assert.equal(remote.text('a.md'), 'second')
+})
+
+test('OpenList never replaces an unseen same-name file or a remote edit during deletion', async () => {
+  const vault = new TestOpfsVault({ 'note.md': 'my copy' })
+  const remote = fixture(vault, {}, true)
+  assert.equal((await remote.service.run(true)).uploaded, 1)
+  await vault.remove('note.md')
+  remote.save('note.md', 'updated')
+  assert.deepEqual((await remote.service.run(false)).conflicts, ['note.md'])
+  assert.equal(remote.text('note.md'), 'updated')
+  await vault.write('new.md', 'created')
+  remote.save('new.md', 'another')
+  await remote.service.run(false)
+  assert.equal(remote.text('new.md'), 'another')
+  assert.ok(!remote.methods.includes('PUT new.md'))
+})
+
+test('OpenList checks confirmed contents before deletion and does not delete an unread file', async () => {
+  const vault = new TestOpfsVault({})
+  const remote = fixture(vault, { 'cached.md': 'cached', 'unread.md': 'unread' }, true)
+  await remote.service.run(true)
+  await vault.read('cached.md')
+  await vault.remove('cached.md')
+  await vault.remove('unread.md')
+  const result = await remote.service.run(false)
+  assert.deepEqual(result.errors, [])
+  assert.deepEqual(result.conflicts, ['unread.md'])
+  assert.equal(result.deleted, 1)
+  assert.equal(remote.files.has('cached.md'), false)
+  assert.equal(remote.text('unread.md'), 'unread')
+})
+
+test('OpenList verifies binary data after PUT, retains unconfirmed changes and retries a lost response', async () => {
+  const vault = new TestOpfsVault({})
+  const remote = fixture(vault, {}, true)
+  await vault.writeBinary('a.bin', new Uint8Array([0, 254, 255]))
+  remote.hooks.lostResponse = true
+  assert.equal((await remote.service.run(true)).errors.length, 1)
+  remote.hooks.lostResponse = false
+  assert.deepEqual((await remote.service.run(false)).errors, [])
+  assert.deepEqual(await readPendingFileChanges(vault.cacheKey), [])
+  assert.equal(remote.methods.filter(method => method === 'PUT a.bin').length, 1)
+  await vault.writeBinary('a.bin', new Uint8Array([0, 255, 254]))
+  remote.hooks.afterPut = async () => remote.save('a.bin', 'unexpected contents')
+  assert.deepEqual((await remote.service.run(false)).conflicts, ['a.bin'])
+  assert.equal((await readPendingFileChanges(vault.cacheKey)).length, 1)
+  assert.deepEqual(await vault.readBinary('a.bin'), new Uint8Array([0, 255, 254]))
+})
 
 test('old WebDAV configs remain pull-only and reject all mutations', async () => {
   const store = new SyncConfigStore('test-pull-only')

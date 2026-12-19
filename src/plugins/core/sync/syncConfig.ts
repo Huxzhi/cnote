@@ -8,6 +8,8 @@ export interface WebDavSyncConfig {
   provider: 'webdav'
   /** Absent on existing pull-only connections. */
   direct?: boolean
+  /** Check file bytes when the server does not enforce HTTP preconditions. */
+  openList?: boolean
   endpoint: string
   rootPath: string
   username: string
@@ -62,6 +64,7 @@ export function normalizeSyncConfig(config: SyncConfig): SyncConfig {
     return {
       provider: 'webdav',
       ...(config.direct === true ? { direct: true } : {}),
+      ...(config.direct && config.openList === true ? { openList: true } : {}),
       endpoint: config.endpoint.trim(),
       rootPath: normalizeRemoteRoot(config.rootPath),
       username: config.username.trim(),
