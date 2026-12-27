@@ -31,7 +31,6 @@ import {
 } from '../src/plugins/plugins.ts'
 import { View } from '../src/components/View.ts'
 import { Component } from '../src/components/Component.ts'
-import { Workspace } from '../src/workspace/workspace.ts'
 
 globalThis.document ??= {
   createElement: () => ({
@@ -119,10 +118,9 @@ test('dispose waits for pending initialization and cleans active plugins in reve
 })
 
 async function makeApp(vault = new TestOpfsVault()) {
-  const ws = new Workspace(new MemoryStorage())
   const app = new App(null, vault)
-  await app.start({ workspace: ws, condition: 'opfs' })
-  return { ws, app }
+  await app.start({ condition: 'opfs' })
+  return { ws: app.workspace, app }
 }
 
 test('loadInitial enables by default; disabled state persists across managers', async () => {
@@ -279,20 +277,11 @@ test('optional plugins can default to disabled until explicitly enabled', async 
   assert.equal(manager.isEnabled('heavy'), true)
 })
 
-test('Plugin loadData/saveData round-trip through the app plugin-data store', async () => {
-  const dataStore = {
-    map: new Map(),
-    async readPluginData(id) {
-      return this.map.has(id) ? this.map.get(id) : null
-    },
-    async writePluginData(id, data) {
-      this.map.set(id, data)
-    },
-  }
-  const ws = new Workspace(new MemoryStorage())
-  const app = new App(null, new TestOpfsVault())
-  await app.start({ workspace: ws, pluginData: dataStore })
-  let loaded = 'unset'
+test('Plugin loadData/saveData round-trip through .cnote/plugins/<id>/data.json', async () => {
+  const vault = new TestOpfsVault()
+  const app = new App(null, vault)
+  await app.start()
+  let loaded: unknown = 'unset'
   class P extends Plugin {
     static manifest = { id: 'pd', name: 'PD', description: '' }
     async onload() {
@@ -303,7 +292,12 @@ test('Plugin loadData/saveData round-trip through the app plugin-data store', as
   const m = new PluginManager(app, new MemoryStorage(), [P])
   await m.enable('pd')
   assert.equal(loaded, null) // 首次无数据
-  assert.deepEqual(dataStore.map.get('pd'), [1, 2, 3]) // 写入到位
+  assert.deepEqual(await app.readPluginData('pd'), [1, 2, 3])
+  assert.deepEqual(
+    JSON.parse(await vault.read('.cnote/plugins/pd/data.json')),
+    [1, 2, 3],
+  )
+  await app.close()
 })
 
 test('disposeAll unloads active plugins without touching persisted enabled-state', async () => {

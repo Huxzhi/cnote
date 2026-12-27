@@ -540,6 +540,18 @@ export class Workspace extends Events<WorkspaceEvents> {
     return this.flushWorkspaceSave()
   }
 
+  dispose(): void {
+    if (this.saveTimer !== null) {
+      clearTimeout(this.saveTimer)
+      this.saveTimer = null
+    }
+    if (this.saveStatusTimer !== null) {
+      clearTimeout(this.saveStatusTimer)
+      this.saveStatusTimer = null
+    }
+    this.destroyAllInstances()
+  }
+
   /** 预览等内置模式之后、普通标签操作之前的插件模式菜单区域。 */
   buildTabModeMenu(menu: Menu, leafId: string): void {
     if (!this.getLeafById(leafId)) return

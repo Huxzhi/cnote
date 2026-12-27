@@ -11,18 +11,7 @@ import {
 } from '../src/plugins/core/editor/cm6/extensionRegistry.ts'
 import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.ts'
 import { MarkdownEditorContextMenuRegistry } from '../src/plugins/core/editor/cm6/contextMenu.ts'
-import { Plugin, PluginManager } from '../src/plugins/plugins.ts'
-import { Workspace } from '../src/workspace/workspace.ts'
-
-class MemoryStorage {
-  private readonly values = new Map<string, string>()
-  getItem(key: string): string | null {
-    return this.values.get(key) ?? null
-  }
-  setItem(key: string, value: string): void {
-    this.values.set(key, value)
-  }
-}
+import { Plugin } from '../src/plugins/plugins.ts'
 
 function context(
   scope: MarkdownEditorExtensionContext['scope'],
@@ -164,16 +153,11 @@ test('Plugin registration helper unregisters CM6 extensions on disable', async (
     }
   }
 
-  const workspace = new Workspace(new MemoryStorage())
   const app = new App(null, new TestOpfsVault())
-  await app.start({ workspace })
-  const manager = new PluginManager(
-    app,
-    new MemoryStorage(),
-    [FeaturePlugin],
-    [MarkdownEditorPlugin],
-  )
-  await manager.loadInitial()
+  app.registerPlugin(MarkdownEditorPlugin, { core: true })
+  app.registerPlugin(FeaturePlugin)
+  await app.start()
+  const manager = app.pluginManager!
   const editor = app.getPluginApi<MarkdownEditorApi>('markdown-editor')!
   assert.throws(
     () => editor.registerExtension('feature:sample', () => []),

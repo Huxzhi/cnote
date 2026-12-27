@@ -33,7 +33,6 @@ import { OpfsVault } from './vault/adapters/opfs.ts'
 import { VaultAdapter } from './vault/adapters/VaultAdapter.ts'
 import {
   normalizeFileExcludePatterns,
-  type PluginDataStore,
   VaultConfigStore,
 } from './vault/config.ts'
 import { Vault } from './vault/vault.ts'
@@ -47,8 +46,6 @@ export type AppEvents = {
 }
 
 export interface AppStartOptions {
-  workspace?: Workspace
-  pluginData?: PluginDataStore | null
   condition?: AppStartCondition
 }
 
@@ -73,8 +70,7 @@ export class App extends Events<AppEvents> {
   appearance: VaultAppearance | null = null
 
   private readonly container: HTMLElement | null
-  private pluginData: PluginDataStore | null = null
-  private pluginManager: PluginManager | null = null
+  pluginManager: PluginManager | null = null
   private readonly pluginRegistry = new PluginRegistry()
   private configStore: VaultConfigStore | null = null
   private pluginApis = new Map<string, unknown>()
@@ -97,26 +93,21 @@ export class App extends Events<AppEvents> {
 
   async start(options: AppStartOptions = {}): Promise<void> {
     if (this.startup || this.closePromise) throw new Error('App 已经启动或关闭')
-    this.startCondition = options.condition ?? 'local'
-    if (options.workspace) {
-      this.vault = new Vault(this.adapter)
-      this.startup = this.startWithWorkspace(
-        options.workspace,
-        options.pluginData ?? null,
-      )
-    } else {
-      if (!options.condition)
-        throw new Error('App.start() 需要 main 提供启动条件')
-      if (!this.container) throw new Error('App.start() 需要挂载容器')
-      const isOpfsVault = this.adapter instanceof OpfsVault
+    const isOpfsVault = this.adapter instanceof OpfsVault
+    if (options.condition) {
       if (options.condition === 'opfs' && !isOpfsVault)
         throw new Error('OPFS 启动条件需要 OpfsVault')
       if (options.condition === 'local' && isOpfsVault)
         throw new Error('本地启动条件不能使用 OpfsVault')
-
-      this.vault = new Vault(this.adapter)
-      this.startup = this.startBrowser(this.container)
+      this.startCondition = options.condition
+    } else {
+      if (this.container)
+        throw new Error('App.start() 需要 main 提供启动条件')
+      this.startCondition = isOpfsVault ? 'opfs' : 'local'
     }
+
+    this.vault = new Vault(this.adapter)
+    this.startup = this.initializeApp()
     await this.startup
   }
 
@@ -128,23 +119,27 @@ export class App extends Events<AppEvents> {
     return this.closePromise
   }
 
-  private async startWithWorkspace(
-    workspace: Workspace,
-    pluginData: PluginDataStore | null,
-  ): Promise<void> {
-    await this.initializeVaultIndex()
-    this.attachWorkspace(workspace, pluginData)
-  }
-
-  private async startBrowser(container: HTMLElement): Promise<void> {
+  private async initializeApp(): Promise<void> {
     const config = new VaultConfigStore(this.vault)
     await config.initialize()
     this.configStore = config
     this.config = readVaultSettings(config)
-    this.appearance = new VaultAppearance(this.vault, config)
-    await this.appearance.initialize()
+    if (this.container) {
+      this.appearance = new VaultAppearance(this.vault, config)
+      await this.appearance.initialize()
+    }
 
     await this.initializeVaultIndex()
+    const workspace = new Workspace(config)
+    workspace.setStatusBar('left', 'cnote workspace')
+    this.attachWorkspace(workspace)
+
+    const manager = this.createPluginManager(config, this.container)
+    this.pluginManager = manager
+    await manager.refreshExternal()
+    await manager.loadInitial()
+
+    if (!this.container) return
     this.disposers.push(
       this.metadataCache.on('export-status', (message) => {
         new Notice(message)
@@ -153,18 +148,10 @@ export class App extends Events<AppEvents> {
     this.disposers.push(
       watchIndexingNotice(() => this.metadataCache.getIndexingStatus()),
     )
-
-    container.replaceChildren()
-    const workspace = new Workspace(config)
-    workspace.setStatusBar('left', 'cnote workspace')
-    this.attachWorkspace(workspace, config)
-    const manager = this.createPluginManager(config, container)
-    this.pluginManager = manager
-    await manager.refreshExternal()
-    await manager.loadInitial()
+    this.container.replaceChildren()
     this.unmountWorkspace = mountWorkspace(
       workspace,
-      container,
+      this.container,
       this.dragManager,
     )
     workspace.markLayoutReady()
@@ -196,14 +183,14 @@ export class App extends Events<AppEvents> {
   }
 
   readPluginData(id: string): Promise<unknown | null> {
-    return this.pluginData
-      ? this.pluginData.readPluginData(id)
+    return this.configStore
+      ? this.configStore.readPluginData(id)
       : Promise.resolve(null)
   }
 
   writePluginData(id: string, data: unknown): Promise<void> {
-    return this.pluginData
-      ? this.pluginData.writePluginData(id, data)
+    return this.configStore
+      ? this.configStore.writePluginData(id, data)
       : Promise.resolve()
   }
 
@@ -287,22 +274,17 @@ export class App extends Events<AppEvents> {
     return next
   }
 
-  private attachWorkspace(
-    workspace: Workspace,
-    pluginData: PluginDataStore | null,
-  ): void {
+  private attachWorkspace(workspace: Workspace): void {
     workspace.attachApp(this)
     this.workspace = workspace
-    this.fileManager = new FileManager(
-      workspace,
-      () => this.config.updateLinksOnRename,
-      askRenameLinks,
-      () => this.config.linkPathFormat,
-    )
-    this.fileManager.setVault(this.vault, this.metadataCache)
+    this.fileManager = new FileManager(this.vault, workspace, {
+      metadata: this.metadataCache,
+      shouldUpdateLinks: () => this.config.updateLinksOnRename,
+      askUpdateLinks: askRenameLinks,
+      getLinkPathFormat: () => this.config.linkPathFormat,
+    })
     this.commands = new CommandManager()
     this.settings = new SettingsRegistry()
-    this.pluginData = pluginData
 
     this.registerWorkspaceActions(workspace)
     this.disposers.push(
@@ -372,14 +354,15 @@ export class App extends Events<AppEvents> {
 
   private createPluginManager(
     config: VaultConfigStore,
-    container: HTMLElement,
+    container: HTMLElement | null,
   ): PluginManager {
     const { plugins, corePlugins } = this.pluginRegistry.forCondition(
       this.startCondition,
     )
     const manager = new PluginManager(this, config, plugins, corePlugins)
-    const openSettings = () =>
-      openSettingsModal(container, this, manager, config)
+    const openSettings = () => {
+      if (container) openSettingsModal(container, this, manager, config)
+    }
     this.workspace.addRibbonAction({
       id: 'settings',
       title: '设置',
@@ -496,6 +479,7 @@ export class App extends Events<AppEvents> {
     await this.flushAppState()
     await this.pluginManager?.disposeAll()
     this.pluginManager = null
+    this.configStore?.dispose()
     this.configStore = null
     this.disposeServices()
     this.dragManager.dispose()
@@ -517,6 +501,7 @@ export class App extends Events<AppEvents> {
     this.unmountWorkspace?.()
     this.unmountWorkspace = null
     if (this.workspace) {
+      this.workspace.dispose()
       this.fileManager?.dispose()
       this.commands?.dispose()
       this.settings?.dispose()
@@ -525,7 +510,6 @@ export class App extends Events<AppEvents> {
     this.vault?.dispose()
     this.appearance?.dispose()
     this.appearance = null
-    this.pluginData = null
     this.pluginApis.clear()
   }
 

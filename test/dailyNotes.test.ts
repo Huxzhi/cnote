@@ -6,9 +6,7 @@ import {
   type DailyNotesApi,
 } from '../src/plugins/core/daily-notes/dailyNotes.ts'
 import { TemplatesPlugin } from '../src/plugins/core/templates/templates.ts'
-import { PluginManager } from '../src/plugins/plugins.ts'
 import { TestOpfsVault } from './support/opfs.ts'
-import { Workspace } from '../src/workspace/workspace.ts'
 
 globalThis.document ??= {
   createElement: () => ({
@@ -20,25 +18,13 @@ globalThis.document ??= {
   }),
 } as unknown as Document
 
-class MemoryStorage {
-  private readonly store = new Map<string, string>()
-  getItem(key: string): string | null { return this.store.get(key) ?? null }
-  setItem(key: string, value: string): void { this.store.set(key, value) }
-}
-
 test('DailyNotesPlugin creates, reuses, and opens date-based notes', async () => {
-  const storage = new MemoryStorage()
-  const workspace = new Workspace(storage)
   const vault = new TestOpfsVault()
   const app = new App(null, vault)
-  await app.start({ workspace })
-  const manager = new PluginManager(
-    app,
-    storage,
-    [],
-    [TemplatesPlugin, DailyNotesPlugin],
-  )
-  await manager.loadInitial()
+  app.registerPlugin(TemplatesPlugin, { core: true, order: 10 })
+  app.registerPlugin(DailyNotesPlugin, { core: true, order: 20 })
+  await app.start()
+  const workspace = app.workspace
 
   const api = app.getPluginApi<DailyNotesApi>('daily-notes')
   assert.ok(api)

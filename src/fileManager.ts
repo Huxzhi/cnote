@@ -10,37 +10,38 @@ import { EditableFileView } from './components/FileView.ts'
 import { parseMarkdown } from './lib/cm6/parseMetadataMarkdown.ts'
 import { createWikiLinkFormatter, type WikiLinkPathFormat } from './metadata/wikiLinkPath.ts'
 
+export interface FileManagerOptions {
+  metadata?: MetadataCache | null
+  shouldUpdateLinks?: () => boolean
+  getLinkPathFormat?: () => WikiLinkPathFormat
+  askUpdateLinks?: (path: string, count: number) => Promise<boolean | null>
+}
+
 /**
- * 文件打开与文件生命周期协调。
- * 打开具有 path 的文件时，FileManager 根据扩展名选择 view type，并优先复用
- * 当前可见的同类型、未固定且已保存的 leaf；明确传入 target 时在目标 leaf 中打开。
- * 当文件被重命名或删除时，FileManager会自动更新或关闭对应的leaf。
- *
+ * 协调 Vault 文件增删改移、打开标签页路径同步，以及重命名/移动后的双链重写。
+ * 普通文件打开统一走 Workspace.openFile()。
  */
 export class FileManager {
+  private readonly vault: Vault
   private readonly workspace: Workspace
+  private readonly metadata: MetadataCache | null
   private readonly vaultSubscriptions = new Component()
   private readonly pendingRenameDeletes = new Set<string>()
-  private vault: Vault | null = null
-  private metadata: MetadataCache | null = null
   private readonly shouldUpdateLinks: () => boolean
   private readonly getLinkPathFormat: () => WikiLinkPathFormat
   private readonly askUpdateLinks: (path: string, count: number) => Promise<boolean | null>
 
-  constructor(workspace: Workspace, shouldUpdateLinks: () => boolean = () => true,
-    askUpdateLinks: (path: string, count: number) => Promise<boolean | null> = async () => false,
-    getLinkPathFormat: () => WikiLinkPathFormat = () => 'short') {
-    this.workspace = workspace
-    this.shouldUpdateLinks = shouldUpdateLinks
-    this.getLinkPathFormat = getLinkPathFormat
-    this.askUpdateLinks = askUpdateLinks
-  }
-
-  setVault(vault: Vault | null, metadata: MetadataCache | null = null): void {
-    this.vaultSubscriptions.unload()
+  constructor(
+    vault: Vault,
+    workspace: Workspace,
+    options: FileManagerOptions = {},
+  ) {
     this.vault = vault
-    this.metadata = metadata
-    if (!vault) return
+    this.workspace = workspace
+    this.metadata = options.metadata ?? null
+    this.shouldUpdateLinks = options.shouldUpdateLinks ?? (() => true)
+    this.getLinkPathFormat = options.getLinkPathFormat ?? (() => 'short')
+    this.askUpdateLinks = options.askUpdateLinks ?? (async () => false)
     this.vaultSubscriptions.register(
       vault.on('rename', (oldPath, newPath) =>
         this.renameOpenLeaves(oldPath, newPath),
@@ -54,8 +55,6 @@ export class FileManager {
   dispose(): void {
     this.vaultSubscriptions.unload()
     this.pendingRenameDeletes.clear()
-    this.vault = null
-    this.metadata = null
   }
 
   /** Moves a Vault entry and lets Vault publish the resulting tree change. */
@@ -67,7 +66,7 @@ export class FileManager {
 
   /** Renames or moves an entry; Vault events drive dependent runtime updates. */
   async renameEntry(source: VaultEntry, nextPath: string): Promise<VaultEntry> {
-    const vault = this.requireVault()
+    const vault = this.vault
     if (source.path === nextPath) return source
     let updateLinks = this.shouldUpdateLinks()
     if (!updateLinks && this.metadata) {
@@ -106,7 +105,7 @@ export class FileManager {
 
   private async prepareLinkRenames(oldPath: string, newPath: string) {
     const metadata = this.metadata
-    const vault = this.requireVault()
+    const vault = this.vault
     const rewrites: Array<{ path: string; content: string; contentHash: string }> = []
     if (!metadata) return rewrites
     // Flush open drafts so newly added backlinks participate in the index snapshot.
@@ -118,7 +117,7 @@ export class FileManager {
     await metadata.whenReady()
     await metadata.whenSettled()
     const sources = this.getLinkSources(oldPath)
-    const paths = Object.keys(metadata.getFileMetas())
+    const paths = metadata.getFiles().map((file) => file.path)
     const afterRename = (path: string) => matchesPathOrDescendant(path, oldPath) ? newPath + path.slice(oldPath.length) : path
     const formatLink = createWikiLinkFormatter(paths.map(afterRename))
     const format = this.getLinkPathFormat()
@@ -155,9 +154,9 @@ export class FileManager {
   private getLinkSources(target: string): Set<string> {
     const sources = new Set<string>()
     if (!this.metadata) return sources
-    for (const path of Object.keys(this.metadata.getFileMetas())) {
-      if (!matchesPathOrDescendant(path, target)) continue
-      for (const source of this.metadata.getBacklinksForFile(path).sources.keys()) {
+    for (const file of this.metadata.getFiles()) {
+      if (!matchesPathOrDescendant(file.path, target)) continue
+      for (const source of this.metadata.getBacklinksForFile(file.path).sources.keys()) {
         if (/\.md$/i.test(source)) sources.add(source)
       }
     }
@@ -165,25 +164,17 @@ export class FileManager {
   }
 
   async createFile(path: string, content = ''): Promise<VaultEntry> {
-    const vault = this.requireVault()
-    await vault.write(path, content)
+    await this.vault.write(path, content)
     return { kind: 'file', name: basename(path), path }
   }
 
   async createFolder(path: string): Promise<VaultEntry> {
-    const vault = this.requireVault()
-    await vault.mkdir(path)
+    await this.vault.mkdir(path)
     return { kind: 'folder', name: basename(path), path }
   }
 
   async removeEntry(entry: VaultEntry): Promise<void> {
-    const vault = this.requireVault()
-    await vault.remove(entry.path)
-  }
-
-  private requireVault(): Vault {
-    if (!this.vault) throw new Error('No Vault is open')
-    return this.vault
+    await this.vault.remove(entry.path)
   }
 
   private renameOpenLeaves(oldPath: string, newPath: string): void {

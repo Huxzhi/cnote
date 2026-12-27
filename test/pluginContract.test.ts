@@ -5,7 +5,6 @@ import { parseExternalManifest } from '../src/plugins/runtimeLoader.ts'
 import { App } from '../src/App.ts'
 import { Plugin, PluginManager } from '../src/plugins/plugins.ts'
 import { TestOpfsVault } from './support/opfs.ts'
-import { Workspace } from '../src/workspace/workspace.ts'
 
 test('external declarations reject unsupported execution, permissions and path escapes', () => {
   const valid = { id:'demo', name:'Demo', description:'', version:'1.0.0', apiVersion:1, execution:'host', entry:'main.js', permissions:[] }
@@ -25,7 +24,7 @@ test('external declarations reject unsupported execution, permissions and path e
 test('required dependencies start first, block disable, and reject cycles and versions before activation', async () => {
   const storage = {getItem:()=>null,setItem(){}}
   const app = new App(null,new TestOpfsVault())
-  await app.start({workspace:new Workspace(storage)})
+  await app.start()
   const calls: string[] = []
   class Provider extends Plugin {
     static manifest = {id:'provider',name:'Provider',description:'',version:'1.0.0'}

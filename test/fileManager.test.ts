@@ -14,8 +14,10 @@ test('rename rewrites indexed backlinks and self-links while preserving anchors,
   }))
   await vault.initialize()
   const cache = await MetadataCache.create(vault)
-  const manager = new FileManager(new Workspace(new MemoryStorage()), () => true, undefined, () => 'absolute')
-  manager.setVault(vault, cache)
+  const manager = new FileManager(vault, new Workspace(new MemoryStorage()), {
+    metadata: cache,
+    getLinkPathFormat: () => 'absolute',
+  })
   try {
     await cache.rebuild()
     await manager.renameEntry({ kind: 'file', name: 'Old.md', path: 'notes/Old.md' }, 'notes/New.md')
@@ -49,8 +51,9 @@ test('default short links shorten unique names and fall back to full vault paths
     }))
     await vault.initialize()
     const cache = await MetadataCache.create(vault)
-    const manager = new FileManager(new Workspace(new MemoryStorage()))
-    manager.setVault(vault, cache)
+    const manager = new FileManager(vault, new Workspace(new MemoryStorage()), {
+      metadata: cache,
+    })
     try {
       await cache.rebuild()
       await manager.renameEntry({ kind: 'file', name: 'Old.md', path: 'notes/Old.md' }, 'notes/New.md')
@@ -68,8 +71,10 @@ test('relative links resolve, track renames, and preserve outgoing targets when 
   }))
   await vault.initialize()
   const cache = await MetadataCache.create(vault)
-  const manager = new FileManager(new Workspace(new MemoryStorage()), () => true, undefined, () => 'relative')
-  manager.setVault(vault, cache)
+  const manager = new FileManager(vault, new Workspace(new MemoryStorage()), {
+    metadata: cache,
+    getLinkPathFormat: () => 'relative',
+  })
   try {
     await cache.rebuild()
     assert.equal(cache.resolveLink('../notes/Old', 'refs/Ref.md').kind, 'resolved')
@@ -96,15 +101,18 @@ test('disabled automatic updates ask only for existing backlinks and honor all c
     await vault.initialize()
     const cache = await MetadataCache.create(vault)
     let calls = 0
-    const manager = new FileManager(new Workspace(new MemoryStorage()), () => false, async (path, count) => {
-      calls++
-      assert.equal(path, 'Old.md')
-      assert.equal(count, 1)
-      assert.ok(await vault.stat('Old.md'))
-      assert.equal(await vault.stat('New.md'), null)
-      return choice
+    const manager = new FileManager(vault, new Workspace(new MemoryStorage()), {
+      metadata: cache,
+      shouldUpdateLinks: () => false,
+      askUpdateLinks: async (path, count) => {
+        calls++
+        assert.equal(path, 'Old.md')
+        assert.equal(count, 1)
+        assert.ok(await vault.stat('Old.md'))
+        assert.equal(await vault.stat('New.md'), null)
+        return choice
+      },
     })
-    manager.setVault(vault, cache)
     try {
       await cache.rebuild()
       const result = await manager.renameEntry({ kind: 'file', name: 'Old.md', path: 'Old.md' }, 'New.md')
@@ -124,8 +132,10 @@ test('rename link setting takes effect without recreating FileManager', async ()
   await vault.initialize()
   const cache = await MetadataCache.create(vault)
   let enabled = false
-  const manager = new FileManager(new Workspace(new MemoryStorage()), () => enabled)
-  manager.setVault(vault, cache)
+  const manager = new FileManager(vault, new Workspace(new MemoryStorage()), {
+    metadata: cache,
+    shouldUpdateLinks: () => enabled,
+  })
   try {
     await cache.rebuild()
     await manager.renameEntry({ kind: 'file', name: 'Old.md', path: 'Old.md' }, 'New.md')
@@ -141,8 +151,9 @@ test('backlink rewrite preserves concurrent content and reports partial failure 
   const vault = new Vault(new TestOpfsVault({ 'Old.md': '', 'Ref.md': '[[Old]]' }))
   await vault.initialize()
   const cache = await MetadataCache.create(vault)
-  const manager = new FileManager(new Workspace(new MemoryStorage()))
-  manager.setVault(vault, cache)
+  const manager = new FileManager(vault, new Workspace(new MemoryStorage()), {
+    metadata: cache,
+  })
   try {
     await cache.rebuild()
     const write = vault.write.bind(vault)
@@ -163,14 +174,13 @@ test('backlink rewrite preserves concurrent content and reports partial failure 
 
 test('FileManager moves a Vault entry and Vault updates its canonical tree', async () => {
   const workspace = new Workspace(new MemoryStorage())
-  const manager = new FileManager(workspace)
   const adapter = new TestOpfsVault({
     'notes/topic.md': '# Topic',
     'archive/.keep': '',
   })
   const vault = new Vault(adapter)
   await vault.initialize()
-  manager.setVault(vault)
+  const manager = new FileManager(vault, workspace)
 
   const moved = await manager.moveEntry(
     { kind: 'file', name: 'topic.md', path: 'notes/topic.md' },
@@ -186,27 +196,16 @@ test('FileManager moves a Vault entry and Vault updates its canonical tree', asy
   assert.equal(vault.getEntry('notes/topic.md'), null)
   assert.equal(vault.getEntry('archive/topic.md')?.parent,
     vault.getEntry('archive'))
+  manager.dispose()
   vault.dispose()
-})
-
-test('FileManager rejects moves without an open Vault', async () => {
-  const manager = new FileManager(new Workspace(new MemoryStorage()))
-  await assert.rejects(
-    manager.moveEntry(
-      { kind: 'file', name: 'topic.md', path: 'notes/topic.md' },
-      'archive',
-    ),
-    /No Vault is open/,
-  )
 })
 
 test('FileManager coordinates create, rename, and remove through Vault', async () => {
   const workspace = new Workspace(new MemoryStorage())
-  const manager = new FileManager(workspace)
   const adapter = new TestOpfsVault()
   const vault = new Vault(adapter)
   await vault.initialize()
-  manager.setVault(vault)
+  const manager = new FileManager(vault, workspace)
 
   const folder = await manager.createFolder('notes')
   const created = await manager.createFile('notes/a.md', '# A')
@@ -223,16 +222,16 @@ test('FileManager coordinates create, rename, and remove through Vault', async (
   assert.equal(vault.getEntry('notes'), vault.root.children[0])
   assert.equal(vault.getEntry('notes/a.md'), null)
   assert.equal(vault.getEntry('notes/b.md'), null)
+  manager.dispose()
   vault.dispose()
 })
 
 test('FileManager ignores an observed old-path delete echoed during rename', async () => {
   const workspace = new Workspace(new MemoryStorage())
-  const manager = new FileManager(workspace)
   const adapter = new TestOpfsVault({ 'notes/a.md': '# A' })
   const vault = new Vault(adapter)
   await vault.initialize()
-  manager.setVault(vault)
+  const manager = new FileManager(vault, workspace)
   const leaf = await workspace.openFile('notes/a.md')
   adapter.echoObservedDeleteDuringNextRename()
 

@@ -66,11 +66,6 @@ function createNameMatcher(pattern: string): (name: string) => boolean {
   return (name) => expression.test(name)
 }
 
-export interface PluginDataStore {
-  readPluginData(id: string): Promise<unknown | null>
-  writePluginData(id: string, data: unknown): Promise<void>
-}
-
 // 预加载进内存快照的配置文件名（key 'cnote:<name>' ↔ '.cnote/<name>.json'）
 const CONFIG_NAMES = [
   'workspace',
@@ -91,7 +86,7 @@ async function ensureDir(vault: Vault, dir: string): Promise<void> {
 }
 
 // 把配置读进内存快照，同步供 StorageLike 消费，写入防抖异步刷回 .cnote/*.json。
-export class VaultConfigStore implements StorageLike, PluginDataStore {
+export class VaultConfigStore implements StorageLike {
   private readonly vault: Vault
   private readonly dir: string
   private snapshot = new Map<string, string>()
@@ -203,6 +198,13 @@ export class VaultConfigStore implements StorageLike, PluginDataStore {
     await this.vault.write(`${dir}/data.json`, JSON.stringify(data, null, 2))
   }
 
+  dispose(): void {
+    if (this.timer !== null) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+  }
+
   private nameFor(key: string): string | null {
     return key.startsWith(KEY_PREFIX) ? key.slice(KEY_PREFIX.length) : null
   }
@@ -213,5 +215,6 @@ export class VaultConfigStore implements StorageLike, PluginDataStore {
       this.timer = null
       void this.flush().catch(error => console.error('Vault configuration save failed:', error))
     }, FLUSH_DELAY)
+    ;(this.timer as unknown as { unref?: () => void }).unref?.()
   }
 }

@@ -6,9 +6,7 @@ import {
   TemplatesPlugin,
   type TemplatesApi,
 } from '../src/plugins/core/templates/templates.ts'
-import { PluginManager } from '../src/plugins/plugins.ts'
 import { TestOpfsVault } from './support/opfs.ts'
-import { Workspace } from '../src/workspace/workspace.ts'
 
 globalThis.document ??= {
   createElement: () => ({
@@ -19,12 +17,6 @@ globalThis.document ??= {
     appendChild() {},
   }),
 } as unknown as Document
-
-class MemoryStorage {
-  private readonly store = new Map<string, string>()
-  getItem(key: string): string | null { return this.store.get(key) ?? null }
-  setItem(key: string, value: string): void { this.store.set(key, value) }
-}
 
 test('renderTemplate supports Obsidian-style built-ins and custom variables', () => {
   const date = new Date(2026, 6, 16, 9, 5, 7)
@@ -38,16 +30,14 @@ test('renderTemplate supports Obsidian-style built-ins and custom variables', ()
 })
 
 test('TemplatesPlugin exposes a core API that lists, reads, and renders templates', async () => {
-  const storage = new MemoryStorage()
   const app = new App(null, new TestOpfsVault({
     'Templates/daily.md': '# {{title}}\n{{date}}',
     'Templates/nested/meeting.md': '{{topic}}',
     'Templates/ignore.txt': 'ignore',
     'Templates/.hidden/secret.md': 'ignore',
   }))
-  await app.start({ workspace: new Workspace(storage) })
-  const manager = new PluginManager(app, storage, [], [TemplatesPlugin])
-  await manager.loadInitial()
+  app.registerPlugin(TemplatesPlugin, { core: true })
+  await app.start()
 
   const api = app.getPluginApi<TemplatesApi>('templates')
   assert.ok(api)

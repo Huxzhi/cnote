@@ -4,7 +4,6 @@ import { test } from 'node:test'
 import { App } from '../src/App.ts'
 import { PluginRegistry } from '../src/plugins/pluginRegistry.ts'
 import { Plugin } from '../src/plugins/plugins.ts'
-import { Workspace } from '../src/workspace/workspace.ts'
 import { TestOpfsVault } from './support/opfs.ts'
 
 class First extends Plugin {
@@ -22,7 +21,7 @@ test('plugin registrations are per App and freeze before startup', async () => {
   first.registerPlugin(First)
   second.registerPlugin(First)
   assert.throws(() => first.registerPlugin(First), /已注册/)
-  await first.start({ workspace: new Workspace({ getItem: () => null, setItem() {} }) })
+  await first.start()
   assert.throws(() => first.registerPlugin(Second), /App.start/)
   await first.close()
   await second.close()

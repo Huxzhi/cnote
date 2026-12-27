@@ -6,15 +6,8 @@ import { Vault } from '../src/vault/vault.ts';
 import { MetadataCache } from '../src/metadata/metadataCache.ts';
 import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.ts';
 import { TestOpfsVault } from './support/opfs.ts';
-import { Workspace } from '../src/workspace/workspace.ts';
 import { parseMarkdown } from '../src/lib/cm6/parseMarkdown.ts';
 import { parseFrontmatter } from '../src/metadata/parseFrontmatter.ts';
-
-class MemoryStorage {
-  store = new Map();
-  getItem(key) { return this.store.has(key) ? this.store.get(key) : null; }
-  setItem(key, value) { this.store.set(key, value); }
-}
 
 test('remote catalog files resolve links before download and update targets incrementally', async () => {
   const adapter = new TestOpfsVault({ 'Home.md': '[[Target]] [[folder/Target]] [[Nick]]' });
@@ -208,7 +201,7 @@ test('metadata events separate parsing, per-file resolution and settled batches'
 
 test('whenReady initializes an empty vault and settles only once', async () => {
   const app = new App(null,new TestOpfsVault());
-  await app.start({workspace:new Workspace(new MemoryStorage())});
+  await app.start();
   let settled = 0;
   app.metadataCache.on('resolved',()=>settled++);
   await Promise.all([app.metadataCache.whenReady(),app.metadataCache.whenReady()]);
@@ -263,7 +256,7 @@ test('batch metadata scan resolves changed outgoing links once', async () => {
   const app = new App(null, new TestOpfsVault({
     'A.md': '[[B]] [[Missing]]', 'B.md': '[[C]]', 'C.md': 'target',
   }));
-  await app.start({ workspace: new Workspace(new MemoryStorage()) });
+  await app.start();
   const cache = app.metadataCache;
   const resolve = cache.resolveLink.bind(cache);
   let calls = 0;
@@ -301,11 +294,10 @@ test('frontmatter suggestions index scalars and array items and discard deleted 
 async function makeMetadataApp(seed) {
   const vault = new TestOpfsVault(seed);
   const app = new App(null, vault);
-  await app.start({ workspace: new Workspace(new MemoryStorage()) });
-  const manager = new PluginManager(app, new MemoryStorage(), [], [MarkdownEditorPlugin]);
-  await manager.loadInitial();
+  app.registerPlugin(MarkdownEditorPlugin, { core: true });
+  await app.start();
   await app.metadataCache.rebuild();
-  return { app, vault, manager };
+  return { app, vault, manager: app.pluginManager! };
 }
 
 class CountingOpfsVault extends TestOpfsVault {
@@ -319,11 +311,10 @@ class CountingOpfsVault extends TestOpfsVault {
 
 async function loadMetadataCache(vault) {
   const app = new App(null, vault);
-  await app.start({ workspace: new Workspace(new MemoryStorage()) });
-  const manager = new PluginManager(app, new MemoryStorage(), [], [MarkdownEditorPlugin]);
-  await manager.loadInitial();
+  app.registerPlugin(MarkdownEditorPlugin, { core: true });
+  await app.start();
   await app.metadataCache.rebuild();
-  return { app, manager };
+  return { app, manager: app.pluginManager! };
 }
 
 test('metadata cache parses markdown through the independent parser', async () => {

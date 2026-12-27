@@ -1,23 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Workspace } from '../src/workspace/workspace.ts';
 import { App } from '../src/App.ts';
 import { VaultAppearance } from '../src/settings/vaultAppearance.ts';
 import { readAppearance } from '../src/theme.ts';
 import { VaultConfigStore } from '../src/vault/config.ts';
 import { TestOpfsVault } from './support/opfs.ts';
 
-class MemoryStorage {
-  store = new Map();
-  getItem(key) { return this.store.has(key) ? this.store.get(key) : null; }
-  setItem(key, value) { this.store.set(key, value); }
-}
-
 async function makeApp(vault = new TestOpfsVault()) {
-  const ws = new Workspace(new MemoryStorage());
   const app = new App(null, vault);
-  await app.start({ workspace: ws });
-  return { ws, app, vault };
+  await app.start();
+  return { ws: app.workspace, app, vault };
 }
 
 test('Ctrl+S is global and safely handles a non-editable active View', async () => {
@@ -67,9 +59,8 @@ test('App constructor defers service creation to start()', async () => {
   assert.equal(app.workspace, undefined);
   assert.equal(app.metadataCache, undefined);
 
-  const workspace = new Workspace(new MemoryStorage());
-  await app.start({ workspace });
-  assert.equal(app.workspace, workspace);
+  await app.start();
+  assert.ok(app.workspace);
   assert.equal(app.vault.adapter, adapter);
   assert.ok(app.metadataCache);
   await app.close();
@@ -77,24 +68,20 @@ test('App constructor defers service creation to start()', async () => {
 
 test('a close requested during startup waits for services and prevents a second start', async () => {
   const app = new App(null, new TestOpfsVault());
-  const workspace = new Workspace(new MemoryStorage());
-  const starting = app.start({ workspace });
-  const duplicate = app.start({ workspace });
+  const starting = app.start();
+  const duplicate = app.start();
   const closing = app.close();
 
   await assert.rejects(duplicate, /已经启动/);
   await starting;
   await closing;
   await assert.rejects(app.metadataCache.whenReady(), /已关闭/);
-  await assert.rejects(app.start({ workspace }), /关闭/);
+  await assert.rejects(app.start(), /关闭/);
 });
 
 test('App start accepts only the local or OPFS storage condition', async () => {
   const app = new App(null, new TestOpfsVault());
-  await app.start({
-    workspace: new Workspace(new MemoryStorage()),
-    condition: 'opfs',
-  });
+  await app.start({ condition: 'opfs' });
   assert.equal(app.startCondition, 'opfs');
   await app.close();
 });
