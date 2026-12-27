@@ -24,29 +24,21 @@ export class FileExplorerPlugin extends Plugin {
     this.registerApi<FileExplorerApi>({
       revealPath: (path) => this.revealPath(path),
     })
-
     this.ensureFileTreeLeaf()
   }
 
-  private ensureFileTreeLeaf(): string {
-    const ws = this.app.workspace
-    const existing = ws.listLeaves().find((leaf) =>
-      leaf.view.type === 'file-tree'
-    )
-    return existing?.id ?? ws.createLeaf(
-      { type: 'file-tree', title: '文件' },
-      { region: 'left' },
-    )
+  private ensureFileTreeLeaf() {
+    return this.app.workspace.ensureSidebarLeaf('left', {
+      type: 'file-tree',
+      title: '文件',
+    })
   }
 
   private async revealPath(path: string): Promise<boolean> {
-    const ws = this.app.workspace
-    const id = this.ensureFileTreeLeaf()
-    const leaf = ws.getOrCreateRuntimeLeaf(id)
-    if (!leaf) return false
+    const leaf = this.ensureFileTreeLeaf()
     // 只显示辅助 Leaf，不改变当前编辑器的 activeLeaf。
     await leaf.reveal()
-    const view = leaf.getView()
+    const view = leaf.view
     if (!(view instanceof FileTreeView)) return false
     return view.revealPath(path)
   }

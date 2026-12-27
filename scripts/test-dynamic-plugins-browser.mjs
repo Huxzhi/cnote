@@ -18,11 +18,11 @@ try {
     await app.vault.write('Tags.md','#alpha\n')
     await app.workspace.openFile('Tags.md')
   })
-  await page.waitForFunction(() => !!window.cnoteApp.workspace.activeLeaf?.getView()?.cm)
+  await page.waitForFunction(() => !!window.cnoteApp.workspace.activeLeaf?.view?.cm)
   const result = await page.evaluate(async () => {
     const app = window.cnoteApp, manager = app.pluginManager
     const check = (value,message) => { if (!value) throw new Error(message) }
-    const view = app.workspace.activeLeaf.getView()
+    const view = app.workspace.activeLeaf.view
     view.cm.dispatch({changes:{from:view.cm.state.doc.length,insert:'\n#beta\n'}})
     await view.save()
     check(app.metadataCache.getTags().includes('beta'),'tag extraction lost when UI disabled')

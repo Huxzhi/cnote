@@ -43,7 +43,7 @@ try {
     await app.vault.write('note.md', '# Note')
     window.mdLeaf = await app.workspace.openFile('note.md', true)
   })
-  await page.waitForFunction(() => window.mdLeaf.getView()?.cm)
+  await page.waitForFunction(() => window.mdLeaf.view?.cm)
   assert.equal(await page.evaluate(() => window.testFrame.isConnected), true)
   assert.equal(await page.evaluate(() => window.testFrame.closest('.workspace-leaf-content').hidden), true)
   for (let i = 0; i < 4; i++) {

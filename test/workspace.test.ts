@@ -324,7 +324,6 @@ test('file clicks reuse a clean same-type main view even when a sidebar has focu
   assert.notEqual(pinnedReplacement.id, first.id)
   const dirty = ws.getOrCreateViewInstance(pinnedReplacement.id) as TestEditableFileView
   dirty.dirty = true
-  ws.setViewCacheLimit(0)
   const clean = await ws.openFile('d.canvas')
   assert.notEqual(clean.id, pinnedReplacement.id)
   assert.equal(dirty.destroyed, false)
@@ -505,9 +504,6 @@ function makeView(leaf, hooks = {}) {
     getState() {
       return hooks.getState?.() ?? leaf.getViewData()
     }
-    getCachePolicy() {
-      return hooks.cachePolicy ?? super.getCachePolicy()
-    }
     setState(state) {
       hooks.setState?.(state)
     }
@@ -603,8 +599,8 @@ test('lastActiveTabs: after a split, default createLeaf lands in the new group',
 
 test('setActiveLeaf activates the tab, expands a collapsed sidebar, emits', () => {
   const { ws } = makeWs()
-  const leftTabs = findFirstTabs(ws.getRegionState('left').root)
-  const second = leftTabs.children[1]
+  ws.ensureSidebarLeaf('left', { type: 'file-tree', title: '文件' })
+  const second = ws.ensureSidebarLeaf('left', { type: 'search', title: '搜索' })
   ws.getRegionState('left').collapsed = true
   const events = []
   ws.on('active-leaf-change', (leaf) => events.push(leaf?.id))
@@ -634,12 +630,12 @@ test('focusing an already visible leaf updates global activity without rerenderi
 test('revealLeaf loads and shows a sidebar leaf without stealing the active editor', async () => {
   const { ws } = makeWs()
   let opened = 0
-  ws.registerView('placeholder', (leaf) =>
+  ws.registerView('search', (leaf) =>
     makeView(leaf, { onOpen: () => opened += 1 }))
   const editorId = ws.createLeaf({ type: 'markdown', title: 'note' })
   const editor = ws.getOrCreateRuntimeLeaf(editorId)
-  const leftTabs = findFirstTabs(ws.getRegionState('left').root)
-  const targetId = leftTabs.children[1].id
+  ws.ensureSidebarLeaf('left', { type: 'file-tree', title: '文件' })
+  const targetId = ws.ensureSidebarLeaf('left', { type: 'search', title: '搜索' }).id
   ws.getRegionState('left').collapsed = true
 
   await ws.revealLeaf(targetId)
@@ -767,49 +763,23 @@ test('view runtime moves through deferred, active, and cached states', () => {
   assert.equal(ws.getViewRuntimeState(first), 'cached')
 })
 
-test('LRU eviction snapshots state before returning a view to deferred', () => {
-  const { ws, storage } = makeWs()
-  ws.setViewCacheLimit(0)
-  ws.registerView('editor', (leaf) =>
-    makeView(leaf, {
-      cachePolicy: 'lru',
-      getState: () => ({ cursor: 7 }),
-    }),
-  )
-  const first = ws.createLeaf({
-    type: 'editor',
-    title: 'first',
-    state: { cursor: 0 },
-  })
-  ws.getOrCreateViewInstance(first)
-  ws.createLeaf({ type: 'editor', title: 'second' })
-
-  assert.equal(ws.getViewRuntimeState(first), 'deferred')
-  assert.deepEqual(ws.getLeafById(first).view.state, { cursor: 7 })
-  assert.deepEqual(new Workspace(storage).getLeafById(first).view.state, {
-    cursor: 7,
-  })
-})
-
-test('destroy-on-deactivate snapshots and destroys immediately', () => {
+test('ensureSidebarLeaf replaces initial placeholder and appends subsequent panels without stealing focus', () => {
   const { ws } = makeWs()
-  let closed = 0
-  ws.registerView('heavy', (leaf) =>
-    makeView(leaf, {
-      cachePolicy: 'destroy-on-deactivate',
-      getState: () => ({ page: 3 }),
-      onClose: () => {
-        closed += 1
-      },
-    }),
-  )
-  const first = ws.createLeaf({ type: 'heavy', title: 'first' })
-  ws.getOrCreateViewInstance(first)
-  ws.createLeaf({ type: 'heavy', title: 'second' })
+  const mainLeaf = ws.activeLeaf
+  const files = ws.ensureSidebarLeaf('left', { type: 'file-tree', title: '文件' })
+  const search = ws.ensureSidebarLeaf('left', { type: 'search', title: '搜索' })
+  const leftTabs = findFirstTabs(ws.getRegionState('left').root)
 
-  assert.equal(closed, 1)
-  assert.equal(ws.getViewRuntimeState(first), 'deferred')
-  assert.deepEqual(ws.getLeafById(first).view.state, { page: 3 })
+  assert.deepEqual(
+    leftTabs.children.map((leaf) => [leaf.view.type, leaf.view.title]),
+    [['file-tree', '文件'], ['search', '搜索']],
+  )
+  assert.equal(leftTabs.activeId, files.id)
+  assert.equal(ws.activeLeaf?.id, mainLeaf?.id)
+  assert.equal(
+    ws.ensureSidebarLeaf('left', { type: 'search', title: '搜索' }).id,
+    search.id,
+  )
 })
 
 test('view activation follows the active tab without creating hidden views', () => {
@@ -841,7 +811,7 @@ test('Obsidian-style activeLeaf and getActiveViewOfType follow focused leaf', ()
   ws.getOrCreateViewInstance(first)
   const secondView = ws.getOrCreateViewInstance(second)
   assert.equal(ws.activeLeaf.id, second)
-  assert.equal(ws.activeLeaf.getView(), secondView)
+  assert.equal(ws.activeLeaf.view, secondView)
   assert.equal(ws.getActiveViewOfType(TestView), secondView)
   ws.activeLeaf.setActive()
   ws.setActiveLeaf(first)
@@ -899,23 +869,17 @@ test('WorkspaceLeaf keeps independent backward and forward navigation history', 
   assert.equal(leaf.canGoForward(), false)
 })
 
-test('WorkspaceLeaf persists pinned/group metadata but keeps ephemeral state in memory', () => {
+test('WorkspaceLeaf persists pinned metadata across reloads', () => {
   const { ws, storage } = makeWs()
   const leaf = ws.getLeaf('tab')
   leaf.setPinned(true)
-  leaf.setGroup('research')
-  leaf.setEphemeralState({ scroll: 42 })
 
   assert.equal(leaf.isPinned(), true)
-  assert.equal(leaf.getGroup(), 'research')
-  assert.deepEqual(leaf.getEphemeralState(), { scroll: 42 })
   assert.notEqual(ws.getLeaf(false).id, leaf.id) // pinned leaf is not replaced
 
   const reloaded = new Workspace(storage)
   const restored = new WorkspaceLeaf(reloaded, leaf.id)
   assert.equal(restored.isPinned(), true)
-  assert.equal(restored.getGroup(), 'research')
-  assert.equal(restored.getEphemeralState(), null)
 })
 
 test('WorkspaceLeaf exposes its view state and title through the tree', () => {
@@ -984,6 +948,8 @@ test('addPlaceholderLeaf appends Untitled N to the given group and activates it'
 
 test('moveLeaf reorders within the same group', () => {
   const { ws } = makeWs()
+  ws.ensureSidebarLeaf('left', { type: 'file-tree', title: '文件' })
+  ws.ensureSidebarLeaf('left', { type: 'search', title: '搜索' })
   const leftTabs = findFirstTabs(ws.getRegionState('left').root)
   const [first, second] = leftTabs.children
   ws.moveLeaf(first.id, leftTabs.id, 2)
@@ -996,6 +962,8 @@ test('moveLeaf reorders within the same group', () => {
 
 test('moveLeaf moves across regions and leaves a placeholder in an emptied region', () => {
   const { ws } = makeWs()
+  ws.ensureSidebarLeaf('left', { type: 'file-tree', title: '文件' })
+  ws.ensureSidebarLeaf('left', { type: 'search', title: '搜索' })
   const leftTabs = findFirstTabs(ws.getRegionState('left').root)
   const mainTabs = findFirstTabs(ws.getRegionState('main').root)
   const moved = leftTabs.children[0]
@@ -1007,9 +975,7 @@ test('moveLeaf moves across regions and leaves a placeholder in an emptied regio
   assert.equal(findFirstTabs(ws.getRegionState('left').root).children.length, 1)
 
   const rightTabs = findFirstTabs(ws.getRegionState('right').root)
-  // right region still has 2 leaves; moving its last leaf leaves a placeholder.
-  ws.moveLeaf(rightTabs.children[0].id, mainTabs.id, 0)
-  const lastRight = findFirstTabs(ws.getRegionState('right').root).children[0]
+  const lastRight = rightTabs.children[0]
   ws.moveLeaf(lastRight.id, mainTabs.id, 0)
   assert.equal(
     findFirstTabs(ws.getRegionState('main').root).children[0].id,
@@ -1023,10 +989,7 @@ test('moveLeaf moves across regions and leaves a placeholder in an emptied regio
 
 test('splitLeaf can move the last leaf out of a sidebar region', () => {
   const { ws } = makeWs()
-  const leftTabs = findFirstTabs(ws.getRegionState('left').root)
   const mainTabs = findFirstTabs(ws.getRegionState('main').root)
-  ws.moveLeaf(leftTabs.children[0].id, mainTabs.id, 0)
-
   const lastLeft = findFirstTabs(ws.getRegionState('left').root).children[0]
   ws.splitLeaf(lastLeft.id, mainTabs.id, 'right')
 
@@ -1039,6 +1002,8 @@ test('splitLeaf can move the last leaf out of a sidebar region', () => {
 
 test('splitLeaf extracts a leaf and splits the target group', () => {
   const { ws } = makeWs()
+  ws.ensureSidebarLeaf('left', { type: 'file-tree', title: '文件' })
+  ws.ensureSidebarLeaf('left', { type: 'search', title: '搜索' })
   const leftTabs = findFirstTabs(ws.getRegionState('left').root)
   const mainTabs = findFirstTabs(ws.getRegionState('main').root)
   const moved = leftTabs.children[1]
@@ -1155,15 +1120,13 @@ test('layout-change carries a scoped parts list per mutation', () => {
 test('listLeaves enumerates all leaves with their regions', () => {
   const { ws } = makeWs()
   const all = ws.listLeaves()
-  assert.equal(all.length, 5) // Files/Search + Untitled + Outline/Backlinks
+  assert.equal(all.length, 3)
   assert.deepEqual(
     all.map((l) => [l.region, l.view.title]).sort(),
     [
-      ['left', 'Files'],
-      ['left', 'Search'],
+      ['left', 'Untitled'],
       ['main', 'Untitled'],
-      ['right', 'Backlinks'],
-      ['right', 'Outline'],
+      ['right', 'Untitled'],
     ].sort(),
   )
   const id = ws.createLeaf({

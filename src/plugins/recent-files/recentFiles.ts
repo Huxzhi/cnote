@@ -104,13 +104,9 @@ export class RecentFilesPlugin extends Plugin {
       }),
     )
 
-    // 右侧栏没有本视图的 leaf 时补一个
-    const ws = this.app.workspace
-    if (!ws.listLeaves().some((l) => l.view.type === 'recent-files')) {
-      ws.createLeaf(
-        { type: 'recent-files', title: '最近文件' },
-        { region: 'right' },
-      )
-    }
+    this.app.workspace.ensureSidebarLeaf('right', {
+      type: 'recent-files',
+      title: '最近文件',
+    })
   }
 }

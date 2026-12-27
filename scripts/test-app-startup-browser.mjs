@@ -34,7 +34,7 @@ try {
     await page.evaluate(() => window.cnoteApp.metadataCache.whenReady())
     assert.equal(await page.evaluate(() => window.rebuilds), 1)
     if (enabled) {
-      await page.evaluate(() => window.cnoteApp.requestVaultSwitch('opfs'))
+      await page.evaluate(() => window.cnoteApp.requestVaultSwitch())
       await page.locator('.vault-gate__input').waitFor()
     }
   }
@@ -55,7 +55,7 @@ try {
   assert.match(await page.evaluate(() => window.cnoteApp.getBackgroundImageUrl()), /^blob:/)
   assert.equal(await page.evaluate(() => window.cnoteApp.getParagraphIndentSize()), 2)
 
-  await page.evaluate(() => window.cnoteApp.requestVaultSwitch('local'))
+  await page.evaluate(() => window.cnoteApp.requestVaultSwitch())
   await page.locator('.vault-gate__input').waitFor()
   await page.evaluate(() => {
     window.showDirectoryPicker = async () =>

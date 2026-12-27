@@ -18,9 +18,9 @@ try {
     await app.vault.write('Test.md', '# Title\n\n**Bold** and [[Note|Alias]]')
     await app.workspace.openFile('Test.md')
   })
-  await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf?.getView()?.cm?.state.doc.toString().includes('Bold'))
+  await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf?.view?.cm?.state.doc.toString().includes('Bold'))
   await page.evaluate(() => {
-    const cm = window.cnoteApp.workspace.activeLeaf.getView().cm
+    const cm = window.cnoteApp.workspace.activeLeaf.view.cm
     cm.dispatch({ selection: { anchor: 0, head: cm.state.doc.length } })
     cm.focus()
   })
@@ -30,15 +30,15 @@ try {
   assert.equal((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n'), 'Title\n\nBold and Alias')
   for (const prefix of ['- - ', '- = ', '- ~ ']) {
     await page.evaluate(prefix => {
-      const cm = window.cnoteApp.workspace.activeLeaf.getView().cm
+      const cm = window.cnoteApp.workspace.activeLeaf.view.cm
       cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: `${prefix}内容` }, selection: { anchor: prefix.length + 2 } })
       cm.focus()
     }, prefix)
     await page.keyboard.press('Enter')
-    assert.equal(await page.evaluate(() => window.cnoteApp.workspace.activeLeaf.getView().cm.state.doc.toString()), `${prefix}内容\n${prefix}`)
+    assert.equal(await page.evaluate(() => window.cnoteApp.workspace.activeLeaf.view.cm.state.doc.toString()), `${prefix}内容\n${prefix}`)
   }
   const render = async (text, from = 0, to = text.length) => page.evaluate(async ({ text, from, to }) => {
-    const cm = window.cnoteApp.workspace.activeLeaf.getView().cm
+    const cm = window.cnoteApp.workspace.activeLeaf.view.cm
     cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: text }, selection: { anchor: from, head: to } })
     const { renderPreviewText } = await import('/src/plugins/core/editor/cm6/previewCopy.ts')
     const before = cm.state
@@ -57,20 +57,20 @@ try {
   console.log('PASS: preview DOM copy handles long documents and partial selections without changing the editor')
   await page.evaluate(async () => {
     const leaf = window.cnoteApp.workspace.activeLeaf
-    const view = leaf.getView()
+    const view = leaf.view
     const text = '- - 事件\n- = 心情\n- ~ 想法\n- ! 重要\n- & 关注'
     view.cm.dispatch({ changes: { from: 0, to: view.cm.state.doc.length, insert: text } })
     await view.save()
     leaf.setPreview(true)
   })
-  await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf.getView().cm.state.readOnly)
+  await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf.view.cm.state.readOnly)
   const preview = page.locator('.cm-content')
   assert.equal((await preview.textContent()).includes('- ='), false)
   assert.equal((await preview.textContent()).includes('- -'), false)
   assert.equal(await page.locator('.cm-bujo-mood').count(), 1)
   assert.equal(await page.locator('.cm-bujo-event').count(), 1)
   await page.evaluate(() => {
-    const cm = window.cnoteApp.workspace.activeLeaf.getView().cm
+    const cm = window.cnoteApp.workspace.activeLeaf.view.cm
     cm.dispatch({ selection: { anchor: 0, head: cm.state.doc.length } })
     cm.focus()
   })

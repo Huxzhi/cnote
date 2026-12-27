@@ -183,41 +183,12 @@ export class SearchPlugin extends Plugin {
     description: '按需搜索 Vault 中所有 Markdown 文件的文件名和正文。',
   }
 
-  private searchLeafId: string | null = null
-
   onload(): void {
     this.registerView('search', (leaf) => new SearchView(leaf), Search)
     this.registerApi<SearchPluginApi>({
       openTag: (tag) => this.openTag(tag),
     })
-
-    const workspace = this.app.workspace
-    const existing = workspace
-      .listLeaves()
-      .find((leaf) => leaf.view.type === 'search')
-    const placeholder = workspace
-      .listLeaves()
-      .find(
-        (leaf) =>
-          leaf.region === 'left' &&
-          leaf.view.type === 'placeholder' &&
-          leaf.view.title === 'Search',
-      )
-    if (existing) {
-      this.searchLeafId = existing.id
-    } else if (placeholder) {
-      workspace.updateLeafView(placeholder.id, {
-        type: 'search',
-        title: '搜索',
-        state: { query: '' },
-      })
-      this.searchLeafId = placeholder.id
-    } else {
-      this.searchLeafId = workspace.createLeaf(
-        { type: 'search', title: '搜索', state: { query: '' } },
-        { region: 'left' },
-      )
-    }
+    this.ensureSearchLeaf()
 
     this.addCommand({
       id: 'open',
@@ -227,17 +198,25 @@ export class SearchPlugin extends Plugin {
     })
   }
 
+  private ensureSearchLeaf(): WorkspaceLeaf {
+    return this.app.workspace.ensureSidebarLeaf('left', {
+      type: 'search',
+      title: '搜索',
+      state: { query: '' },
+    })
+  }
+
   private openSearch(): void {
-    if (!this.searchLeafId) return
-    this.app.workspace.setActiveLeaf(this.searchLeafId)
-    const view = this.app.workspace.getOrCreateViewInstance(this.searchLeafId)
+    const leaf = this.ensureSearchLeaf()
+    this.app.workspace.setActiveLeaf(leaf.id)
+    const view = this.app.workspace.getOrCreateViewInstance(leaf.id)
     if (view instanceof SearchView) view.focusSearch()
   }
 
   private openTag(tag: string): void {
-    if (!this.searchLeafId) return
-    this.app.workspace.setActiveLeaf(this.searchLeafId)
-    const view = this.app.workspace.getOrCreateViewInstance(this.searchLeafId)
+    const leaf = this.ensureSearchLeaf()
+    this.app.workspace.setActiveLeaf(leaf.id)
+    const view = this.app.workspace.getOrCreateViewInstance(leaf.id)
     if (view instanceof SearchView) view.searchTag(tag)
   }
 }

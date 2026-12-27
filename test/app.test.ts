@@ -125,11 +125,11 @@ test('switching Vaults closes the old App and creates independent services', asy
 
 test('App delegates Vault switching to the bootstrap layer', async () => {
   const { app } = await makeApp();
-  const requested = [];
-  app.on('vault-switch-request', (kind) => requested.push(kind));
-  app.requestVaultSwitch('local');
-  app.requestVaultSwitch('opfs');
-  assert.deepEqual(requested, ['local', 'opfs']);
+  let requested = 0;
+  app.on('vault-switch-request', () => { requested += 1; });
+  app.requestVaultSwitch();
+  app.requestVaultSwitch();
+  assert.equal(requested, 2);
 });
 
 test('App exposes metadata cache export as a core ribbon action', async () => {
@@ -190,14 +190,15 @@ test('Workspace caches runtime leaves and exposes the owning App through them', 
   assert.equal(first?.app, app);
 });
 
-test('Workspace owns file opening while App only owns view-tab opening', async () => {
+test('Workspace owns both file opening and singleton view opening', async () => {
   const { ws, app } = await makeApp();
   assert.equal('openFile' in app, false);
-  ws.openFile('a.md');
-  ws.openFile('a.md');
+  assert.equal('openViewTab' in app, false);
+  await ws.openFile('a.md');
+  await ws.openFile('a.md');
   assert.deepEqual(markdownPaths(ws), ['a.md']);
-  app.openViewTab('settings', '设置');
-  app.openViewTab('settings', '设置');
+  ws.openView('settings', '设置');
+  ws.openView('settings', '设置');
   assert.equal(ws.listLeaves().filter((l) => l.view.type === 'settings').length, 1);
 });
 
@@ -214,8 +215,8 @@ test('openFile focuses an existing file tab instead of honoring a duplicate targ
 });
 
 test('openFile routes extensions without replacing a different file view type', async () => {
-  const { ws, app } = await makeApp();
-  const unregister = app.registerFileViewType('png', 'image');
+  const { ws } = await makeApp();
+  const unregister = ws.registerFileViewType('png', 'image');
 
   ws.openFile('photo.png');
   ws.openFile('photo.png');
@@ -230,8 +231,8 @@ test('openFile routes extensions without replacing a different file view type', 
 });
 
 test('openFile routes PDF files to the registered native PDF view', async () => {
-  const { ws, app } = await makeApp();
-  app.registerFileViewType('pdf', 'pdf');
+  const { ws } = await makeApp();
+  ws.registerFileViewType('pdf', 'pdf');
 
   ws.openFile('documents/report.pdf');
 
@@ -257,9 +258,9 @@ test('openFile reuses an unpinned file leaf but preserves pinned leaves', async 
 });
 
 test('openFile prefers the longest registered compound extension', async () => {
-  const { ws, app } = await makeApp();
-  app.registerFileViewType('md', 'markdown');
-  app.registerFileViewType('excalidraw.md', 'excalidraw');
+  const { ws } = await makeApp();
+  ws.registerFileViewType('md', 'markdown');
+  ws.registerFileViewType('excalidraw.md', 'excalidraw');
 
   ws.openFile('drawing.excalidraw.md');
 
@@ -267,8 +268,8 @@ test('openFile prefers the longest registered compound extension', async () => {
 });
 
 test('WorkspaceLeaf.openFile and Workspace.openFile use the same navigation flow', async () => {
-  const { ws, app } = await makeApp();
-  app.registerFileViewType('png', 'image');
+  const { ws } = await makeApp();
+  ws.registerFileViewType('png', 'image');
   const opened = [];
   ws.on('file-open', (path, openedLeaf) => opened.push([path, openedLeaf.id]));
 

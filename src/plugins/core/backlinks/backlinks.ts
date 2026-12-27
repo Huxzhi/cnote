@@ -145,14 +145,10 @@ export class BacklinksPlugin extends Plugin {
 
   onload(): void {
     this.registerView('backlinks', (leaf) => new BacklinksView(leaf), Link2)
-
-    const workspace = this.app.workspace
-    if (!workspace.listLeaves().some((leaf) => leaf.view.type === 'backlinks')) {
-      workspace.createLeaf(
-        { type: 'backlinks', title: '双链', state: null },
-        { region: 'right' },
-      )
-    }
+    this.app.workspace.ensureSidebarLeaf('right', {
+      type: 'backlinks',
+      title: '双链',
+    })
   }
 
 }

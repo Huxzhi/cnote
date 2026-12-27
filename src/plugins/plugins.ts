@@ -80,7 +80,7 @@ export abstract class Plugin extends Component {
 
   /** 注册文件后缀对应的视图类型；插件卸载时自动撤销 */
   protected registerFileViewType(extension: string, viewType: string): void {
-    this.register(this.app.registerFileViewType(extension, viewType))
+    this.register(this.app.workspace.registerFileViewType(extension, viewType))
   }
 
   /** 注册命令和默认快捷键；实际 id 自动加上插件前缀。 */

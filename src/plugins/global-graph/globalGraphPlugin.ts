@@ -183,12 +183,12 @@ export class GlobalGraphPlugin extends Plugin {
       id: 'global-graph',
       title: '打开全局双链',
       icon: Network,
-      onClick: () => this.app.openViewTab('global-graph', '全局双链'),
+      onClick: () => this.app.workspace.openView('global-graph', '全局双链'),
     })
     this.addCommand({
       id: 'open',
       name: '打开全局双链',
-      callback: () => this.app.openViewTab('global-graph', '全局双链'),
+      callback: () => { this.app.workspace.openView('global-graph', '全局双链') },
     })
   }
 }

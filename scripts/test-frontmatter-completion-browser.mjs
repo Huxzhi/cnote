@@ -30,7 +30,7 @@ try {
   assert.deepEqual(await value.evaluate(input=>Array.from(input.list.options,option=>option.value)),['active'])
   await value.fill('active')
   await value.press('Tab')
-  await page.waitForFunction(()=>window.cnoteApp.workspace.activeLeaf.getView().cm.state.doc.toString().includes('status: active'))
+  await page.waitForFunction(()=>window.cnoteApp.workspace.activeLeaf.view.cm.state.doc.toString().includes('status: active'))
   value = await inputFor('tags')
   await value.fill('alpha, b')
   assert.deepEqual(await value.evaluate(input=>Array.from(input.list.options,option=>option.value)),['alpha, beta'])
@@ -47,7 +47,7 @@ try {
   assert.ok((await value.evaluate(input=>Array.from(input.list.options,option=>option.value))).includes('project'))
   await value.fill('project')
   await value.press('Tab')
-  await page.evaluate(()=>window.cnoteApp.workspace.activeLeaf.getView().save())
+  await page.evaluate(()=>window.cnoteApp.workspace.activeLeaf.view.save())
   assert.equal(await page.evaluate(()=>window.cnoteApp.metadataCache.get('Edit.md').frontmatter.category),'project')
   console.log('PASS: metadata-backed keys, scoped values, array continuation and saved frontmatter')
 } finally { await browser?.close(); await server.close() }

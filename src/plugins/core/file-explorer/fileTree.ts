@@ -3,7 +3,6 @@ import {
   ChevronDown,
   ChevronRight,
   createElement as createLucideElement,
-  Database,
   FilePlus,
   FolderOpen,
   FolderPlus,
@@ -200,13 +199,8 @@ export class FileTreeView extends ItemView {
         { node: RefreshCw, title: '刷新', onClick: () => void refreshAll(true) },
         {
           node: FolderOpen,
-          title: '打开其他文件夹',
-          onClick: () => app.requestVaultSwitch('local'),
-        },
-        {
-          node: Database,
-          title: '打开浏览器托管库',
-          onClick: () => app.requestVaultSwitch('opfs'),
+          title: '切换笔记库',
+          onClick: () => app.requestVaultSwitch(),
         },
       ]
       for (const action of actions) {

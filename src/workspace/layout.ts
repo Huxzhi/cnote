@@ -2,17 +2,13 @@ import type { IconNode } from 'lucide'
 import {
   createElement as createLucideElement,
   File,
-  Folder,
   Layers,
-  Link2,
-  List,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   Pin,
   PinOff,
-  Search,
   SplitSquareHorizontal,
   X,
 } from 'lucide'
@@ -325,7 +321,7 @@ function renderTabs(
     const iconEl = tabEl.querySelector('.pane-tabs__tab-icon')
     const iconKey = JSON.stringify([leaf.view.type, leaf.view.title, ws.getViewIcon(leaf.view.type)])
     if (iconEl && tabEl.dataset.iconKey !== iconKey) {
-      iconEl.replaceChildren(icon(ws.getViewIcon(leaf.view.type) ?? fallbackTabIcon(leaf)))
+      iconEl.replaceChildren(icon(ws.getViewIcon(leaf.view.type) ?? File))
       tabEl.dataset.iconKey = iconKey
     }
     makeTabDraggable(dragManager, tabEl, leaf.id)
@@ -426,9 +422,7 @@ function createTab(
   if (kind !== 'main') {
     const iconEl = document.createElement('span')
     iconEl.className = 'pane-tabs__tab-icon'
-    iconEl.appendChild(
-      icon(ws.getViewIcon(leaf.view.type) ?? fallbackTabIcon(leaf)),
-    )
+    iconEl.appendChild(icon(ws.getViewIcon(leaf.view.type) ?? File))
     tabEl.appendChild(iconEl)
   }
   const closeBtn = document.createElement('button')
@@ -450,22 +444,6 @@ function createTab(
   )
   tabEl.append(titleEl, closeBtn)
   return tabEl
-}
-
-function fallbackTabIcon(leaf: LeafNode): IconNode {
-  if (leaf.view.type !== 'placeholder') return File
-  switch (leaf.view.title) {
-    case 'Files':
-      return Folder
-    case 'Search':
-      return Search
-    case 'Outline':
-      return List
-    case 'Backlinks':
-      return Link2
-    default:
-      return File
-  }
 }
 
 function showTabMenu(
@@ -497,7 +475,7 @@ function showTabMenu(
       .setIcon(SplitSquareHorizontal)
       .onClick(() => leaf.split('right')),
   )
-  leaf.getView()?.populateTabMenu(menu)
+  leaf.view?.populateTabMenu(menu)
   menu.addSeparator()
   menu.addItem((item) =>
     item

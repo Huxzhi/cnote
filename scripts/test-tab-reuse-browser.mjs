@@ -44,13 +44,13 @@ try {
   assert.equal(await page.evaluate(() => window.firstEditor.state.doc.toString()), '# Note b\n\nBody b')
   await page.evaluate(() => window.cnoteApp.workspace.setLeafPinned(window.firstLeafId, true))
   await page.locator('.file-tree__row[data-path="c.md"]').click()
-  await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf?.getView()?.cm?.state.doc.toString().includes('Body c'))
+  await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf?.view?.cm?.state.doc.toString().includes('Body c'))
   await page.evaluate(() => {
-    window.dirtyView = window.cnoteApp.workspace.activeLeaf.getView()
+    window.dirtyView = window.cnoteApp.workspace.activeLeaf.view
     window.dirtyView.cm.dispatch({ changes: { from: window.dirtyView.cm.state.doc.length, insert: '\nUnsaved C' } })
   })
   await page.locator('.file-tree__row[data-path="d.md"]').click()
-  await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf?.getView()?.cm?.state.doc.toString().includes('Body d'))
+  await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf?.view?.cm?.state.doc.toString().includes('Body d'))
   assert.deepEqual(await page.evaluate(() => ({
     pinnedPath: window.firstView.file,
     dirtyPath: window.dirtyView.file,
@@ -61,16 +61,16 @@ try {
     window.otherSplit = window.cnoteApp.workspace.activeLeaf
     window.reusedSplit = await window.cnoteApp.workspace.openFile('e.md', 'split')
   })
-  await page.waitForFunction(() => window.reusedSplit.getView()?.cm?.state.doc.toString().includes('Body e'))
+  await page.waitForFunction(() => window.reusedSplit.view?.cm?.state.doc.toString().includes('Body e'))
   await page.locator('.file-tree__row[data-path="f.md"]').click()
-  await page.waitForFunction(() => window.reusedSplit.getView()?.cm?.state.doc.toString().includes('Body f'))
+  await page.waitForFunction(() => window.reusedSplit.view?.cm?.state.doc.toString().includes('Body f'))
   assert.equal(await page.evaluate(() => window.otherSplit.getViewState().state.path), 'd.md')
   await page.evaluate(async () => {
     window.sidebarLeaf = await window.cnoteApp.workspace.openFile('g.md', { region: 'right' })
   })
-  await page.waitForFunction(() => window.sidebarLeaf.getView()?.cm?.state.doc.toString().includes('Body g'))
+  await page.waitForFunction(() => window.sidebarLeaf.view?.cm?.state.doc.toString().includes('Body g'))
   await page.locator('.file-tree__row[data-path="a.md"]').click()
-  await page.waitForFunction(() => window.sidebarLeaf.getView()?.cm?.state.doc.toString().includes('Body a'))
+  await page.waitForFunction(() => window.sidebarLeaf.view?.cm?.state.doc.toString().includes('Body a'))
   assert.equal(await page.evaluate(() => window.reusedSplit.getViewState().state.path), 'f.md')
   assert.deepEqual(errors, [])
   console.log('PASS: visible splits/sidebars reuse clean CM6, reset undo, and retain pinned/unsaved tabs')

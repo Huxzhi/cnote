@@ -114,10 +114,6 @@ export class WorkspaceLeaf {
     this.workspace.setLeafTitle(this.id, title)
   }
 
-  getView(): View | null {
-    return this.workspace.getViewOfLeaf(this.id)
-  }
-
   setActive(): void {
     this.workspace.setActiveLeaf(this.id)
   }
@@ -168,14 +164,6 @@ export class WorkspaceLeaf {
     return this.workspace.setLeafPreview(this.id, preview)
   }
 
-  getEphemeralState(): unknown {
-    return this.workspace.getLeafEphemeralState(this.id)
-  }
-
-  setEphemeralState(state: unknown): void {
-    this.workspace.setLeafEphemeralState(this.id, state)
-  }
-
   isPinned(): boolean {
     return this.workspace.getLeafById(this.id)?.pinned ?? false
   }
@@ -184,24 +172,12 @@ export class WorkspaceLeaf {
     this.workspace.setLeafPinned(this.id, pinned)
   }
 
-  getGroup(): string | null {
-    return this.workspace.getLeafById(this.id)?.group ?? null
-  }
-
-  setGroup(group: string | null): void {
-    this.workspace.setLeafGroup(this.id, group)
-  }
-
   openFile(path: string): Promise<void> {
     return this.workspace.openFile(path, this).then(() => undefined)
   }
-
-  detach(): void {
-    this.workspace.closeLeaf(this.id)
-  }
 }
 
-export function filePathOfViewState(viewState: ViewState): string | null {
+function filePathOfViewState(viewState: ViewState): string | null {
   const state = viewState.state
   if (!state || typeof state !== 'object') return null
   const path = (state as { path?: unknown }).path

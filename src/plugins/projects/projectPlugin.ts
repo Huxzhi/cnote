@@ -78,12 +78,12 @@ export class ProjectPlugin extends Plugin {
       id: 'projects',
       title: '项目',
       icon: Briefcase,
-      onClick: () => this.app.openViewTab('projects', '项目'),
+      onClick: () => this.app.workspace.openView('projects', '项目'),
     })
     this.addCommand({
       id: 'open',
       name: '打开项目',
-      callback: () => this.app.openViewTab('projects', '项目'),
+      callback: () => { this.app.workspace.openView('projects', '项目') },
     })
     this.addSettingTab(new ProjectSettingTab(this.app, this))
   }

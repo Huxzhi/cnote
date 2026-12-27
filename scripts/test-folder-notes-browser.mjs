@@ -20,7 +20,7 @@ try {
   })
   const alpha = page.locator('.file-tree__row[data-path="Alpha"]')
   await alpha.locator('.file-tree__name').click()
-  await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf?.getView()?.file === 'Alpha/Alpha.md')
+  await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf?.view?.file === 'Alpha/Alpha.md')
   await alpha.locator('.file-tree__folder-icon').click()
   await page.locator('.file-tree__row[data-path="Alpha/Alpha.md"]').waitFor({ state: 'visible' })
   await alpha.click({ button: 'right' })
@@ -29,10 +29,10 @@ try {
   assert.ok((await page.evaluate(() => window.cnoteApp.vault.read('Alpha/Alpha.md'))).endsWith('# Existing body'))
   await page.locator('.file-tree__row[data-path="Beta"]').click({ button: 'right' })
   await page.getByText('设为项目文件夹', { exact: true }).click()
-  await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf?.getView()?.file === 'Beta/Beta.md')
+  await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf?.view?.file === 'Beta/Beta.md')
   assert.match(await page.evaluate(() => window.cnoteApp.vault.read('Beta/Beta.md')), /type: project\nstatus: active/)
   await page.evaluate(async () => {
-    window.betaView = window.cnoteApp.workspace.activeLeaf.getView()
+    window.betaView = window.cnoteApp.workspace.activeLeaf.view
     await window.cnoteApp.pluginManager.disable('folder-notes')
   })
   await alpha.locator('.file-tree__name').click()

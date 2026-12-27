@@ -434,7 +434,7 @@ export class CalendarPlugin extends Plugin {
       id: 'calendar',
       title: '日历',
       icon: CalendarDays,
-      onClick: () => this.app.openViewTab('calendar', '日历'),
+      onClick: () => this.app.workspace.openView('calendar', '日历'),
     })
     this.register(() => {
       if (this.refreshTimer !== null) window.clearTimeout(this.refreshTimer)

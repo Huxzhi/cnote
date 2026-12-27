@@ -23,7 +23,7 @@ try {
   assert.equal(await page.evaluate(()=>Boolean(window.cnoteApp.getPluginApi('tasks'))),false)
 
   const result=await page.evaluate(async()=>{
-    const app=window.cnoteApp,view=app.workspace.activeLeaf.getView(),leaf=app.workspace.activeLeaf;
+    const app=window.cnoteApp,view=app.workspace.activeLeaf.view,leaf=app.workspace.activeLeaf;
     const original=await app.vault.read('Tasks.md');
     await app.pluginManager.enable('tasks');
     view.cm.dispatch({changes:{from:0,to:view.cm.state.doc.length,insert:'LOCAL UNSAVED DRAFT'}});

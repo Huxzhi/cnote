@@ -14,7 +14,6 @@ export interface LeafNode {
   type: 'leaf'
   view: ViewState
   pinned?: boolean
-  group?: string
 }
 
 export interface TabsNode {
@@ -267,7 +266,7 @@ export function updateLeaf(
 export function updateLeafMeta(
   root: PaneNode,
   leafId: string,
-  patch: Pick<LeafNode, 'pinned' | 'group'>,
+  patch: Pick<LeafNode, 'pinned'>,
 ): PaneNode {
   if (root.type === 'tabs') {
     return {
@@ -339,19 +338,11 @@ export function createPlaceholderTabs(): TabsNode {
   return createTabs([placeholderLeaf('Untitled')])
 }
 
-function buildDefaultRegion(titles: string[], width: number): RegionState {
-  return {
-    root: createTabs(titles.map(placeholderLeaf)),
-    width,
-    collapsed: false,
-  }
-}
-
 function buildDefaultWorkspace(): StoredWorkspace {
   return {
-    left: buildDefaultRegion(['Files', 'Search'], 300),
-    right: buildDefaultRegion(['Outline', 'Backlinks'], 300),
-    main: buildDefaultRegion(['Untitled'], 0),
+    left: { root: createPlaceholderTabs(), width: 300, collapsed: false },
+    right: { root: createPlaceholderTabs(), width: 300, collapsed: false },
+    main: { root: createPlaceholderTabs(), width: 0, collapsed: false },
     ribbon: { hiddenItems: {} },
     mtime: 0,
   }
@@ -373,8 +364,7 @@ function isLeafNode(value: unknown): value is LeafNode {
   return (
     typeof view.type === 'string' &&
     typeof view.title === 'string' &&
-    (candidate.pinned === undefined || typeof candidate.pinned === 'boolean') &&
-    (candidate.group === undefined || typeof candidate.group === 'string')
+    (candidate.pinned === undefined || typeof candidate.pinned === 'boolean')
   )
 }
 

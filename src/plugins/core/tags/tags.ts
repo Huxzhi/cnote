@@ -79,14 +79,10 @@ export class TagsPlugin extends Plugin {
       { order: 100, scope: 'both' },
     )
     this.registerView('tags', (leaf) => new TagsView(leaf), Tags)
-
-    const workspace = this.app.workspace
-    if (!workspace.listLeaves().some((leaf) => leaf.view.type === 'tags')) {
-      workspace.createLeaf(
-        { type: 'tags', title: '标签', state: null },
-        { region: 'right' },
-      )
-    }
+    this.app.workspace.ensureSidebarLeaf('right', {
+      type: 'tags',
+      title: '标签',
+    })
   }
 }
 

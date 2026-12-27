@@ -42,12 +42,12 @@ import {
 } from './vault/config.ts'
 import { Vault } from './vault/vault.ts'
 import { mountWorkspace } from './workspace/layout.ts'
-import { createWorkspace, Workspace } from './workspace/workspace.ts'
+import { Workspace } from './workspace/workspace.ts'
 
 export type AppEvents = {
   'editor-highlight-change': () => void
   'plugin-api-change': (id: string, available: boolean) => void
-  'vault-switch-request': (kind: 'local' | 'opfs') => void
+  'vault-switch-request': () => void
 }
 
 export interface AppStartOptions {
@@ -161,7 +161,7 @@ export class App extends Events<AppEvents> {
     )
 
     container.replaceChildren()
-    const workspace = createWorkspace(config)
+    const workspace = new Workspace(config)
     workspace.setStatusBar('left', 'cnote workspace')
     this.attachWorkspace(workspace, config)
     const manager = this.createPluginManager(config, container)
@@ -230,12 +230,8 @@ export class App extends Events<AppEvents> {
     return (this.pluginApis.get(id) as T | undefined) ?? null
   }
 
-  registerFileViewType(extension: string, viewType: string): () => void {
-    return this.workspace.registerFileViewType(extension, viewType)
-  }
-
-  requestVaultSwitch(kind: 'local' | 'opfs'): void {
-    this.trigger('vault-switch-request', kind)
+  requestVaultSwitch(): void {
+    this.trigger('vault-switch-request')
   }
 
   isBackgroundFileScanningEnabled(): boolean {
@@ -417,18 +413,6 @@ export class App extends Events<AppEvents> {
     await this.appearance.selectBackgroundImage(path)
   }
 
-  /** 单例视图 tab 的去重打开（设置页等） */
-  openViewTab(type: string, title: string): void {
-    const existing = this.workspace
-      .listLeaves()
-      .find((leaf) => leaf.view.type === type)
-    if (existing) {
-      this.workspace.setActiveLeaf(existing.id)
-      return
-    }
-    this.workspace.createLeaf({ type, title, state: null })
-  }
-
   private attachWorkspace(
     workspace: Workspace,
     pluginData: PluginDataStore | null,
@@ -486,7 +470,7 @@ export class App extends Events<AppEvents> {
       checkCallback: (checking) => {
         const leaf = workspace.activeLeaf
         if (!leaf) return false
-        if (!checking) leaf.detach()
+        if (!checking) leaf.close()
         return true
       },
     })

@@ -41,7 +41,7 @@ async function replaceApp(vault: VaultAdapter, kind: VaultOpenKind): Promise<voi
   const app = new App(appRoot, vault)
   activeApp = app
   exposeApp(app)
-  app.on('vault-switch-request', (kind) => void requestVaultSwitch(kind))
+  app.on('vault-switch-request', () => void requestVaultSwitch())
   try {
     registerBundledPlugins(app)
     await app.start({ condition: kind })
@@ -61,7 +61,7 @@ function queueApp(vault: VaultAdapter, kind: VaultOpenKind): Promise<void> {
   return appTransition
 }
 
-async function requestVaultSwitch(_kind: 'local' | 'opfs'): Promise<void> {
+async function requestVaultSwitch(): Promise<void> {
   try { await activeApp?.close() } catch (error) {
     new Notice(error instanceof Error ? error.message : String(error))
     return

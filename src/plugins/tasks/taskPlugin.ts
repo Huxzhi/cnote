@@ -57,12 +57,12 @@ export class TaskPlugin extends Plugin {
       id: 'tasks',
       title: '任务汇总',
       icon: ListTodo,
-      onClick: () => this.app.openViewTab('tasks', '任务汇总'),
+      onClick: () => this.app.workspace.openView('tasks', '任务汇总'),
     })
     this.addCommand({
       id: 'open',
       name: '打开任务汇总',
-      callback: () => this.app.openViewTab('tasks', '任务汇总'),
+      callback: () => { this.app.workspace.openView('tasks', '任务汇总') },
     })
   }
 

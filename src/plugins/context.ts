@@ -59,7 +59,7 @@ export function createPluginContext(plugin: Plugin) {
       allow('ui.views'); const type = `${manifest.id}:${id}`
       app.workspace.registerView(type, factory); plugin.register(() => app.workspace.unregisterView(type))
       return type
-    }, open: (id: string, title: string) => { allow('ui.views'); app.openViewTab(`${manifest.id}:${id}`, title) } },
+    }, open: (id: string, title: string) => { allow('ui.views'); app.workspace.openView(`${manifest.id}:${id}`, title) } },
     editor: { register: (id: string, factory: MarkdownEditorExtensionFactory) => {
       allow('editor.extension')
       const api = app.getPluginApi<MarkdownEditorApi>('markdown-editor')
