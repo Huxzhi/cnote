@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TestOpfsVault } from './support/opfs.ts';
 import { VaultConfigStore } from '../src/vault/config.ts';
-import { readVaultSettings } from '../src/settings/vaultSettings.ts';
+import { DEFAULT_VAULT_SETTINGS, readVaultSettings } from '../src/settings/vaultSettings.ts';
 
 test('flush drains edits made during an in-flight write before resolving', async () => {
   const vault = new TestOpfsVault();
@@ -79,8 +79,8 @@ test('initialize preserves and loads cross-device Vault settings', async () => {
   await store.initialize();
 
   assert.deepEqual(readVaultSettings(store), {
+    ...DEFAULT_VAULT_SETTINGS,
     fileExcludePatterns: ['node_modules', 'dist', '*.tmp'],
-    metadataCachePath: '.cnote/metadataCache',
   });
   assert.deepEqual(JSON.parse(await vault.read('.cnote/settings.json')), {
     fileExcludePatterns: ['node_modules', 'dist', '*.tmp'],

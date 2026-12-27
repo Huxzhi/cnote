@@ -228,7 +228,7 @@ test('MetadataCache exports its runtime Maps through Vault files', async () => {
     entry.collection === 'path' && entry.key === 'A.md'))
 
   await vault.write('A.md', '# Changed')
-  await metadata.whenIdle()
+  await metadata.whenSettled()
   const second = await metadata.save()
   assert.equal(second.generation, 2)
   assert.ok(metadata.getRevision('A.md'))
@@ -251,7 +251,7 @@ test('MetadataCache exports its runtime Maps through Vault files', async () => {
 
   const firstDeltaContent = JSON.stringify(delta)
   await vault.write('A.md', '# Changed again')
-  await metadata.whenIdle()
+  await metadata.whenSettled()
   await metadata.save()
   const overwrittenHead = JSON.parse(await vault.read(
     '.cnote/metadataCache/HEAD.json',
@@ -266,7 +266,7 @@ test('MetadataCache exports its runtime Maps through Vault files', async () => {
   // A checkpoint contains the complete Maps and starts a new runtime Delta id.
   for (let index = 0; index < 20; index++)
     await vault.write(`Generated-${index}.md`, `# ${index}`)
-  await metadata.whenIdle()
+  await metadata.whenSettled()
   await metadata.save()
   const checkpointHead = JSON.parse(await vault.read(
     '.cnote/metadataCache/HEAD.json',
@@ -274,7 +274,7 @@ test('MetadataCache exports its runtime Maps through Vault files', async () => {
   assert.equal(checkpointHead.deltas.length, 0)
 
   await vault.write('A.md', '# After checkpoint')
-  await metadata.whenIdle()
+  await metadata.whenSettled()
   await metadata.save()
   const rotatedHead = JSON.parse(await vault.read(
     '.cnote/metadataCache/HEAD.json',
@@ -327,7 +327,7 @@ test('MetadataCache debounces runtime changes into automatic archive exports', a
 
   await vault.write('A.md', '# Changed once')
   await vault.write('A.md', '# Changed twice')
-  await metadata.whenIdle()
+  await metadata.whenSettled()
   await waitFor(async () => {
     const head = JSON.parse(
       await vault.read('.cnote/metadataCache/HEAD.json'),
@@ -352,7 +352,7 @@ test('a new MetadataCache lifetime appends a new runtime Delta UUID', async () =
   await first.rebuild()
   await first.save()
   await firstVault.write('A.md', '# First runtime')
-  await first.whenIdle()
+  await first.whenSettled()
   await first.save()
   const firstHead = JSON.parse(await firstVault.read(
     '.cnote/metadataCache/HEAD.json',
@@ -365,7 +365,7 @@ test('a new MetadataCache lifetime appends a new runtime Delta UUID', async () =
   await secondVault.initialize()
   const second = await MetadataCache.create(secondVault)
   await secondVault.write('A.md', '# Second runtime')
-  await second.whenIdle()
+  await second.whenSettled()
   await second.save()
   const secondHead = JSON.parse(await secondVault.read(
     '.cnote/metadataCache/HEAD.json',

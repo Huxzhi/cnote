@@ -32,6 +32,11 @@ class FakeDocument {
   }
 }
 
+const isMac =
+  typeof navigator !== 'undefined' &&
+  /Mac|iPhone|iPad|iPod/i.test(navigator.platform)
+const modPress = isMac ? { metaKey: true } : { ctrlKey: true }
+
 test('CommandManager executes registered hotkeys and unregisters commands', () => {
   const target = new FakeDocument()
   const commands = new CommandManager(target)
@@ -43,11 +48,11 @@ test('CommandManager executes registered hotkeys and unregisters commands', () =
     callback: () => { calls++ },
   })
 
-  const ignored = target.keydown({ key: 'p', ctrlKey: true })
+  const ignored = target.keydown({ key: 'p', ...modPress })
   assert.equal(calls, 0)
   assert.equal(ignored.prevented, false)
 
-  const handled = target.keydown({ key: 'P', ctrlKey: true, shiftKey: true })
+  const handled = target.keydown({ key: 'P', ...modPress, shiftKey: true })
   assert.equal(calls, 1)
   assert.equal(handled.prevented, true)
   assert.equal(handled.stopped, true)
@@ -98,9 +103,16 @@ test('command palette filters names and ids with stable relevance', () => {
 
 test('hotkey matching requires exact modifiers', () => {
   const event = {
-    key: 'w', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false,
+    key: 'w',
+    ctrlKey: !isMac,
+    metaKey: isMac,
+    altKey: false,
+    shiftKey: false,
   }
   assert.equal(matchesHotkey(event, { modifiers: ['Mod'], key: 'W' }), true)
   assert.equal(matchesHotkey({ ...event, altKey: true }, { modifiers: ['Mod'], key: 'W' }), false)
-  assert.equal(formatHotkey({ modifiers: ['Mod', 'Shift'], key: 'p' }), 'Ctrl+Shift+P')
+  assert.equal(
+    formatHotkey({ modifiers: ['Mod', 'Shift'], key: 'p' }),
+    isMac ? '⌘⇧P' : 'Ctrl+Shift+P',
+  )
 })

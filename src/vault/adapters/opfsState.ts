@@ -288,36 +288,6 @@ export async function recordPendingArchiveChange(
   }
 }
 
-export async function acknowledgePendingArchiveChanges(
-  vaultKey: string,
-  published: readonly Pick<PendingArchiveChange, 'root' | 'localRevision'>[],
-): Promise<void> {
-  if (published.length === 0) return
-  const memory = archiveChangeMemory(vaultKey)
-  for (const record of published) {
-    if (memory.get(record.root)?.localRevision === record.localRevision)
-      memory.delete(record.root)
-  }
-  if (!hasIndexedDb()) return
-  await usingIndexedDatabase(DATABASE, async (database) => {
-    const transaction = database.transaction(
-      'pending-archive-changes',
-      'readwrite',
-    )
-    const store = transaction.objectStore('pending-archive-changes')
-    for (const record of published) {
-      const request = store.get([vaultKey, record.root])
-      request.onsuccess = () => {
-        if (
-          isPendingArchiveChange(request.result) &&
-          request.result.localRevision === record.localRevision
-        ) store.delete([vaultKey, record.root])
-      }
-    }
-    await transactionComplete(transaction)
-  }).catch(() => {})
-}
-
 export async function readRemoteFileCatalog(
   vaultKey: string,
 ): Promise<RemoteFileCatalog | null> {

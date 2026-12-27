@@ -430,16 +430,6 @@ export async function openVaultViaPicker(): Promise<VaultAdapter> {
   return new FsAccessVault(handle, stored.id)
 }
 
-export async function getStoredVaultInfo(): Promise<{
-  name: string
-  permission: PermissionState
-} | null> {
-  const stored = await storedVault()
-  if (!stored) return null
-  const permission = await stored.handle.queryPermission({ mode: 'readwrite' })
-  return { name: stored.handle.name, permission }
-}
-
 export async function listStoredVaults(): Promise<StoredVaultInfo[]> {
   const values = await storedVaults()
   return Promise.all(

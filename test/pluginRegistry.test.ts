@@ -50,7 +50,8 @@ test('all bundled plugin entry points self-register and preserve existing loadin
     'markdown-editor', 'recall', 'bases', 'canvas', 'backlinks', 'file-explorer',
     'image-viewer', 'pdf-viewer', 'search', 'excalidraw', 'templates', 'daily-notes', 'sync',
   ])
-  assert.equal(opfs.plugins.length, 6)
-  assert.ok(opfs.plugins.some(plugin => plugin.manifest.id === 'tags'))
+  assert.deepEqual(opfs.plugins.map(plugin => plugin.manifest.id), [
+    'recent-files', 'calendar', 'tasks', 'projects', 'folder-notes', 'global-graph', 'tags',
+  ])
   assert.equal(registry.forCondition('local').corePlugins.some(plugin => plugin.manifest.id === 'sync'), false)
 })

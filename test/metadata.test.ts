@@ -349,7 +349,7 @@ test('metadata cache parses markdown through the independent parser', async () =
     null,
   );
   await vault.write('node_modules/pkg/new.md', '# new dependency');
-  await app.metadataCache.whenIdle();
+  await app.metadataCache.whenSettled();
   assert.equal(app.metadataCache.get('node_modules/pkg/new.md'), null);
 });
 
@@ -400,7 +400,7 @@ test('metadata cache derives a content-addressed list property index', async () 
   );
 
   await vault.write('A.md', '- [ ] 跟进 [area:: 学生管理]');
-  await app.metadataCache.whenIdle();
+  await app.metadataCache.whenSettled();
   assert.deepEqual(
     app.metadataCache.getPropertyPaths('area', '中日班级管理'),
     ['C.md'],
@@ -540,12 +540,12 @@ test('metadata cache updates after vault modify and delete events', async () => 
 
   assert.equal(app.metadataCache.get('A.md')?.aliases.length, 0);
   await vault.write('A.md', '---\naliases: [A1]\n---\n[[B]]');
-  await app.metadataCache.whenIdle();
+  await app.metadataCache.whenSettled();
   assert.deepEqual(app.metadataCache.get('A.md')?.aliases, ['A1']);
   assert.equal(app.metadataCache.get('A.md')?.links[0].target, 'B.md');
 
   await vault.remove('A.md');
-  await app.metadataCache.whenIdle();
+  await app.metadataCache.whenSettled();
   assert.equal(app.metadataCache.get('A.md'), null);
   assert.equal(app.metadataCache.getFile('A.md'), null);
 });
@@ -635,7 +635,7 @@ test('metadata cache reuses content metadata after a file rename', async () => {
   const metadata = app.metadataCache.get('Before.md');
 
   await vault.rename('Before.md', 'After.md');
-  await app.metadataCache.whenIdle();
+  await app.metadataCache.whenSettled();
 
   assert.equal(app.metadataCache.get('Before.md'), null);
   assert.equal(app.metadataCache.get('After.md')?.links, metadata?.links);
@@ -665,11 +665,11 @@ test('metadata cache builds and incrementally updates backlinks', async () => {
   assert.deepEqual([...app.metadataCache.getUnresolvedLinks('Missing')], ['A.md']);
 
   await vault.write('A.md', '[[Missing]]');
-  await app.metadataCache.whenIdle();
+  await app.metadataCache.whenSettled();
   assert.equal(app.metadataCache.getBacklinksForFile('B.md').sources.size, 0);
 
   await vault.write('Missing.md', '# now resolved');
-  await app.metadataCache.whenIdle();
+  await app.metadataCache.whenSettled();
   assert.equal(
     app.metadataCache.getResolvedLinks('A.md').get('Missing.md'),
     1,
@@ -677,6 +677,6 @@ test('metadata cache builds and incrementally updates backlinks', async () => {
   assert.equal(app.metadataCache.getUnresolvedLinks('Missing').size, 0);
 
   await vault.remove('Missing.md');
-  await app.metadataCache.whenIdle();
+  await app.metadataCache.whenSettled();
   assert.deepEqual([...app.metadataCache.getUnresolvedLinks('Missing')], ['A.md']);
 });

@@ -365,15 +365,6 @@ export function createEmbedPreviewPlugin(ctx: EmbedPreviewContext) {
   })
 }
 
-// Kept for callers that only need the extension shape. The editor uses the
-// factory above so embeds resolve through the active metadata cache.
-export const embedPreviewPlugin = createEmbedPreviewPlugin({
-  getVault: () => null,
-  resolveLink: () => ({ kind: 'missing' }),
-})
-
-export function clearEmbedUrlCache(): void {}
-
 function buildEmbedDecorations(
   state: EditorView['state'],
   ctx: EmbedPreviewContext,

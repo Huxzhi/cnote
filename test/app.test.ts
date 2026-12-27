@@ -291,7 +291,8 @@ test('WorkspaceLeaf.openFile and Workspace.openFile use the same navigation flow
 
 test('renaming open files updates their leaves in place; deleting closes them', async () => {
   const vault = new TestOpfsVault({ 'a.md': 'A', 'b.md': 'B', 'dir/note.md': 'N' });
-  const { ws } = await makeApp(vault);
+  const { ws, app } = await makeApp(vault);
+  await app.metadataCache.whenReady();
   ws.openFile('a.md');
   const aLeaf = ws.listLeaves().find((leaf) => leaf.view.state?.path === 'a.md');
   await vault.rename('a.md', 'c.md');
@@ -305,4 +306,5 @@ test('renaming open files updates their leaves in place; deleting closes them', 
   ws.openFile('b.md');
   await vault.remove('b.md');
   assert.ok(!ws.listLeaves().some((leaf) => leaf.view.state?.path === 'b.md'));
+  await app.close();
 });

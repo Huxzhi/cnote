@@ -132,10 +132,6 @@ export abstract class FileView extends ItemView {
     return this.viewState.embedded
   }
 
-  isEditable(): this is EditableFileView {
-    return false
-  }
-
   override getCachePolicy(): 'keep-alive' {
     return 'keep-alive'
   }
@@ -364,10 +360,6 @@ export abstract class EditableFileView extends FileView {
   /** Automatic navigation must not replace pending writes or conflicted edits. */
   canReplaceContent(): boolean {
     return this.savingOperations === 0 && !this.isDirty() && this.getIdleSaveStatus() === 'clean'
-  }
-
-  override isEditable(): this is EditableFileView {
-    return true
   }
 
   protected override normalizeMode(mode: unknown): FileViewMode {

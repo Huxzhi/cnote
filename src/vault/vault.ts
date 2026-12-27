@@ -218,10 +218,6 @@ export class Vault extends Events<VaultEvents> {
     return this.adapter.watchFile(path)
   }
 
-  getRoot(): VaultRootNode {
-    return this.root
-  }
-
   getEntry(path: string): VaultNode | null {
     return this.fileMap.get(path) ?? null
   }

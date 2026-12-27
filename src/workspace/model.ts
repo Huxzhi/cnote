@@ -460,14 +460,6 @@ export function loadState(storage: StorageLike): RootState {
   }
 }
 
-export function saveState(storage: StorageLike, state: RootState): void {
-  try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(state))
-  } catch {
-    // 浏览器隐私模式或配额不足时保留内存状态。
-  }
-}
-
 export function getActiveWorkspace(root: RootState): StoredWorkspace {
   return root.workspaces[root.active]
 }

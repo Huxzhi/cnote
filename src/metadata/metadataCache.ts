@@ -302,10 +302,6 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
     await this.persistCache()
   }
 
-  whenIdle(): Promise<void> {
-    return this.updateQueue
-  }
-
   /** Only waits for first initialization; App owns starting the scan. */
   whenReady(): Promise<void> {
     if (this.disposed) return Promise.reject(new Error('MetadataCache 已关闭'))

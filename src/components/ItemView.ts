@@ -18,8 +18,4 @@ export abstract class ItemView extends View {
   override getDisplayText(): string {
     return this.leaf.getTitle()
   }
-
-  getIcon(): string | null {
-    return null
-  }
 }

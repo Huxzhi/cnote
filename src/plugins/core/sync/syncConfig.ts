@@ -31,10 +31,6 @@ export type SyncConfig =
   | WebDavSyncConfig
   | GitHubSyncConfig
 
-export const DEFAULT_SYNC_CONFIG: Readonly<DisabledSyncConfig> = {
-  provider: 'none',
-}
-
 export function emptySyncConfig(provider: SyncProvider): SyncConfig {
   if (provider === 'webdav') {
     return {

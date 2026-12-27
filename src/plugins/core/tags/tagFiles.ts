@@ -39,9 +39,6 @@ export function collectExplicitFileTags(file: TaggableFile): string[] {
   return [...new Set(tags)].sort((left, right) => left.localeCompare(right))
 }
 
-/** @deprecated Prefer the explicit file.etags name in new consumers. */
-export const collectFileTags = collectExplicitFileTags
-
 export function normalizeTag(value: string): string {
   return value.trim().replace(/^#+/, '').replace(/^\/+|\/+$/g, '')
 }

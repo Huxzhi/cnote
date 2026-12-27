@@ -133,22 +133,6 @@ export function inspectArchiveHead(
   }
 }
 
-export async function inspectArchiveBase(
-  serializedHead: string,
-  config: IncrementalArchiveConfig = {},
-): Promise<ArchiveBaseState> {
-  const head = parseHead(
-    parseJson(serializedHead, 'HEAD'),
-    config.formatVersion ?? 3,
-  )
-  return {
-    headHash: await hashText(serializedHead),
-    tipHash: head.tipHash,
-    checkpointHash: head.checkpointHash,
-    generation: head.generation,
-  }
-}
-
 export async function loadArchiveDocuments(
   input: ArchiveDocumentInput,
   config: IncrementalArchiveConfig = {},
@@ -167,27 +151,10 @@ export async function loadArchiveDocuments(
   return { head, headHash, entries }
 }
 
-export function prepareArchiveExport(
-  capture: ArchiveCapture,
-  input: ArchiveDocumentInput | null,
-  config: IncrementalArchiveConfig = {},
-): Promise<ArchiveDocumentOutput> {
-  return prepareArchive(capture, input, config, false)
-}
-
-export function prepareArchiveCheckpoint(
-  capture: ArchiveCapture,
-  input: ArchiveDocumentInput | null,
-  config: IncrementalArchiveConfig = {},
-): Promise<ArchiveDocumentOutput> {
-  return prepareArchive(capture, input, config, true)
-}
-
-async function prepareArchive(
+export async function prepareArchiveExport(
   rawCapture: ArchiveCapture,
   input: ArchiveDocumentInput | null,
-  config: IncrementalArchiveConfig,
-  forceCheckpoint: boolean,
+  config: IncrementalArchiveConfig = {},
 ): Promise<ArchiveDocumentOutput> {
     const version = config.formatVersion ?? 3
     const maxDeltas = config.maxDeltas ?? 64
@@ -232,7 +199,7 @@ async function prepareArchive(
       newestLocalRevision > capture.lastExportedRevision
 
     if (
-      previous && !forceCheckpoint &&
+      previous &&
       (changes.length === 0 || (sameRuntimeDelta && !hasNewRuntimeChanges))
     ) {
       const snapshot = {
@@ -254,7 +221,7 @@ async function prepareArchive(
     }
 
     const generation = (previous?.head.generation ?? 0) + 1
-    const shouldCheckpoint = forceCheckpoint || !previous ||
+    const shouldCheckpoint = !previous ||
       previous.head.deltas.length >= maxDeltas ||
       previous.head.deltas.some((delta, index) =>
         delta.id === capture.deltaId && index !== previous.head.deltas.length - 1

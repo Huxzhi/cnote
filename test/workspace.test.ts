@@ -26,7 +26,6 @@ import {
   removeWorkspaceState,
   reorderTab,
   resizeSplit,
-  saveState,
   SIDEBAR_COLLAPSE_THRESHOLD,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
@@ -266,13 +265,13 @@ test('loadState falls back to defaults on empty / invalid JSON / invalid shape',
   assert.equal(loadState(wrongShape).active, DEFAULT_WORKSPACE_NAME)
 })
 
-test('saveState/loadState round-trips a valid state', () => {
+test('loadState restores persisted workspace state', () => {
   const storage = new MemoryStorage()
   const modified = activateWorkspaceState(
     addWorkspaceState(buildDefaultRootState(), 'work'),
     DEFAULT_WORKSPACE_NAME,
   )
-  saveState(storage, modified)
+  storage.setItem(STORAGE_KEY, JSON.stringify(modified))
   assert.deepEqual(loadState(storage), modified)
 })
 
