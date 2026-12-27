@@ -76,9 +76,9 @@ export class MarkdownEditorPlugin extends Plugin {
   private getDefaults(): MarkdownRelatedOptions {
     return {
       showBacklinksAtBottom:
-        this.app.isDefaultBacklinksAtBottomEnabled(),
+        this.app.deviceSettings.showBacklinksAtBottom,
       showSameTagFilesAtBottom:
-        this.app.isDefaultSameTagFilesAtBottomEnabled(),
+        this.app.deviceSettings.showSameTagFilesAtBottom,
     }
   }
 

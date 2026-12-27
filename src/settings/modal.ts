@@ -1,5 +1,5 @@
-import type { WikiLinkPathFormat } from '../metadata/wikiLinkPath.ts'
-import { formatHotkey, type CommandManager } from '../commands.ts'
+import type { App } from '../App.ts'
+import { formatHotkey } from '../commands.ts'
 import { Modal } from '../components/Modal.ts'
 import type { PluginManager } from '../plugins/plugins.ts'
 import {
@@ -22,8 +22,8 @@ import {
   THEME_SIZE_CONTROLS,
 } from '../themeExtension.ts'
 import type { StorageLike } from '../workspace/model.ts'
-import { Setting, SettingNotice, type PathSuggestionSource } from './controls.ts'
-import type { SettingsRegistry, SettingTab } from './registry.ts'
+import { Setting, SettingNotice } from './controls.ts'
+import type { SettingTab } from './registry.ts'
 import {
   DEFAULT_FILE_EXCLUDE_PATTERNS,
   parseFileExcludePatterns,
@@ -32,57 +32,14 @@ import {
 type CoreSection = 'appearance' | 'editor' | 'files' | 'hotkeys' | 'plugins'
 type SectionId = CoreSection | `plugin:${string}`
 
-export interface FileSettingsController {
-  getLinkPathFormat(): WikiLinkPathFormat
-  setLinkPathFormat(format: WikiLinkPathFormat): void
-  isUpdateLinksOnRenameEnabled(): boolean
-  setUpdateLinksOnRename(enabled: boolean): void
-  exportCache(): Promise<void>
-  isBackgroundFileScanningEnabled(): boolean
-  setBackgroundFileScanning(enabled: boolean): void
-  getFileExcludePatterns(): readonly string[]
-  setFileExcludePatterns(patterns: readonly string[]): void
-  getMetadataCachePath(): string
-  setMetadataCachePath(path: string): string
-}
-
-export interface AppearanceSettingsController {
-  getBackgroundImages(): readonly { name: string; path: string }[]
-  getBackgroundImageUrl(): string | null
-  importBackgroundImage(file: File): Promise<void>
-  selectBackgroundImage(path: string | null): Promise<void>
-}
-
-export interface EditorSettingsController {
-  getParagraphIndentSize(): 0 | 2 | 4
-  setParagraphIndentSize(size: 0 | 2 | 4): void
-  isPasteLinkTitleEnabled(): boolean
-  setPasteLinkTitle(enabled: boolean): void
-  isChineseBracketConversionEnabled(): boolean
-  setChineseBracketConversion(enabled: boolean): void
-  isTextHighlightEnabled(): boolean
-  setTextHighlight(enabled: boolean): void
-  getFolderSuggestionSource(): PathSuggestionSource
-  getDateIgnoredFolders(): readonly string[]
-  setDateIgnoredFolders(folders: readonly string[]): void
-  isDefaultBacklinksAtBottomEnabled(): boolean
-  setDefaultBacklinksAtBottom(enabled: boolean): void
-  isDefaultSameTagFilesAtBottomEnabled(): boolean
-  setDefaultSameTagFilesAtBottom(enabled: boolean): void
-}
-
 const openSettingsModals = new WeakMap<HTMLElement, SettingsModal>()
 const MAX_BACKGROUND_IMAGE_SIZE = 12 * 1024 * 1024
 
 /** Obsidian 风格设置窗口：左侧分类，右侧由 SettingTab 渲染。 */
 export class SettingsModal extends Modal {
+  private readonly app: App
   private readonly manager: PluginManager
   private readonly appearance: StorageLike
-  private readonly commands: CommandManager
-  private readonly registry: SettingsRegistry
-  private readonly appearanceSettings: AppearanceSettingsController
-  private readonly fileSettings: FileSettingsController
-  private readonly editorSettings: EditorSettingsController
   private readonly onClosed: () => void
   private readonly sidebarEl: HTMLElement
   private readonly contentEl_: HTMLElement
@@ -91,23 +48,15 @@ export class SettingsModal extends Modal {
 
   constructor(
     root: HTMLElement,
+    app: App,
     manager: PluginManager,
     appearance: StorageLike,
-    commands: CommandManager,
-    registry: SettingsRegistry,
-    appearanceSettings: AppearanceSettingsController,
-    fileSettings: FileSettingsController,
-    editorSettings: EditorSettingsController,
     onClosed: () => void,
   ) {
     super(root)
+    this.app = app
     this.manager = manager
     this.appearance = appearance
-    this.commands = commands
-    this.registry = registry
-    this.appearanceSettings = appearanceSettings
-    this.fileSettings = fileSettings
-    this.editorSettings = editorSettings
     this.onClosed = onClosed
     this.contentEl.classList.add('settings-modal')
     this.sidebarEl = document.createElement('nav')
@@ -116,7 +65,7 @@ export class SettingsModal extends Modal {
     this.contentEl_.className = 'settings-content'
     this.contentEl.append(this.sidebarEl, this.contentEl_)
     this.register(manager.on('change', () => this.refresh()))
-    this.register(registry.on('change', () => this.handleTabsChanged()))
+    this.register(app.settings.on('change', () => this.handleTabsChanged()))
     this.refresh()
   }
 
@@ -129,7 +78,7 @@ export class SettingsModal extends Modal {
   private handleTabsChanged(): void {
     if (this.activeSection.startsWith('plugin:')) {
       const id = this.activeSection.slice('plugin:'.length)
-      if (!this.registry.listSettingTabs().some((tab) => tab.id === id)) {
+      if (!this.app.settings.listSettingTabs().some((tab) => tab.id === id)) {
         this.activeSection = 'appearance'
       }
     }
@@ -150,7 +99,7 @@ export class SettingsModal extends Modal {
     this.addSidebarItem('hotkeys', '快捷键')
     this.addSidebarItem('plugins', '插件')
 
-    const tabs = this.registry.listSettingTabs()
+    const tabs = this.app.settings.listSettingTabs()
     if (tabs.length === 0) return
     this.addSidebarTitle('插件选项')
     for (const tab of tabs) this.addSidebarItem(`plugin:${tab.id}`, tab.name)
@@ -334,7 +283,7 @@ export class SettingsModal extends Modal {
       .setDesc('背景图片独立于主题扩展，可与任何主题组合。')
       .setHeading()
 
-    const savedBackgrounds = this.appearanceSettings.getBackgroundImages()
+    const savedBackgrounds = this.app.appearance?.getBackgroundImages() ?? []
     new Setting(this.contentEl_)
       .setName('已保存背景')
       .setDesc('图片保存在当前 Vault 的 .cnote/backgrounds 中。')
@@ -345,7 +294,7 @@ export class SettingsModal extends Modal {
         dropdown
           .setValue(appearance.backgroundImagePath ?? '')
           .onChange(async (path) => {
-            await this.appearanceSettings.selectBackgroundImage(path || null)
+            await this.app.appearance?.selectBackgroundImage(path || null)
             this.renderActiveSection()
           })
       })
@@ -361,7 +310,8 @@ export class SettingsModal extends Modal {
     const previewEl = document.createElement('div')
     previewEl.className = 'settings-background-preview'
     previewEl.setAttribute('aria-label', '背景图片预览')
-    const backgroundImageUrl = this.appearanceSettings.getBackgroundImageUrl()
+    const backgroundImageUrl =
+      this.app.appearance?.getBackgroundImageUrl() ?? null
     if (backgroundImageUrl) {
       previewEl.style.backgroundImage = `url("${backgroundImageUrl}")`
     } else {
@@ -387,7 +337,7 @@ export class SettingsModal extends Modal {
         .setDisabled(!appearance.backgroundImagePath)
         .setWarning()
         .onClick(async () => {
-          await this.appearanceSettings.selectBackgroundImage(null)
+          await this.app.appearance?.selectBackgroundImage(null)
           this.renderActiveSection()
         }),
     )
@@ -406,8 +356,9 @@ export class SettingsModal extends Modal {
         fileInput.value = ''
         return
       }
-      void this.appearanceSettings
-        .importBackgroundImage(file)
+      void (this.app.appearance
+        ? this.app.appearance.importBackgroundImage(file)
+        : Promise.reject(new Error('App 尚未加载 Vault 配置')))
         .then(() => {
           this.renderActiveSection()
         })
@@ -442,7 +393,7 @@ export class SettingsModal extends Modal {
     this.addHeading('快捷键', '查看命令及其当前的默认快捷键。')
     const commandList = document.createElement('div')
     commandList.className = 'settings-hotkeys'
-    const commands = [...this.commands.listCommands()].sort((a, b) =>
+    const commands = [...this.app.commands.listCommands()].sort((a, b) =>
       a.name.localeCompare(b.name, 'zh-CN'),
     )
     for (const command of commands) {
@@ -476,15 +427,19 @@ export class SettingsModal extends Modal {
       .setName('重命名时自动更新双链')
       .setDesc('默认开启。应用内重命名或移动文件、文件夹成功后，更新已索引 Markdown 中指向它们的双链。关闭后若检测到入链，会询问本次是否更新；没有入链则直接重命名。设置立即生效并保存在当前 Vault。')
       .addToggle(toggle => toggle
-        .setValue(this.fileSettings.isUpdateLinksOnRenameEnabled())
-        .onChange(enabled => this.fileSettings.setUpdateLinksOnRename(enabled)))
+        .setValue(this.app.config.updateLinksOnRename)
+        .onChange(enabled => { this.app.updateConfig({ updateLinksOnRename: enabled }) }))
     new Setting(this.contentEl_)
       .setName('更新双链的路径格式')
       .setDesc('重命名或移动时使用。短链默认开启：名称唯一时只使用文件名；有重名时使用从库根目录开始的完整路径。相对路径以链接所在笔记为起点。')
       .addDropdown(dropdown => dropdown.addOption('short', '短链（默认）').addOption('relative', '相对路径').addOption('absolute', '从库根目录开始的路径')
-        .setValue(this.fileSettings.getLinkPathFormat())
-        .onChange(value => this.fileSettings.setLinkPathFormat(value === 'relative' || value === 'absolute' ? value : 'short')))
-    let cachePathDraft = this.fileSettings.getMetadataCachePath()
+        .setValue(this.app.config.linkPathFormat)
+        .onChange(value => {
+          this.app.updateConfig({
+            linkPathFormat: value === 'relative' || value === 'absolute' ? value : 'short',
+          })
+        }))
+    let cachePathDraft = this.app.config.metadataCachePath
     let cachePathInput: HTMLInputElement | null = null
     new Setting(this.contentEl_)
       .setName('Metadata Cache 位置')
@@ -504,16 +459,16 @@ export class SettingsModal extends Modal {
         button
           .setButtonText('应用')
           .onClick(() => {
-            cachePathDraft = this.fileSettings.setMetadataCachePath(
-              cachePathDraft,
-            )
+            cachePathDraft = this.app.updateConfig({
+              metadataCachePath: cachePathDraft,
+            }).metadataCachePath
             if (cachePathInput) cachePathInput.value = cachePathDraft
           }),
       )
     new Setting(this.contentEl_)
       .setName('导出 Metadata Cache')
       .setDesc(
-        `将 path 与 metadata 数据增量导出到 ${this.fileSettings.getMetadataCachePath()}。`,
+        `将 path 与 metadata 数据增量导出到 ${this.app.config.metadataCachePath}。`,
       )
       .addButton((button) =>
         button
@@ -522,7 +477,7 @@ export class SettingsModal extends Modal {
           .onClick(async () => {
             button.setDisabled(true).setButtonText('正在导出…')
             try {
-              await this.fileSettings.exportCache()
+              await this.app.metadataCache.exportCache()
             } finally {
               button.setDisabled(false).setButtonText('导出到 .cnote')
             }
@@ -535,17 +490,17 @@ export class SettingsModal extends Modal {
       )
       .addToggle((toggle) =>
         toggle
-          .setValue(this.fileSettings.isBackgroundFileScanningEnabled())
-          .onChange((enabled) =>
-            this.fileSettings.setBackgroundFileScanning(enabled),
-          ),
+          .setValue(this.app.deviceSettings.backgroundFileScanning)
+          .onChange((enabled) => {
+            this.app.updateDeviceSettings({ backgroundFileScanning: enabled })
+          }),
       )
     new SettingNotice(this.contentEl_)
       .setTitle('设备设置')
       .setMessage(
         '后台扫描开关只保存在当前浏览器，不会写入 Vault 或同步到其他设备。',
       )
-    let excludeDraft = this.fileSettings.getFileExcludePatterns().join('\n')
+    let excludeDraft = this.app.config.fileExcludePatterns.join('\n')
     let excludeInput: HTMLTextAreaElement | null = null
     new Setting(this.contentEl_)
       .setName('文件排除规则')
@@ -569,7 +524,7 @@ export class SettingsModal extends Modal {
             const patterns = parseFileExcludePatterns(excludeDraft)
             excludeDraft = patterns.join('\n')
             if (excludeInput) excludeInput.value = excludeDraft
-            this.fileSettings.setFileExcludePatterns(patterns)
+            this.app.updateConfig({ fileExcludePatterns: patterns })
           }),
       )
       .addButton((button) =>
@@ -578,9 +533,9 @@ export class SettingsModal extends Modal {
           .onClick(() => {
             excludeDraft = DEFAULT_FILE_EXCLUDE_PATTERNS.join('\n')
             if (excludeInput) excludeInput.value = excludeDraft
-            this.fileSettings.setFileExcludePatterns(
-              DEFAULT_FILE_EXCLUDE_PATTERNS,
-            )
+            this.app.updateConfig({
+              fileExcludePatterns: [...DEFAULT_FILE_EXCLUDE_PATTERNS],
+            })
           }),
       )
     new SettingNotice(this.contentEl_)
@@ -596,23 +551,27 @@ export class SettingsModal extends Modal {
       .setName('段落 Tab 缩进')
       .setDesc('普通段落按 Tab 插入空格；选中多行时整体缩进，Shift+Tab 减少行首缩进。关闭后恢复 Tab 焦点导航。列表保留原有缩进规则。')
       .addDropdown(dropdown => dropdown.addOption('4', '4 个空格（默认）').addOption('2', '2 个空格').addOption('0', '关闭')
-        .setValue(String(this.editorSettings.getParagraphIndentSize()))
-        .onChange(value => this.editorSettings.setParagraphIndentSize(value === '0' ? 0 : value === '2' ? 2 : 4)))
+        .setValue(String(this.app.config.paragraphIndentSize))
+        .onChange(value => {
+          this.app.updateConfig({
+            paragraphIndentSize: value === '0' ? 0 : value === '2' ? 2 : 4,
+          })
+        }))
     new Setting(this.contentEl_)
       .setName('粘贴链接自动获取网站标题')
       .setDesc('默认开启。粘贴单个 HTTP/HTTPS 网址时尝试获取网页标题，转成 Markdown 链接。将访问该网址；跨域限制、离线或获取失败时保留原网址，不使用第三方代理。')
-      .addToggle(toggle => toggle.setValue(this.editorSettings.isPasteLinkTitleEnabled())
-        .onChange(enabled => this.editorSettings.setPasteLinkTitle(enabled)))
+      .addToggle(toggle => toggle.setValue(this.app.config.pasteLinkTitle)
+        .onChange(enabled => { this.app.updateConfig({ pasteLinkTitle: enabled }) }))
     new Setting(this.contentEl_)
       .setName('连续中文符号替换为英文')
       .setDesc('默认开启。连续输入两个相同中文符号时替换为一个英文符号，如 ，，→ ,、。。→ .、＄＄ / ￥￥→ $。双链快捷输入例外：【【→ [[、】】→ ]]，成对输入时光标保留在中间。支持引号、括号及常见全角标点。输入法确认后替换；不处理粘贴、已有内容或单个符号。')
-      .addToggle(toggle => toggle.setValue(this.editorSettings.isChineseBracketConversionEnabled())
-        .onChange(enabled => this.editorSettings.setChineseBracketConversion(enabled)))
+      .addToggle(toggle => toggle.setValue(this.app.config.chineseBracketConversion)
+        .onChange(enabled => { this.app.updateConfig({ chineseBracketConversion: enabled }) }))
     new Setting(this.contentEl_)
       .setName('双等号高亮')
       .setDesc('默认开启。==文字== 使用默认黄色高亮；在开头加入 🔴 🟠 🟡 🟢 🔵 🟣 可指定颜色，如 ==🔴重点==。关闭后保留原始标记，不修改文件；编辑与预览立即生效。')
-      .addToggle(toggle => toggle.setValue(this.editorSettings.isTextHighlightEnabled())
-        .onChange(enabled => this.editorSettings.setTextHighlight(enabled)))
+      .addToggle(toggle => toggle.setValue(this.app.config.textHighlight)
+        .onChange(enabled => { this.app.updateConfig({ textHighlight: enabled }) }))
     const dateSetting = new Setting(this.contentEl_)
       .setName('自动日期忽略文件夹')
       .setDesc('选择或输入相对 Vault 根目录的文件夹路径，支持自动补全，点击 ＋ 添加更多目录。包含子目录，区分大小写，不支持通配符。更改立即保存；空条目不生效。保存这些目录中的 Markdown 时，不自动添加或更新 created、updated、dated，已有字段保持原样。此设置独立于模板目录和文件排除规则。')
@@ -620,13 +579,17 @@ export class SettingsModal extends Modal {
     folderRows.className = 'settings-date-folders'
     this.contentEl_.append(folderRows)
     const entries: Array<{ value: string; input: HTMLInputElement }> = []
-    const saveFolders = () => this.editorSettings.setDateIgnoredFolders(entries.map(entry => entry.value))
+    const saveFolders = () => {
+      this.app.updateConfig({
+        dateIgnoredFolders: entries.map(entry => entry.value),
+      })
+    }
     const addFolder = (value = '', focus = false) => {
       const row = new Setting(folderRows).setName('忽略目录')
       row.addPathInput(input => {
         const entry = { value, input: input.inputEl }
         entries.push(entry)
-        input.setSource(this.editorSettings.getFolderSuggestionSource())
+        input.setSource(this.app.vault)
           .setPathKind('folder')
           .setPlaceholder('选择或输入文件夹')
           .setValue(value)
@@ -645,27 +608,27 @@ export class SettingsModal extends Modal {
     }
     dateSetting.addButton(button => button.setButtonText('＋').onClick(() => addFolder('', true)))
     dateSetting.controlEl.querySelector('button')?.setAttribute('aria-label', '添加忽略目录')
-    const folders = this.editorSettings.getDateIgnoredFolders()
+    const folders = this.app.config.dateIgnoredFolders
     for (const folder of folders.length ? folders : ['']) addFolder(folder)
     new Setting(this.contentEl_)
       .setName('在文档底部显示正向和反向链接')
       .setDesc('新打开的 Markdown leaf 默认在正文后显示当前文章链接到的页面，以及链接到当前文章的页面。')
       .addToggle((toggle) =>
         toggle
-          .setValue(this.editorSettings.isDefaultBacklinksAtBottomEnabled())
-          .onChange((enabled) =>
-            this.editorSettings.setDefaultBacklinksAtBottom(enabled),
-          ),
+          .setValue(this.app.deviceSettings.showBacklinksAtBottom)
+          .onChange((enabled) => {
+            this.app.updateDeviceSettings({ showBacklinksAtBottom: enabled })
+          }),
       )
     new Setting(this.contentEl_)
       .setName('在文档底部显示相同标签文章')
       .setDesc('新打开的 Markdown leaf 默认在正文后显示具有相同标签的文章。')
       .addToggle((toggle) =>
         toggle
-          .setValue(this.editorSettings.isDefaultSameTagFilesAtBottomEnabled())
-          .onChange((enabled) =>
-            this.editorSettings.setDefaultSameTagFilesAtBottom(enabled),
-          ),
+          .setValue(this.app.deviceSettings.showSameTagFilesAtBottom)
+          .onChange((enabled) => {
+            this.app.updateDeviceSettings({ showSameTagFilesAtBottom: enabled })
+          }),
       )
     new SettingNotice(this.contentEl_)
       .setTitle('每个标签页可以单独覆盖')
@@ -717,7 +680,7 @@ export class SettingsModal extends Modal {
   }
 
   private renderPluginTab(id: string): void {
-    const tab = this.registry
+    const tab = this.app.settings
       .listSettingTabs()
       .find((candidate) => candidate.id === id)
     if (!tab) {
@@ -753,13 +716,9 @@ function sanitizeFileName(value: string): string {
 
 export function openSettingsModal(
   root: HTMLElement,
+  app: App,
   manager: PluginManager,
   appearance: StorageLike,
-  commands: CommandManager,
-  registry: SettingsRegistry,
-  appearanceSettings: AppearanceSettingsController,
-  fileSettings: FileSettingsController,
-  editorSettings: EditorSettingsController,
 ): void {
   const existing = openSettingsModals.get(root)
   if (existing) {
@@ -769,13 +728,9 @@ export function openSettingsModal(
   let modal: SettingsModal
   modal = new SettingsModal(
     root,
+    app,
     manager,
     appearance,
-    commands,
-    registry,
-    appearanceSettings,
-    fileSettings,
-    editorSettings,
     () => {
       if (openSettingsModals.get(root) === modal)
         openSettingsModals.delete(root)

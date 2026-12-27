@@ -1,4 +1,3 @@
-import type { WikiLinkPathFormat } from './metadata/wikiLinkPath.ts'
 import { Download, Settings } from 'lucide'
 import { CommandManager } from './commands.ts'
 import { EditableFileView } from './components/FileView.ts'
@@ -29,10 +28,7 @@ import {
   type VaultSettings,
   writeVaultSettings,
 } from './settings/vaultSettings.ts'
-import {
-  VaultAppearance,
-  type BackgroundImageEntry,
-} from './settings/vaultAppearance.ts'
+import { VaultAppearance } from './settings/vaultAppearance.ts'
 import { OpfsVault } from './vault/adapters/opfs.ts'
 import { VaultAdapter } from './vault/adapters/VaultAdapter.ts'
 import {
@@ -61,8 +57,6 @@ export type AppStartCondition = 'local' | 'opfs'
 const FILE_POLL_INTERVAL = 5 * 60_000
 const FILE_OBSERVER_VERIFY_INTERVAL = 30 * 60_000
 
-export type { BackgroundImageEntry } from './settings/vaultAppearance.ts'
-
 // 一个 App 永久绑定一个 Vault，并直接持有它的全部运行服务。
 export class App extends Events<AppEvents> {
   readonly dragManager: DragManager
@@ -75,6 +69,8 @@ export class App extends Events<AppEvents> {
   settings!: SettingsRegistry
   startCondition!: AppStartCondition
   config: VaultSettings = createDefaultVaultSettings()
+  deviceSettings: DeviceSettings = readDeviceSettings()
+  appearance: VaultAppearance | null = null
 
   private readonly container: HTMLElement | null
   private pluginData: PluginDataStore | null = null
@@ -83,11 +79,9 @@ export class App extends Events<AppEvents> {
   private configStore: VaultConfigStore | null = null
   private pluginApis = new Map<string, unknown>()
   private unmountWorkspace: (() => void) | null = null
-  private deviceSettings: DeviceSettings = readDeviceSettings()
   private fileMaintenanceTimer: ReturnType<typeof setInterval> | null = null
   private fileMaintenanceRun: Promise<void> | null = null
   private lastFileMaintenanceAt = 0
-  private appearance: VaultAppearance | null = null
   private stopBrowserLifecycle: (() => void) | null = null
   private stopVaultWatching: (() => void) | null = null
   private disposers: Array<() => void> = []
@@ -234,183 +228,63 @@ export class App extends Events<AppEvents> {
     this.trigger('vault-switch-request')
   }
 
-  isBackgroundFileScanningEnabled(): boolean {
-    return this.deviceSettings.backgroundFileScanning
-  }
-
-  setBackgroundFileScanning(enabled: boolean): void {
-    if (this.deviceSettings.backgroundFileScanning === enabled) return
-    this.deviceSettings = {
-      ...this.deviceSettings,
-      backgroundFileScanning: enabled,
+  updateConfig(patch: Partial<VaultSettings>): VaultSettings {
+    const previous = this.config
+    const next: VaultSettings = {
+      ...previous,
+      ...patch,
+      dateIgnoredFolders:
+        patch.dateIgnoredFolders !== undefined
+          ? normalizeDateIgnoredFolders(patch.dateIgnoredFolders)
+          : previous.dateIgnoredFolders,
+      fileExcludePatterns:
+        patch.fileExcludePatterns !== undefined
+          ? normalizeFileExcludePatterns(patch.fileExcludePatterns)
+          : previous.fileExcludePatterns,
+      metadataCachePath:
+        patch.metadataCachePath !== undefined
+          ? normalizeMetadataCachePath(patch.metadataCachePath)
+          : previous.metadataCachePath,
     }
-    writeDeviceSettings(this.deviceSettings)
-    this.vault?.setBackgroundScanning(enabled)
-    if (!enabled) this.metadataCache?.cancelRebuild()
-    if (this.workspace) {
-      this.stopFileMaintenance()
-      void this.runFileMaintenance(false)
-      this.scheduleFileMaintenance()
-    }
-  }
+    this.config = next
+    if (this.configStore) writeVaultSettings(this.configStore, next)
+    if (next.textHighlight !== previous.textHighlight)
+      this.trigger('editor-highlight-change')
 
-  getFileExcludePatterns(): readonly string[] {
-    return [...this.config.fileExcludePatterns]
-  }
-
-  getDateIgnoredFolders(): readonly string[] {
-    return [...this.config.dateIgnoredFolders]
-  }
-
-  isTextHighlightEnabled(): boolean {
-    return this.config.textHighlight
-  }
-
-  getParagraphIndentSize(): 0 | 2 | 4 {
-    return this.config.paragraphIndentSize
-  }
-
-  setParagraphIndentSize(size: 0 | 2 | 4): void {
-    this.config = { ...this.config, paragraphIndentSize: size }
-    if (this.configStore) writeVaultSettings(this.configStore, this.config)
-  }
-
-  isPasteLinkTitleEnabled(): boolean {
-    return this.config.pasteLinkTitle
-  }
-
-  setPasteLinkTitle(enabled: boolean): void {
-    this.config = { ...this.config, pasteLinkTitle: enabled }
-    if (this.configStore) writeVaultSettings(this.configStore, this.config)
-  }
-
-  isChineseBracketConversionEnabled(): boolean {
-    return this.config.chineseBracketConversion
-  }
-
-  setChineseBracketConversion(enabled: boolean): void {
-    this.config = { ...this.config, chineseBracketConversion: enabled }
-    if (this.configStore) writeVaultSettings(this.configStore, this.config)
-  }
-
-  setTextHighlight(enabled: boolean): void {
-    if (this.config.textHighlight === enabled) return
-    this.config = { ...this.config, textHighlight: enabled }
-    if (this.configStore) writeVaultSettings(this.configStore, this.config)
-    this.trigger('editor-highlight-change')
-  }
-
-  getLinkPathFormat(): WikiLinkPathFormat {
-    return this.config.linkPathFormat
-  }
-
-  setLinkPathFormat(format: WikiLinkPathFormat): void {
-    this.config = { ...this.config, linkPathFormat: format }
-    if (this.configStore) writeVaultSettings(this.configStore, this.config)
-  }
-
-  isUpdateLinksOnRenameEnabled(): boolean {
-    return this.config.updateLinksOnRename
-  }
-
-  setUpdateLinksOnRename(enabled: boolean): void {
-    this.config = { ...this.config, updateLinksOnRename: enabled }
-    if (this.configStore) writeVaultSettings(this.configStore, this.config)
-  }
-
-  getFolderSuggestionSource(): Vault {
-    return this.vault
-  }
-
-  setDateIgnoredFolders(folders: readonly string[]): void {
-    this.config = {
-      ...this.config,
-      dateIgnoredFolders: normalizeDateIgnoredFolders(folders),
-    }
-    if (this.configStore) writeVaultSettings(this.configStore, this.config)
-  }
-
-  setFileExcludePatterns(patterns: readonly string[]): void {
-    const normalized = normalizeFileExcludePatterns(patterns)
-    if (
-      normalized.length === this.config.fileExcludePatterns.length &&
-      normalized.every(
-        (pattern, index) => pattern === this.config.fileExcludePatterns[index],
+    const excludesChanged =
+      next.fileExcludePatterns.length !== previous.fileExcludePatterns.length ||
+      next.fileExcludePatterns.some(
+        (pattern, index) => pattern !== previous.fileExcludePatterns[index],
       )
-    )
-      return
-    this.config = {
-      ...this.config,
-      fileExcludePatterns: normalized,
+    if (excludesChanged && this.vault && this.metadataCache) {
+      const vault = this.vault
+      const metadata = this.metadataCache
+      vault.setExcludePatterns(next.fileExcludePatterns)
+      void vault
+        .whenSettled()
+        .then(() => metadata.rebuild())
+        .catch((error) => {
+          console.error('Applying file exclude patterns failed:', error)
+        })
     }
-    if (this.configStore) writeVaultSettings(this.configStore, this.config)
-    if (!this.vault || !this.metadataCache) return
-    const vault = this.vault
-    const metadata = this.metadataCache
-    vault.setExcludePatterns(normalized)
-    void vault
-      .whenSettled()
-      .then(() => metadata.rebuild())
-      .catch((error) => {
-        console.error('Applying file exclude patterns failed:', error)
-      })
+    return next
   }
 
-  getMetadataCachePath(): string {
-    return this.config.metadataCachePath
-  }
-
-  /** Updates the Vault setting; the new archive location is used next start. */
-  setMetadataCachePath(path: string): string {
-    const normalized = normalizeMetadataCachePath(path)
-    if (normalized === this.config.metadataCachePath) return normalized
-    this.config = { ...this.config, metadataCachePath: normalized }
-    if (this.configStore) writeVaultSettings(this.configStore, this.config)
-    return normalized
-  }
-
-  isDefaultBacklinksAtBottomEnabled(): boolean {
-    return this.deviceSettings.showBacklinksAtBottom
-  }
-
-  setDefaultBacklinksAtBottom(enabled: boolean): void {
-    if (this.deviceSettings.showBacklinksAtBottom === enabled) return
-    this.deviceSettings = {
-      ...this.deviceSettings,
-      showBacklinksAtBottom: enabled,
+  updateDeviceSettings(patch: Partial<DeviceSettings>): DeviceSettings {
+    const previous = this.deviceSettings
+    const next: DeviceSettings = { ...previous, ...patch }
+    this.deviceSettings = next
+    writeDeviceSettings(next)
+    if (next.backgroundFileScanning !== previous.backgroundFileScanning) {
+      this.vault?.setBackgroundScanning(next.backgroundFileScanning)
+      if (!next.backgroundFileScanning) this.metadataCache?.cancelRebuild()
+      if (this.workspace) {
+        this.stopFileMaintenance()
+        void this.runFileMaintenance(false)
+        this.scheduleFileMaintenance()
+      }
     }
-    writeDeviceSettings(this.deviceSettings)
-  }
-
-  isDefaultSameTagFilesAtBottomEnabled(): boolean {
-    return this.deviceSettings.showSameTagFilesAtBottom
-  }
-
-  setDefaultSameTagFilesAtBottom(enabled: boolean): void {
-    if (this.deviceSettings.showSameTagFilesAtBottom === enabled) return
-    this.deviceSettings = {
-      ...this.deviceSettings,
-      showSameTagFilesAtBottom: enabled,
-    }
-    writeDeviceSettings(this.deviceSettings)
-  }
-
-  getBackgroundImages(): readonly BackgroundImageEntry[] {
-    return this.appearance?.getBackgroundImages() ?? []
-  }
-
-  getBackgroundImageUrl(): string | null {
-    return this.appearance?.getBackgroundImageUrl() ?? null
-  }
-
-  async importBackgroundImage(file: File): Promise<void> {
-    if (!this.appearance) throw new Error('App 尚未加载 Vault 配置')
-    await this.appearance.importBackgroundImage(file)
-  }
-
-  async selectBackgroundImage(path: string | null): Promise<void> {
-    if (!this.appearance) throw new Error('App 尚未加载 Vault 配置')
-    await this.appearance.selectBackgroundImage(path)
+    return next
   }
 
   private attachWorkspace(
@@ -421,9 +295,9 @@ export class App extends Events<AppEvents> {
     this.workspace = workspace
     this.fileManager = new FileManager(
       workspace,
-      () => this.isUpdateLinksOnRenameEnabled(),
+      () => this.config.updateLinksOnRename,
       askRenameLinks,
-      () => this.getLinkPathFormat(),
+      () => this.config.linkPathFormat,
     )
     this.fileManager.setVault(this.vault, this.metadataCache)
     this.commands = new CommandManager()
@@ -505,33 +379,7 @@ export class App extends Events<AppEvents> {
     )
     const manager = new PluginManager(this, config, plugins, corePlugins)
     const openSettings = () =>
-      openSettingsModal(
-        container,
-        manager,
-        config,
-        this.commands,
-        this.settings,
-        this,
-        {
-          exportCache: () => this.metadataCache.exportCache(),
-          getLinkPathFormat: () => this.getLinkPathFormat(),
-          setLinkPathFormat: (format) => this.setLinkPathFormat(format),
-          isUpdateLinksOnRenameEnabled: () =>
-            this.isUpdateLinksOnRenameEnabled(),
-          setUpdateLinksOnRename: (enabled) =>
-            this.setUpdateLinksOnRename(enabled),
-          isBackgroundFileScanningEnabled: () =>
-            this.isBackgroundFileScanningEnabled(),
-          setBackgroundFileScanning: (enabled) =>
-            this.setBackgroundFileScanning(enabled),
-          getFileExcludePatterns: () => this.getFileExcludePatterns(),
-          setFileExcludePatterns: (patterns) =>
-            this.setFileExcludePatterns(patterns),
-          getMetadataCachePath: () => this.getMetadataCachePath(),
-          setMetadataCachePath: (path) => this.setMetadataCachePath(path),
-        },
-        this,
-      )
+      openSettingsModal(container, this, manager, config)
     this.workspace.addRibbonAction({
       id: 'settings',
       title: '设置',

@@ -42,18 +42,18 @@ try {
   await page.evaluate(async () => {
     const app = window.cnoteApp
     const image = new File(['<svg xmlns="http://www.w3.org/2000/svg"/>'], 'wall.svg')
-    await app.importBackgroundImage(image)
+    await app.appearance.importBackgroundImage(image)
     await app.close()
     // Model a settings file replaced by sync between sessions.
     await app.adapter.write('.cnote/settings.json', JSON.stringify({ paragraphIndentSize: 2 }))
   })
   await page.reload()
   await page.locator('.file-tree__toolbar').waitFor()
-  assert.deepEqual(await page.evaluate(() => window.cnoteApp.getBackgroundImages()), [
+  assert.deepEqual(await page.evaluate(() => window.cnoteApp.appearance.getBackgroundImages()), [
     { name: 'wall.svg', path: '.cnote/backgrounds/wall.svg' },
   ])
-  assert.match(await page.evaluate(() => window.cnoteApp.getBackgroundImageUrl()), /^blob:/)
-  assert.equal(await page.evaluate(() => window.cnoteApp.getParagraphIndentSize()), 2)
+  assert.match(await page.evaluate(() => window.cnoteApp.appearance.getBackgroundImageUrl()), /^blob:/)
+  assert.equal(await page.evaluate(() => window.cnoteApp.config.paragraphIndentSize), 2)
 
   await page.evaluate(() => window.cnoteApp.requestVaultSwitch())
   await page.locator('.vault-gate__input').waitFor()

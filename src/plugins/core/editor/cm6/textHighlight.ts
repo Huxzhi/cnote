@@ -8,7 +8,7 @@ import { highlightColorPrefix } from '../../../../lib/cm6/highlightParser.ts'
 export function textHighlightExtension(app: App, previewOnly: boolean) {
   const refresh = StateEffect.define<void>()
   function build(state: EditorState) {
-    if (!app.isTextHighlightEnabled()) return Decoration.none
+    if (!app.config.textHighlight) return Decoration.none
     const ranges: Range<Decoration>[] = []
     const fm = detectFrontmatter(state)
     syntaxTree(state).iterate({ enter(node) {

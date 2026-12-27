@@ -309,3 +309,26 @@ test('renaming open files updates their leaves in place; deleting closes them', 
   assert.ok(!ws.listLeaves().some((leaf) => leaf.view.state?.path === 'b.md'));
   await app.close();
 });
+
+test('App.updateConfig normalizes values and notifies highlight subscribers', async () => {
+  const { app } = await makeApp();
+  let highlightChanges = 0;
+  app.on('editor-highlight-change', () => { highlightChanges += 1; });
+
+  const updated = app.updateConfig({
+    paragraphIndentSize: 2,
+    textHighlight: false,
+    dateIgnoredFolders: [' /Templates/ ', 'Templates', ''],
+    metadataCachePath: '../escape',
+  });
+
+  assert.equal(updated.paragraphIndentSize, 2);
+  assert.equal(updated.textHighlight, false);
+  assert.deepEqual(updated.dateIgnoredFolders, ['Templates']);
+  assert.equal(updated.metadataCachePath, '.cnote/metadataCache');
+  assert.equal(highlightChanges, 1);
+
+  app.updateConfig({ textHighlight: false });
+  assert.equal(highlightChanges, 1);
+  await app.close();
+});

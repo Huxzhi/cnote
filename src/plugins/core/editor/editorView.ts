@@ -168,7 +168,7 @@ export class MarkdownView extends TextFileView {
 
   protected override beforeSave(file: string): void {
     if (this.cm?.state.field(frontmatterStateField, false)) {
-      applyManagedFrontmatter(this.cm, file, new Date(), this.app.getDateIgnoredFolders())
+      applyManagedFrontmatter(this.cm, file, new Date(), this.app.config.dateIgnoredFolders)
     }
   }
 
@@ -323,9 +323,9 @@ export class MarkdownView extends TextFileView {
             editorMarkdownSyntaxExtension,
             textHighlightExtension(this.app, false),
             coloredEmphasisExtension(false),
-            pasteLinkTitleExtension(() => this.app.isPasteLinkTitleEnabled()),
-            chineseBracketsExtension(() => this.app.isChineseBracketConversionEnabled()),
-            paragraphIndentExtension(() => this.app.getParagraphIndentSize()),
+            pasteLinkTitleExtension(() => this.app.config.pasteLinkTitle),
+            chineseBracketsExtension(() => this.app.config.chineseBracketConversion),
+            paragraphIndentExtension(() => this.app.config.paragraphIndentSize),
             editorKeymap,
             syntaxHighlighting(darkHighlightStyle),
             darkTheme,
@@ -361,7 +361,7 @@ export class MarkdownView extends TextFileView {
               (property) =>
                 this.app.metadataCache.initialized ? this.app.metadataCache.getPropertyValues(property) : [],
               () => this.app.metadataCache.initialized ? this.app.metadataCache.getPropertyKeys() : [],
-              () => this.app.isTextHighlightEnabled(),
+              () => this.app.config.textHighlight,
             ),
             createFileDropExtension(this.app.dragManager, (target) =>
               this.app.metadataCache.resolveLink(target, this.file ?? undefined)),
@@ -435,9 +435,9 @@ export class MarkdownView extends TextFileView {
   private getDefaultRelatedOptions(): MarkdownRelatedOptions {
     return {
       showBacklinksAtBottom:
-        this.app.isDefaultBacklinksAtBottomEnabled(),
+        this.app.deviceSettings.showBacklinksAtBottom,
       showSameTagFilesAtBottom:
-        this.app.isDefaultSameTagFilesAtBottomEnabled(),
+        this.app.deviceSettings.showSameTagFilesAtBottom,
     }
   }
 
