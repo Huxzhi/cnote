@@ -20,7 +20,9 @@ export class ExamplePlugin extends Plugin {
     this.addCommand({
       id: 'open',
       name: 'Open example',
-      callback: () => this.app.openViewTab('example-view', 'Example'),
+      callback: () => {
+        this.app.workspace.openView('example-view', 'Example')
+      },
     })
   }
 }

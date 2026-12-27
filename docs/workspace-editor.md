@@ -17,7 +17,7 @@ Workspace 划分为 `left/main/right` 三个 region。每个 region 保存自己
 - 普通点击只在当前可见的页面中查找同一 View type、未固定且已保存的可导航 Leaf，包含所有分屏及展开侧栏中各标签组当前展示的页面；优先当前活动页，其次最近获得焦点的可见同类型页。后台标签及折叠侧栏中的页面不参与替换。文件树、搜索等工具页获得焦点不影响查找其他可见文件页。没有符合条件的页面时复用可见空白页或新建标签；不同类型、未保存、正在保存或有保存冲突的页面不会被自动替换。也可以显式要求新标签、右侧分屏或指定 `WorkspaceLeaf`；
 - 文件重命名和删除由 FileManager 监听 Vault 事件，分别迁移 state 中的路径或关闭对应 Leaf。
 
-同类型文件切换保留 View 实例和前进/后退历史。Markdown 保留 CM6 EditorView，仅安装新文件的 EditorState，重置撤销历史、选区和滚动位置；加载正文不会触发自动保存，也不会把上一份文件的撤销内容带入下一份文件。未保存或正在保存的编辑器不参与后台 View 缓存淘汰。
+同类型文件切换保留 View 实例和前进/后退历史。Markdown 保留 CM6 EditorView，仅安装新文件的 EditorState，重置撤销历史、选区和滚动位置；加载正文不会触发自动保存，也不会把上一份文件的撤销内容带入下一份文件。
 
 创建/关闭 Leaf、切换活动标签、固定、分屏、拖动和侧栏尺寸变化都会立即更新内存布局，并经 `VaultConfigStore` 的 300ms 防抖保存到 `.cnote/workspace.json`。`Workspace.save()` 会先从所有已实例化 View 抓取最新 state，再立即 flush；App 在 `pagehide` 和 `close()` 时调用它。文件内容保存不走这条布局通道。
 
@@ -26,14 +26,14 @@ Workspace 划分为 `left/main/right` 三个 region。每个 region 保存自己
 1. 实现 `View`、`ItemView` 或 `FileView` 子类；需要保存的文本格式优先继承 `TextFileView`。
 2. 在插件 `onload()` 中使用 `registerView()` 注册 View factory。
 3. 文件类型还需通过 `registerFileViewType()` 建立扩展名到 View type 的映射。
-4. 通过 `Workspace.openFile()`、`createLeaf()` 或插件 API 打开，不直接修改布局 DOM。
+4. 通过 `Workspace.openFile()`（文件视图）、`Workspace.openView()`（单例功能面板）或 `Workspace.ensureSidebarLeaf()`（左右侧栏常驻辅助面板）打开，不直接修改布局 DOM。
 5. 在 View 卸载时释放编辑器实例、事件监听和其他资源。
 
 Workspace 的持久状态只保存可序列化布局和 View state；临时 DOM、编辑器实例、导航栈等运行时对象不能写入配置。
 
 Tab 栏按标签 ID 复用 DOM，切换页面只更新选中状态，保留横向滚动位置和键盘焦点；新增、关闭、排序及标题变化按需更新，不再整体替换标签栏。
 
-已打开的文件页面在切换 tab 时保持 DOM 挂载，仅隐藏非当前页面，不重新插入编辑器或 PDF iframe。每个分屏独立切换可见页面，隐藏页禁止焦点交互；文件视图默认 keep-alive，不参与 LRU 淘汰，关闭标签或工作区销毁时释放资源。代价是同时打开大量文件会占用更多内存。
+已打开的视图页面在切换 tab 时保持 DOM 挂载，仅隐藏非当前页面，不重新插入编辑器或 PDF iframe。每个分屏独立切换可见页面，隐藏页禁止焦点交互；已实例化的视图默认常驻，关闭标签、注销视图或工作区切换/销毁时释放资源。代价是同时打开大量文件会占用更多内存。
 
 拖拽工作区时，只有从 tab 栏拖出的标签页会触发内容区分屏或移动标签。文件树拖到 CM6 由编辑器插入 WikiLink，不会触发分屏；拖到 tab 栏仍可打开文件。
 

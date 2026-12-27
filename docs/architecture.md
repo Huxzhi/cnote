@@ -13,12 +13,12 @@
 
 Cnote 是 TypeScript + Vite 的浏览器笔记应用。Vault 统一文件访问，MetadataCache 管理解析及索引，Workspace 管理标签页、分屏与视图，插件提供功能，Markdown 编辑器基于 CodeMirror 6。
 
-一个 App 实例绑定一个 Vault，负责创建、连接和关闭本次运行的服务。浏览器启动和注入 Workspace 的调用共用 Vault 文件树、索引初始化和工作区绑定逻辑。文件观察和首次索引在插件激活前启动，工作区挂载后再安排周期维护。
+一个 `App` 实例固定绑定一个 `Vault`：所有核心运行服务（`Vault`、`VaultConfigStore`、`MetadataCache`、`Workspace`、`FileManager`、`CommandManager`、`SettingsRegistry`、`PluginManager`）都从 `App.start()` 这一条单一主线按顺序组装，所有 UI 视图注册、文件打开、单例面板切换和侧栏挂载统一通过 `app.workspace` 调度与响应。文件观察和首次索引在插件激活前启动，工作区挂载到 DOM 后再安排周期维护。
 
 | 位置 | 职责 |
 | --- | --- |
 | `src/main.ts` | 应用入口、样式加载、Vault 选择与启动 |
-| `src/App.ts` | 服务组装、启动/关闭、服务与设置的连接 |
+| `src/App.ts` | 服务组装、统一启动/关闭、`config`/`deviceSettings`/`appearance` 与运行生命周期连接 |
 | `src/vault/` | 文件读写门面、目录树、文件变化事件、Vault 配置 |
 | `src/vault/adapters/` | 本地文件系统、OPFS 和远端文件来源的底层实现 |
 | `src/fileManager.ts` | 重命名、移动、删除及关联页面/引用的协调 |
@@ -96,11 +96,10 @@ export default function register(app: App): void {
 }
 ```
 
-- 声明 manifest 权限、capabilities 和 dependencies；读取标签数据无需依赖标签面板插件。
-- 新代码优先使用 `this.context`/SDK。旧代码中的直接 `this.app` 访问是现有兼容路径，不是推荐新增模式。
-- 使用注册 API 添加命令、视图、扩展和公开 API。
+- 内置 TypeScript 插件声明精简 `manifest`（`id`、`name`、`description` 及可选 `defaultEnabled`、`dependencies`），通过 `this.app` 与 `Plugin` 基类的注册辅助方法（`registerView`、`registerFileViewType`、`addCommand`、`addRibbonIcon`、`registerEditorExtension` 等）接入系统；视图打开与侧栏挂载统一调用 `this.app.workspace.openFile()`、`openView()` 或 `ensureSidebarLeaf()`。
+- 外部动态插件（`.cnote/plugins/<id>/`）声明完整 `manifest.json` 权限、路径范围和依赖，运行时通过注入的 `ctx`（`PluginContext` SDK）受控访问宿主能力。
 - 其他事件与计时器通过 `register(dispose)` 清理；异步工作检查 `signal`，不得在卸载后操作界面。
-- 插件配置通过 `loadData/saveData` 或 `ctx.data` 保存。
+- 插件配置通过 `loadData/saveData`（外部插件为 `ctx.data`）保存。
 - core 是启动政策，不是绕过依赖与清理规则的理由。
 
 外部插件位于 Vault 的 `.cnote/plugins/<id>/`，使用 `manifest.json`、单文件 ES module `main.js` 和可选 `styles.css`。运行时不编译 TypeScript，也不解析 npm 依赖；共享 CM6 从 SDK 获取，不打包第二份。具体格式、授权和 API 见插件开发规范。
@@ -109,10 +108,9 @@ export default function register(app: App): void {
 
 ## 5. 数据消费与文件操作
 
-初始化前先创建 UI、显示加载状态。聚合插件推荐：
+初始化前先创建 UI、显示加载状态。聚合插件推荐（内置插件用 `this.register(this.app.metadataCache.on('resolved', refresh))`，外部插件用 `ctx.metadata`）：
 
 ```ts
-const ctx = this.context
 ctx.metadata.onResolved(refresh)
 if (ctx.metadata.initialized) refresh()
 ```
@@ -162,11 +160,9 @@ if (ctx.metadata.initialized) refresh()
 
 以下是建议，不表示已经完成，也不要求为每次小改动顺带重构：
 
-1. 从 App 逐步提取设置控制器，减少业务细节与服务组装的混合。
-2. 将 FileManager 内的引用检测、修改计划和写入执行提取为独立服务，保留流程协调入口。
-3. 持续将新的渲染能力放入独立 CM6 扩展，控制 `livePreviewExtension.ts` 的体积。
-4. 逐步将旧插件直接访问 App 的调用收敛到明确的 SDK 接口。
-5. 新增数据能力先定义消费者接口和增量更新方式，再实现面板，避免重复扫描。
+1. 将 FileManager 内的引用检测、修改计划和写入执行提取为独立纯函数模块，保留流程协调入口。
+2. 持续将新的渲染能力放入独立 CM6 扩展，控制 `livePreviewExtension.ts` 的体积。
+3. 新增数据能力先定义消费者接口和增量更新方式，再实现面板，避免重复扫描。
 
 ## 9. 完成一次改动
 

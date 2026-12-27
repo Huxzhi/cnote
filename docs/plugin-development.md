@@ -53,6 +53,6 @@ Metadata SDK 提供 `whenReady()`、`whenSettled()`、`onChanged(path)`、`onDel
 
 ## 内置/core 插件规则
 
-所有正式内置插件声明相同的版本、API、权限和依赖，经过相同契约校验及生命周期管理；core 只是启动政策，不表示可以省略清理或依赖。core 不可手动停用。注册入口保留 `app.registerPlugin`，App 不逐一导入插件实现。
+内置 TypeScript 插件与外部动态插件共享 `PluginManager` 的依赖排序、逆序卸载与 `Component` 资源清理生命周期；`core` 只是启动政策（默认加载且不可在设置中手动停用），不表示可以省略依赖声明或卸载清理。注册入口统一使用 `app.registerPlugin`，`App` 不逐一导入具体插件实现。
 
-现有内置实现仍有直接 `this.app` 调用，API 1 保留这个兼容路径；已增加基类注册方法的权限检查，新功能优先使用 `this.context`。这不等于所有旧调用都完成了权限代理迁移。低层测试仍可使用精简 manifest，外部包执行严格完整校验。
+内置插件随应用源码一起类型检查和打包，因此只声明 `id`、`name`、`description`（以及按需声明 `defaultEnabled`、`dependencies`），在实现中直接使用 `this.app` 与 `Plugin` 基类注册方法。外部动态插件包（`.cnote/plugins/<id>/`）则必须通过完整 `manifest.json` 契约校验与本机设备信任，并在 `activate(ctx)` 中使用受权限与路径范围约束的 `PluginContext` SDK。
