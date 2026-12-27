@@ -11,11 +11,7 @@ import { Plugin } from '../../plugins.ts'
 import { CanvasView } from './canvasView.ts'
 
 export class CanvasPlugin extends Plugin {
-  static manifest = {
-    version: '1.0.0', apiVersion: 1, execution: 'host',
-    permissions: ["metadata.read","vault.read","ui.views","ui.commands","vault.write"],
-    vaultPaths: ['**'],
-
+  static readonly manifest = {
     id: 'canvas',
     name: 'Canvas',
     description: '打开并编辑兼容 Obsidian 的 JSON Canvas 文件。',

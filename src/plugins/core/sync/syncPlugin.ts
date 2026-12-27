@@ -54,11 +54,7 @@ export interface SyncApi {
 }
 
 export class SyncPlugin extends Plugin {
-  static manifest = {
-    version: '1.0.0', apiVersion: 1, execution: 'host',
-    permissions: ["metadata.read","vault.read","ui.views","ui.commands","vault.write","vault.delete","network.fetch"],
-    vaultPaths: ['**'],
-
+  static readonly manifest = {
     id: 'sync',
     name: '同步',
     description: '将 OPFS 笔记库连接到 WebDAV，或从 WebDAV、GitHub 单向拉取。',

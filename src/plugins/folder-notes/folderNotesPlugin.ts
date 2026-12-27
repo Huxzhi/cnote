@@ -5,12 +5,10 @@ import { Plugin } from '../plugins.ts'
 import { folderNotePath, makeProjectFolder } from './projectNote.ts'
 
 export class FolderNotesPlugin extends Plugin {
-  static manifest = {
-    id: 'folder-notes', name: '文件夹笔记',
+  static readonly manifest = {
+    id: 'folder-notes',
+    name: '文件夹笔记',
     description: '点击文件夹打开同名笔记，并通过右键菜单设为项目文件夹。',
-    version: '1.0.0', apiVersion: 1, execution: 'host',
-    permissions: ['vault.read', 'vault.write', 'ui.views', 'ui.commands'],
-    vaultPaths: ['**'],
   }
 
   onload(): void {

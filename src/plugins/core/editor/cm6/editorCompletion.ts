@@ -5,12 +5,18 @@ import {
   type CompletionResult,
 } from '@codemirror/autocomplete'
 import type { EditorView } from '@codemirror/view'
-import type { FileMeta } from '../../../../metadata/types.ts'
 import { colorCompletionSource } from './colorCompletion.ts'
 import {
   createFieldCompletionSource,
   createValueCompletionSource,
 } from './listCompletions.ts'
+
+export interface WikiLinkCandidate {
+  path: string
+  stem: string
+  mtime: number
+  aliases?: readonly string[]
+}
 
 const MS_PER_DAY = 86_400_000
 // 触发:光标在 [[ 之后,且其后未出现 ] / | / 换行(竖线后留给显示名,不补全)。
@@ -41,37 +47,34 @@ function makeApply(label: string): Completion['apply'] {
   }
 }
 
-/** 纯函数:从给定 files 构建候选(文件名 + 别名),boost 由 mtime 决定。过滤交给 CM6 自带模糊。 */
+/** 纯函数:从给定笔记列表构建候选(文件名 + 别名),boost 由 mtime 决定。过滤交给 CM6 自带模糊。 */
 export function wikiLinkCompletionSource(
   ctx: CompletionContext,
-  files: Record<string, FileMeta>,
+  files: readonly WikiLinkCandidate[],
   now: number,
 ): CompletionResult | null {
   const m = ctx.matchBefore(TRIGGER_RE)
   if (!m) return null
   const from = m.from + 2 // [[ 之后,使过滤文本不含括号
 
-  // 先统计每个 base(去扩展名文件名)出现次数:同名(>1)的候选改用完整路径消歧。
-  const baseCount = new Map<string, number>()
-  for (const path of Object.keys(files)) {
-    if (!path.endsWith('.md')) continue
-    const base = path.split('/').pop()!.replace(/\.md$/, '')
-    baseCount.set(base, (baseCount.get(base) ?? 0) + 1)
+  // 先统计每个 stem 出现次数:同名(>1)的候选改用完整路径消歧。
+  const stemCount = new Map<string, number>()
+  for (const file of files) {
+    stemCount.set(file.stem, (stemCount.get(file.stem) ?? 0) + 1)
   }
 
   const options: Completion[] = []
-  for (const [path, meta] of Object.entries(files)) {
-    if (meta.kind !== 'file' || !path.endsWith('.md')) continue
-    const base = path.split('/').pop()!.replace(/\.md$/, '')
-    // 同名冲突 → 插入去扩展名的完整路径(如 work/Todo),解析时 target in files 精确命中。
+  for (const file of files) {
     const label =
-      (baseCount.get(base) ?? 0) > 1 ? path.replace(/\.md$/, '') : base
-    const boost = recencyBoost(meta.mtime, now)
+      (stemCount.get(file.stem) ?? 0) > 1
+        ? file.path.replace(/\.md$/i, '')
+        : file.stem
+    const boost = recencyBoost(file.mtime, now)
     options.push({ label, type: 'text', boost, apply: makeApply(label) })
-    for (const alias of meta.aliases ?? []) {
+    for (const alias of file.aliases ?? []) {
       options.push({
         label: alias,
-        detail: base,
+        detail: file.stem,
         type: 'text',
         boost,
         apply: makeApply(alias),
@@ -84,7 +87,7 @@ export function wikiLinkCompletionSource(
 // 编辑器的统一补全:所有源必须放进同一个 autocompletion 的 override 数组里——
 // 两个独立的 autocompletion({override}) 会触发 "Config merge conflict for field override"。
 export function createEditorCompletion(
-  getFiles: () => Record<string, FileMeta>,
+  getFiles: () => readonly WikiLinkCandidate[],
   getPropertyValues: (property: string) => readonly string[] = () => [],
   getPropertyKeys: () => readonly string[] = () => [],
   isHighlightEnabled: () => boolean = () => true,

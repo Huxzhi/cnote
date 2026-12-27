@@ -18,15 +18,6 @@ export interface ListItem {
   tags: string[]
 }
 
-export interface FileMeta {
-  kind: 'file' | 'folder'
-  name: string
-  path: string
-  mtime: number
-  size?: number
-  aliases?: string[]
-}
-
 export interface WikiLinkInfo {
   target: string
   alias?: string

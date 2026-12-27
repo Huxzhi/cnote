@@ -44,7 +44,6 @@ import {
 } from './metadataParser.ts'
 import { MetadataWorker } from './metadataWorker.ts'
 import type {
-  FileMeta,
   ListItem,
   TagReference,
   WikiLinkInfo,
@@ -731,21 +730,6 @@ export class MetadataCache extends Events<MetadataCacheEvents> {
       resolved: entries.filter(entry => entry.resolution.kind === 'resolved'),
       unresolved: entries.filter(entry => entry.resolution.kind !== 'resolved'),
     })
-  }
-
-  getFileMetas(): Record<string, FileMeta> {
-    const out: Record<string, FileMeta> = {}
-    for (const file of this.files.values()) {
-      out[file.path] = {
-        kind: 'file',
-        name: file.name,
-        path: file.path,
-        mtime: file.mtime,
-        size: file.size,
-        aliases: this.pathMetadata.get(file.path)?.aliases,
-      }
-    }
-    return out
   }
 
   resolveLink(target: string, sourcePath?: string): LinkResolution {

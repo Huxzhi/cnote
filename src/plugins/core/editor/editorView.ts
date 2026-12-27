@@ -357,7 +357,18 @@ export class MarkdownView extends TextFileView {
             ),
             embedTheme,
             createEditorCompletion(
-              () => this.app.metadataCache.initialized ? this.app.metadataCache.getFileMetas() : {},
+              () =>
+                this.app.metadataCache.initialized
+                  ? this.app.metadataCache
+                      .getFiles()
+                      .filter((file) => file.extension === '.md')
+                      .map((file) => ({
+                        path: file.path,
+                        stem: file.stem,
+                        mtime: file.mtime,
+                        aliases: this.app.metadataCache.get(file.path)?.aliases,
+                      }))
+                  : [],
               (property) =>
                 this.app.metadataCache.initialized ? this.app.metadataCache.getPropertyValues(property) : [],
               () => this.app.metadataCache.initialized ? this.app.metadataCache.getPropertyKeys() : [],

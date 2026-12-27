@@ -5,11 +5,7 @@ import {
 } from './imageViewer.ts'
 
 export class ImageViewerPlugin extends Plugin {
-  static manifest = {
-    version: '1.0.0', apiVersion: 1, execution: 'host',
-    permissions: ["metadata.read","vault.read","ui.views","ui.commands"],
-    vaultPaths: ['**'],
-
+  static readonly manifest = {
     id: 'image-viewer',
     name: '图片预览',
     description: '使用浏览器原生图片能力预览常见图片文件。',

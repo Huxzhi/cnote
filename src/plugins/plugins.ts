@@ -4,7 +4,7 @@ import type { Command } from '../commands.ts'
 import { Component } from '../components/Component.ts'
 import { EditableFileView } from '../components/FileView.ts'
 import { Events } from '../events.ts'
-import { createPluginContext } from './context.ts'
+import { createPluginContext, type PluginContext } from './context.ts'
 import { compatibleVersion, validateContract, type PluginContract } from './manifest.ts'
 import type { SettingTab } from '../settings/index.ts'
 import type {
@@ -20,27 +20,45 @@ export const PLUGINS_STORAGE_KEY = 'cnote:community-plugins'
 
 // 插件基类：一切注册（视图/事件/ribbon）都挂在 Component 上，禁用时统一清理。
 export abstract class Plugin extends Component {
-  private readonly lifetime = new AbortController()
-  readonly signal = this.lifetime.signal
-  abort(): void { this.lifetime.abort() }
-  get context() { return createPluginContext(this) }
-  override register(dispose: () => void): void {
-    if (this.signal.aborted) dispose()
-    else super.register(dispose)
-  }
-  override unload(): void { this.lifetime.abort(); super.unload() }
-  private requirePermission(permission: string): void {
-    if (this.manifest.permissions && !this.manifest.permissions.includes(permission))
-      throw new Error(`插件 ${this.manifest.id} 未声明权限：${permission}`)
-  }
   readonly app: App
   readonly manifest: PluginManifest
+  private readonly lifetime = new AbortController()
+  private cachedContext: PluginContext | null = null
+  readonly signal = this.lifetime.signal
 
   constructor(app: App) {
     super()
     this.app = app
     // 由子类静态 manifest 得到本插件元数据（new.target 是被实例化的具体子类）
     this.manifest = (new.target as unknown as PluginClass).manifest
+  }
+
+  /** 供外部动态插件和契约测试访问受权限约束的 SDK 上下文。 */
+  get context(): PluginContext {
+    return (this.cachedContext ??= createPluginContext(this))
+  }
+
+  abort(): void {
+    this.lifetime.abort()
+  }
+
+  override register(dispose: () => void): void {
+    if (this.signal.aborted) dispose()
+    else super.register(dispose)
+  }
+
+  override unload(): void {
+    this.lifetime.abort()
+    super.unload()
+  }
+
+  private requirePermission(permission: string): void {
+    if (
+      this.manifest.permissions &&
+      !this.manifest.permissions.includes(permission)
+    ) {
+      throw new Error(`插件 ${this.manifest.id} 未声明权限：${permission}`)
+    }
   }
 
   abstract onload(): void | Promise<void>

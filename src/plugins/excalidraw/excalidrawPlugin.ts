@@ -21,11 +21,7 @@ const EMPTY_EXCALIDRAW_SCENE = `${JSON.stringify({
 }, null, 2)}\n`
 
 export class ExcalidrawPlugin extends Plugin {
-  static manifest = {
-    version: '1.0.0', apiVersion: 1, execution: 'host',
-    permissions: ["metadata.read","vault.read","ui.views","ui.commands","vault.write"],
-    vaultPaths: ['**'],
-
+  static readonly manifest = {
     id: 'excalidraw',
     name: 'Excalidraw',
     description: '渲染和编辑 Excalidraw 绘图文件。',

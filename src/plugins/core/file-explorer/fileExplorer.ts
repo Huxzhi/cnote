@@ -9,11 +9,7 @@ export interface FileExplorerApi {
 // 核心插件：注册左侧栏文件树，并负责“选择/重开文件夹”的入口（File
 // System Access 后端只有文件树 UI 需要，所以放在这里而非 App）。
 export class FileExplorerPlugin extends Plugin {
-  static manifest = {
-    version: '1.0.0', apiVersion: 1, execution: 'host',
-    permissions: ["metadata.read","vault.read","ui.views","ui.commands","vault.write","vault.delete"],
-    vaultPaths: ['**'],
-
+  static readonly manifest = {
     id: 'file-explorer',
     name: '文件浏览器',
     description: '左侧栏文件树，支持惰性展开与文件增删改。',
