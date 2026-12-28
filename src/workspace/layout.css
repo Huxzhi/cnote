@@ -34,6 +34,16 @@
   --color-drop-overlay: rgba(127, 109, 242, 0.25);
   --shadow-modal: 0 8px 32px rgba(0, 0, 0, 0.5);
   --shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.4);
+  --code-comment: #8b949e;
+  --code-keyword: #c678dd;
+  --code-string: #98c379;
+  --code-string-special: #56b6c2;
+  --code-number: #d19a66;
+  --code-type: #e5c07b;
+  --code-function: #61afef;
+  --code-property: #e06c75;
+  --code-operator: #56b6c2;
+  --code-invalid: #ff7b72;
   --workspace-bg: var(--color-bg);
   --workspace-main-bg: var(--color-main-bg);
   --workspace-main-content: var(--color-main-content);

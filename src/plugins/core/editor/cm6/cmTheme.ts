@@ -459,4 +459,78 @@ export const darkHighlightStyle = HighlightStyle.define([
   { tag: tags.quote, color: 'var(--color-text-muted)', fontStyle: 'italic' },
   { tag: tags.list, color: 'var(--color-text)' },
   { tag: tags.meta, color: 'var(--color-text-muted)' },
+  // 围栏代码块语法高亮（配合 @codemirror/language-data 按需加载的语言解析器）
+  {
+    tag: tags.comment,
+    color: 'var(--code-comment)',
+    fontStyle: 'italic',
+  },
+  {
+    tag: [tags.keyword, tags.modifier, tags.operatorKeyword],
+    color: 'var(--code-keyword)',
+  },
+  {
+    tag: [tags.string, tags.inserted],
+    color: 'var(--code-string)',
+  },
+  {
+    tag: [tags.special(tags.string), tags.regexp, tags.escape],
+    color: 'var(--code-string-special)',
+  },
+  {
+    tag: [
+      tags.number,
+      tags.bool,
+      tags.null,
+      tags.atom,
+      tags.unit,
+      tags.color,
+      tags.attributeName,
+      tags.constant(tags.variableName),
+      tags.standard(tags.variableName),
+    ],
+    color: 'var(--code-number)',
+  },
+  {
+    tag: [
+      tags.typeName,
+      tags.standard(tags.typeName),
+      tags.definition(tags.typeName),
+      tags.className,
+      tags.constant(tags.className),
+      tags.namespace,
+      tags.annotation,
+      tags.self,
+      tags.changed,
+    ],
+    color: 'var(--code-type)',
+  },
+  {
+    tag: [
+      tags.function(tags.variableName),
+      tags.function(tags.propertyName),
+      tags.definition(tags.variableName),
+      tags.labelName,
+    ],
+    color: 'var(--code-function)',
+  },
+  {
+    tag: [
+      tags.propertyName,
+      tags.definition(tags.propertyName),
+      tags.tagName,
+      tags.macroName,
+      tags.deleted,
+    ],
+    color: 'var(--code-property)',
+  },
+  {
+    tag: tags.operator,
+    color: 'var(--code-operator)',
+  },
+  {
+    tag: tags.invalid,
+    color: 'var(--code-invalid)',
+    textDecoration: 'underline wavy',
+  },
 ])
