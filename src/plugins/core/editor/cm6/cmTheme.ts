@@ -19,7 +19,7 @@ export const darkTheme = EditorView.theme(
       overflowY: 'visible',
     },
     '.cm-content': {
-      fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+      fontFamily: 'var(--font-text)',
       fontSize: '14px',
       lineHeight: '1.8',
       padding: '20px 32px',
@@ -278,6 +278,7 @@ export const darkTheme = EditorView.theme(
       fontFamily: "'JetBrains Mono', monospace",
     },
     '.cm-fenced-code-line': {
+      fontFamily: 'var(--font-text-default)',
       borderLeft: '1px solid var(--color-border)',
       borderRight: '1px solid var(--color-border)',
       background: 'var(--color-surface-raised)',
