@@ -1,5 +1,9 @@
 :root {
-  --workspace-font-family: system-ui, sans-serif;
+  --font-interface-default: system-ui, sans-serif;
+  --font-text-default: 'JetBrains Mono', 'Fira Code', monospace;
+  --font-interface: var(--font-interface-default);
+  --font-text: var(--font-text-default);
+  --workspace-font-family: var(--font-interface);
   --workspace-font-size: 13px;
   --workspace-ribbon-width: 44px;
   --workspace-statusbar-height: 28px;

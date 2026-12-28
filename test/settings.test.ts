@@ -2,10 +2,13 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { SettingsRegistry } from '../src/settings/index.ts'
 import {
+  applyDeviceFonts,
+  DEFAULT_DEVICE_SETTINGS,
   DEVICE_SETTINGS_STORAGE_KEY,
   readDeviceSettings,
   writeDeviceSettings,
 } from '../src/settings/deviceSettings.ts'
+import { fontFamilies } from '../src/settings/fontSettings.ts'
 import type { StorageLike } from '../src/workspace/model.ts'
 import {
   DEFAULT_VAULT_SETTINGS,
@@ -45,6 +48,8 @@ test('SettingsRegistry registers unique tabs and removes them cleanly', () => {
 test('background file scanning is a browser-device setting', () => {
   const storage = new MemoryStorage()
   assert.deepEqual(readDeviceSettings(storage), {
+    interfaceFont: '',
+    textFont: '',
     backgroundFileScanning: true,
     showBacklinksAtBottom: true,
     showSameTagFilesAtBottom: true,
@@ -52,6 +57,7 @@ test('background file scanning is a browser-device setting', () => {
 
   writeDeviceSettings(
     {
+      ...DEFAULT_DEVICE_SETTINGS,
       backgroundFileScanning: false,
       showBacklinksAtBottom: false,
       showSameTagFilesAtBottom: true,
@@ -62,6 +68,8 @@ test('background file scanning is a browser-device setting', () => {
   assert.deepEqual(
     JSON.parse(storage.getItem(DEVICE_SETTINGS_STORAGE_KEY)!),
     {
+      interfaceFont: '',
+      textFont: '',
       backgroundFileScanning: false,
       showBacklinksAtBottom: false,
       showSameTagFilesAtBottom: true,
@@ -72,7 +80,7 @@ test('background file scanning is a browser-device setting', () => {
   assert.equal(readDeviceSettings(storage).backgroundFileScanning, true)
 })
 
-test('missing related-page defaults migrate to enabled', () => {
+test('older device settings keep default fonts and enable related pages', () => {
   const storage = new MemoryStorage()
   storage.setItem(
     DEVICE_SETTINGS_STORAGE_KEY,
@@ -80,10 +88,59 @@ test('missing related-page defaults migrate to enabled', () => {
   )
 
   assert.deepEqual(readDeviceSettings(storage), {
+    interfaceFont: '',
+    textFont: '',
     backgroundFileScanning: false,
     showBacklinksAtBottom: true,
     showSameTagFilesAtBottom: true,
   })
+})
+
+test('local font suggestions sort and deduplicate faces by family', () => {
+  assert.deepEqual(fontFamilies([
+    { family: '  Test UI ' },
+    { family: 'Test Body' },
+    { family: 'Test UI' },
+    { family: ' ' },
+  ]), ['Test Body', 'Test UI'])
+  assert.deepEqual(fontFamilies([]), [])
+})
+
+test('font preferences round-trip locally and ignore invalid values', () => {
+  const storage = new MemoryStorage()
+  const settings = {
+    ...DEFAULT_DEVICE_SETTINGS,
+    interfaceFont: '苹方',
+    textFont: 'Source Serif 4',
+  }
+  writeDeviceSettings(settings, storage)
+  assert.deepEqual(readDeviceSettings(storage), settings)
+  assert.equal(storage.getItem(VAULT_SETTINGS_STORAGE_KEY), null)
+  storage.setItem(DEVICE_SETTINGS_STORAGE_KEY, JSON.stringify({
+    interfaceFont: ['Arial'],
+    textFont: 'bad\nname',
+  }))
+  assert.deepEqual(readDeviceSettings(storage), DEFAULT_DEVICE_SETTINGS)
+})
+
+test('each device font is a single quoted family and resets independently', () => {
+  const values = new Map<string, string>()
+  const style = {
+    setProperty(name: string, value: string) { values.set(name, value) },
+    removeProperty(name: string) { values.delete(name) },
+  } as CSSStyleDeclaration
+  const settings = {
+    ...DEFAULT_DEVICE_SETTINGS,
+    interfaceFont: 'UI, "Example"\\42',
+    textFont: '笔记字体',
+  }
+  applyDeviceFonts(settings, style)
+  assert.equal(values.get('--font-interface'), String.raw`"UI, \"Example\"\\42", var(--font-interface-default)`)
+  applyDeviceFonts({ ...settings, interfaceFont: '' }, style)
+  assert.equal(values.has('--font-interface'), false)
+  assert.equal(values.get('--font-text'), '"笔记字体", var(--font-text-default)')
+  applyDeviceFonts(DEFAULT_DEVICE_SETTINGS, style)
+  assert.equal(values.size, 0)
 })
 
 test('file exclude rules are stored in the Vault settings snapshot', () => {

@@ -14,6 +14,7 @@ import {
   type PluginRegistrationOptions,
 } from './plugins/pluginRegistry.ts'
 import {
+  applyDeviceFonts,
   type DeviceSettings,
   readDeviceSettings,
   writeDeviceSettings,
@@ -125,6 +126,7 @@ export class App extends Events<AppEvents> {
     this.configStore = config
     this.config = readVaultSettings(config)
     if (this.container) {
+      applyDeviceFonts(this.deviceSettings)
       this.appearance = new VaultAppearance(this.vault, config)
       await this.appearance.initialize()
     }
@@ -262,6 +264,9 @@ export class App extends Events<AppEvents> {
     const next: DeviceSettings = { ...previous, ...patch }
     this.deviceSettings = next
     writeDeviceSettings(next)
+    const fontsChanged = next.interfaceFont !== previous.interfaceFont ||
+      next.textFont !== previous.textFont
+    if (this.container && fontsChanged) applyDeviceFonts(next)
     if (next.backgroundFileScanning !== previous.backgroundFileScanning) {
       this.vault?.setBackgroundScanning(next.backgroundFileScanning)
       if (!next.backgroundFileScanning) this.metadataCache?.cancelRebuild()

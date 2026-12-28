@@ -25,6 +25,12 @@ Cnote 是一个在浏览器中使用的 Markdown 笔记工作台。你可以直�
 - **本地文件夹**适合已有 Markdown 笔记的用户。在支持文件夹授权的浏览器中选择目录，编辑会保存到原文件。
 - **OPFS** 将笔记库存放在当前浏览器中。新库会自动附带示例并打开 `Home.md`，无需连接 GitHub。打开 `Tasks/Task-Lab.md` 和 `Views/Projects.base` 即可体验上图中的内容。示例可以修改或删除，下次从历史列表继续使用。
 
+### 使用电脑上的字体
+
+在「设置 → 外观 → 本机字体」分别设置界面和笔记正文的字体。在支持[本机字体访问](https://developer.mozilla.org/zh-CN/docs/Web/API/Window/queryLocalFonts)的浏览器中，通过 HTTPS 或 localhost 打开 Cnote，点击「读取本机字体」并授权，就能在输入框中搜索和选择字体。浏览器不支持或未授权时，也可以直接输入字体名称。
+
+修改立即生效。清空输入框或点击「恢复默认」可单独还原该项。Cnote 只在当前浏览器保存选中的字体名称，不上传字体列表，也不随笔记库或主题同步字体设置。
+
 ### 把已有 OPFS 库连接到 WebDAV
 
 1. 打开原来的 OPFS 库，在「设置 → 同步 → 同步服务」选择「WebDAV 直连」。使用 OpenList 时，选择 **「WebDAV 直连（OpenList）」**。

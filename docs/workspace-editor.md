@@ -126,6 +126,8 @@ concept :: definition
 
 ### Workspace 主题配置
 
+「设置 → 外观 → 本机字体」使用设备设置中的 `interfaceFont` 和 `textFont`。只有点击「读取本机字体」才调用 `window.queryLocalFonts()`，按 `family` 去重后的候选列表仅保留在本次设置窗口。启动和偏好变更时，`applyDeviceFonts` 将单个字体名作为 CSS 字符串写入 `--font-interface` 和 `--font-text`，并保留默认字体作为后备。清空字段会移除对应覆盖。Markdown 编辑、只读预览和嵌入共享正文字体，围栏代码块沿用等宽字体。这些设置不写入 Vault 或主题包。
+
 主题采用“内置主题 + 覆盖变量”模型。`src/theme.ts` 负责读取、保存和应用当前外观，`src/themeExtension.ts` 定义允许扩展的变量、默认 Workspace 尺寸以及主题文件格式。内置主题提供深色、云白、深海蓝、松林绿、蔷薇雾、暖纸和高对比七组完整配色；用户在外观设置中修改的颜色、字号、正文宽度、Ribbon、标签栏、状态栏、圆角和分隔条尺寸只作为覆盖值保存。
 
 工作区采用圆角面板和轻玻璃导航/浮层，材质样式集中在 `src/workspace/materials.css`。参考 [VS Code Modern UI](https://code.visualstudio.com/updates/v1_129#_modern-ui-preview-experimental) 的工作区层级和 [Apple Liquid Glass](https://developer.apple.com/design/human-interface-guidelines/materials) 的导航材质，使用网页 CSS 实现半透明、模糊和高光效果。正文不添加模糊。进入「设置 → 外观 → 主题扩展」可实时局部调整以下变量，保存到当前 Vault 并随主题 JSON 导入导出：

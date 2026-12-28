@@ -23,6 +23,7 @@ import {
 } from '../themeExtension.ts'
 import type { StorageLike } from '../workspace/model.ts'
 import { Setting, SettingNotice } from './controls.ts'
+import { createFontSettings } from './fontSettings.ts'
 import type { SettingTab } from './registry.ts'
 import {
   DEFAULT_FILE_EXCLUDE_PATTERNS,
@@ -43,6 +44,7 @@ export class SettingsModal extends Modal {
   private readonly onClosed: () => void
   private readonly sidebarEl: HTMLElement
   private readonly contentEl_: HTMLElement
+  private readonly fontSettings: HTMLElement
   private activeSection: SectionId = 'appearance'
   private activeTab: SettingTab | null = null
 
@@ -63,6 +65,9 @@ export class SettingsModal extends Modal {
     this.sidebarEl.className = 'settings-sidebar'
     this.contentEl_ = document.createElement('section')
     this.contentEl_.className = 'settings-content'
+    const fonts = new AbortController()
+    this.fontSettings = createFontSettings(app, fonts.signal)
+    this.register(() => fonts.abort())
     this.contentEl.append(this.sidebarEl, this.contentEl_)
     this.register(manager.on('change', () => this.refresh()))
     this.register(app.settings.on('change', () => this.handleTabsChanged()))
@@ -169,6 +174,7 @@ export class SettingsModal extends Modal {
           })
       })
 
+    this.contentEl_.appendChild(this.fontSettings)
     new Setting(this.contentEl_)
       .setName('主题扩展')
       .setDesc('下列修改只保存相对内置主题的覆盖值。')

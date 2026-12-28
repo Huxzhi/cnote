@@ -3,12 +3,16 @@ import type { StorageLike } from '../workspace/model.ts'
 export const DEVICE_SETTINGS_STORAGE_KEY = 'cnote:device-settings'
 
 export interface DeviceSettings {
+  interfaceFont: string
+  textFont: string
   backgroundFileScanning: boolean
   showBacklinksAtBottom: boolean
   showSameTagFilesAtBottom: boolean
 }
 
 export const DEFAULT_DEVICE_SETTINGS: Readonly<DeviceSettings> = {
+  interfaceFont: '',
+  textFont: '',
   backgroundFileScanning: true,
   showBacklinksAtBottom: true,
   showSameTagFilesAtBottom: true,
@@ -24,6 +28,8 @@ export function readDeviceSettings(
     ) as unknown
     if (!isRecord(value)) return { ...DEFAULT_DEVICE_SETTINGS }
     return {
+      interfaceFont: normalizeFontFamily(value.interfaceFont),
+      textFont: normalizeFontFamily(value.textFont),
       backgroundFileScanning:
         typeof value.backgroundFileScanning === 'boolean'
           ? value.backgroundFileScanning
@@ -40,6 +46,28 @@ export function readDeviceSettings(
   } catch {
     return { ...DEFAULT_DEVICE_SETTINGS }
   }
+}
+
+export function normalizeFontFamily(value: unknown): string {
+  if (typeof value !== 'string' || /[\x00-\x1f\x7f]/.test(value)) return ''
+  return value.trim()
+}
+
+export function applyDeviceFonts(
+  settings: DeviceSettings,
+  style: CSSStyleDeclaration = document.documentElement.style,
+): void {
+  function setFamily(property: string, name: string): void {
+    const family = normalizeFontFamily(name)
+    if (!family) {
+      style.removeProperty(property)
+      return
+    }
+    // 逗号、引号和反斜杠都属于同一个字体名。
+    style.setProperty(property, `${JSON.stringify(family)}, var(${property}-default)`)
+  }
+  setFamily('--font-interface', settings.interfaceFont)
+  setFamily('--font-text', settings.textFont)
 }
 
 export function writeDeviceSettings(

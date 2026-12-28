@@ -32,7 +32,7 @@
   border-radius: 5px;
   background: transparent;
   color: var(--color-text-muted);
-  font: 13px/1.3 system-ui, sans-serif;
+  font: 13px/1.3 var(--workspace-font-family);
   text-align: left;
   cursor: pointer;
 }
@@ -87,7 +87,7 @@
   border-radius: 4px;
   background: var(--color-bg);
   color: var(--color-text);
-  font: 11px/1.2 system-ui, sans-serif;
+  font: 11px/1.2 var(--workspace-font-family);
   white-space: nowrap;
 }
 
@@ -157,6 +157,22 @@
 
 .setting-item__text {
   width: 180px;
+}
+
+.settings-fonts .setting-item__control {
+  font-family: var(--font-interface-default);
+}
+
+.settings-fonts .setting-item__text {
+  min-width: 0;
+}
+
+.settings-fonts .setting-item__button {
+  white-space: nowrap;
+}
+
+.settings-fonts__text-preview {
+  font-family: var(--font-text);
 }
 
 .setting-item__path-input {

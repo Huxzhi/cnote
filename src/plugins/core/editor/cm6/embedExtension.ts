@@ -767,7 +767,7 @@ export const embedTheme = EditorView.baseTheme({
     background: 'var(--color-surface-raised)',
     color: 'var(--color-accent)',
     cursor: 'pointer',
-    font: '600 12px/1.4 system-ui, sans-serif',
+    font: '600 12px/1.4 var(--workspace-font-family)',
     textAlign: 'left',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
@@ -831,7 +831,6 @@ export const embedTheme = EditorView.baseTheme({
     minHeight: '0',
     margin: '0',
     padding: '12px 16px',
-    fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
     fontSize: '13px',
   },
   '.cm-embed__markdown .cm-cursor, .cm-embed__markdown .cm-selectionLayer': {

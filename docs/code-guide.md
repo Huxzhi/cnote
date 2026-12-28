@@ -43,7 +43,7 @@
 | `start(options?)` | 唯一启动流水线：初始化 `.cnote` 配置快照与外观 → 扫描 `Vault` 文件树并恢复 `MetadataCache` 归档 → 创建并绑定 `Workspace` / `FileManager` / `CommandManager` / `SettingsRegistry` → 启动文件监听与首次索引 → 加载核心与已启用插件 →（有容器时）挂载工作区 DOM、绑定页面关闭保存与周期维护定时器。 |
 | `close()` | 唯一关闭入口（幂等复用同一 Promise）：先调用所有 `EditableFileView.prepareClose()` 确保未保存内容落盘且无冲突 → 并行刷新 `Workspace` 布局、`MetadataCache` 归档与 `.cnote` 配置 → 逆序卸载全部插件与底层服务。 |
 | `updateConfig(patch)` | 更新随库保存的 `VaultSettings`：自动规范化忽略目录、排除规则与缓存路径，写回 `.cnote/settings.json`，并按需触发高亮刷新事件或重扫索引。 |
-| `updateDeviceSettings(patch)` | 更新当前浏览器的 `DeviceSettings`（`localStorage`）；若修改 `backgroundFileScanning`，即时联动 `Vault` 与后台维护定时器。 |
+| `updateDeviceSettings(patch)` | 更新当前浏览器的 `DeviceSettings`（`localStorage`）。修改 `interfaceFont` 或 `textFont` 时立即应用界面或正文字体，修改 `backgroundFileScanning` 时联动 `Vault` 与后台维护定时器。 |
 | `registerPluginApi(id, api)` / `getPluginApi(id)` | 注册或读取跨插件公开服务（如 `'markdown-editor'`、`'file-explorer'`、`'search'`、`'templates'`、`'daily-notes'`），变动时广播 `'plugin-api-change'`。 |
 | `readPluginData(id)` / `writePluginData(id, data)` | 通过 `VaultConfigStore` 读写 `.cnote/plugins/<id>/data.json`。 |
 | `requestVaultSwitch()` | 向入口层发出切库请求，由 `main.ts` 安全关闭当前 `App` 后回到选库界面。 |
