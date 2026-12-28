@@ -53,6 +53,7 @@ Markdown 使用同一个 `MarkdownView` 承担编辑和预览，由 state 的 `m
 
 - frontmatter 解析、隐藏和保存前格式化；
 - 标题、列表/任务、wiki link、标签、代码语言和 Markdown 快捷输入；任务内联字段默认提供 `area`、`project`、`due`、`completion`、`priority`，并从 MetadataCache 的属性倒排表补全已经使用过的自定义 key 和 value；
+- 围栏代码块通过 `src/lib/cm6/codeLanguages.ts` 接入 `@codemirror/language-data`（支持 C、C++、C#、Java、Python、JavaScript/TypeScript、Go、Rust、SQL、HTML、CSS、JSON、YAML、Shell 等常用语言及 `py`/`rs`/`kt`/`golang`/`cc`/`md`/`docker` 等常见别名和 `python{1-3}`、`java:Main.java` 等附加标注），首次遇到某语言时按需加载解析器；`darkHighlightStyle` 将代码 token 映射到 7 套内置主题均提供的 `--code-*` CSS 变量，编辑、只读预览、嵌入、Callout 和反链上下文预览共用同一套高亮规则并随主题实时切换；未知或 `text`/`plaintext`/`base` 标识回退为普通代码；
 - `[[...]]` 补全、链接解析和 Vault 文件拖入编辑器；
 - `![[...]]` Markdown 标题/块嵌入、图片嵌入，以及 Base、Canvas、Excalidraw 等已注册 FileView 的只读嵌入；
 - 可视化 Markdown 表格编辑，支持单元格输入、行列增加/删除/排序和仅在表格组件内部生效的 Pointer Events 行列拖动；左上角按钮可临时切回原始文本；
