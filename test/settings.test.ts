@@ -55,26 +55,14 @@ test('background file scanning is a browser-device setting', () => {
     showSameTagFilesAtBottom: true,
   })
 
-  writeDeviceSettings(
-    {
-      ...DEFAULT_DEVICE_SETTINGS,
-      backgroundFileScanning: false,
-      showBacklinksAtBottom: false,
-      showSameTagFilesAtBottom: true,
-    },
-    storage,
-  )
+  const settings = {
+    ...DEFAULT_DEVICE_SETTINGS,
+    backgroundFileScanning: false,
+    showBacklinksAtBottom: false,
+  }
+  assert.equal(writeDeviceSettings(settings, storage), true)
   assert.equal(readDeviceSettings(storage).backgroundFileScanning, false)
-  assert.deepEqual(
-    JSON.parse(storage.getItem(DEVICE_SETTINGS_STORAGE_KEY)!),
-    {
-      interfaceFont: '',
-      textFont: '',
-      backgroundFileScanning: false,
-      showBacklinksAtBottom: false,
-      showSameTagFilesAtBottom: true,
-    },
-  )
+  assert.deepEqual(JSON.parse(storage.getItem(DEVICE_SETTINGS_STORAGE_KEY)!), settings)
 
   storage.setItem(DEVICE_SETTINGS_STORAGE_KEY, '{invalid')
   assert.equal(readDeviceSettings(storage).backgroundFileScanning, true)
@@ -88,11 +76,8 @@ test('older device settings keep default fonts and enable related pages', () => 
   )
 
   assert.deepEqual(readDeviceSettings(storage), {
-    interfaceFont: '',
-    textFont: '',
+    ...DEFAULT_DEVICE_SETTINGS,
     backgroundFileScanning: false,
-    showBacklinksAtBottom: true,
-    showSameTagFilesAtBottom: true,
   })
 })
 

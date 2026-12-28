@@ -71,6 +71,7 @@ export class App extends Events<AppEvents> {
   appearance: VaultAppearance | null = null
 
   private readonly container: HTMLElement | null
+  private deviceSettingsSaveFailed = false
   pluginManager: PluginManager | null = null
   private readonly pluginRegistry = new PluginRegistry()
   private configStore: VaultConfigStore | null = null
@@ -263,7 +264,11 @@ export class App extends Events<AppEvents> {
     const previous = this.deviceSettings
     const next: DeviceSettings = { ...previous, ...patch }
     this.deviceSettings = next
-    writeDeviceSettings(next)
+    const saved = writeDeviceSettings(next)
+    // 字体输入会逐字更新，连续写入失败时只提醒一次。
+    if (!saved && !this.deviceSettingsSaveFailed && this.container)
+      new Notice('无法保存本机设置，当前改动仅在本次打开笔记库期间生效。')
+    this.deviceSettingsSaveFailed = !saved
     const fontsChanged = next.interfaceFont !== previous.interfaceFont ||
       next.textFont !== previous.textFont
     if (this.container && fontsChanged) applyDeviceFonts(next)

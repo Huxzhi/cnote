@@ -73,8 +73,14 @@ export function applyDeviceFonts(
 export function writeDeviceSettings(
   settings: DeviceSettings,
   storage: StorageLike | null = getBrowserStorage(),
-): void {
-  storage?.setItem(DEVICE_SETTINGS_STORAGE_KEY, JSON.stringify(settings))
+): boolean {
+  if (!storage) return false
+  try {
+    storage.setItem(DEVICE_SETTINGS_STORAGE_KEY, JSON.stringify(settings))
+    return true
+  } catch {
+    return false
+  }
 }
 
 function getBrowserStorage(): StorageLike | null {

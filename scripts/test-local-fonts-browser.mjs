@@ -73,7 +73,7 @@ try {
     await workspace.activeLeaf.setPreview(true)
     await workspace.save()
   })
-  await page.waitForFunction(() => window.cnoteApp.workspace.activeLeaf.view.cm.state.readOnly)
+  await page.locator('.cm-content[contenteditable="false"]').filter({ has: main }).waitFor()
   assert.match(await font(main), /^"Test Body"/)
 
   await page.reload()
@@ -93,8 +93,21 @@ try {
   assert.ok(await button('读取本机字体').isDisabled())
   await body.fill('Manual Font')
   assert.match(await font(main), /^"Manual Font"/)
+
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'cnote:device-settings') throw new DOMException('Full', 'QuotaExceededError')
+      return setItem.call(this, key, value)
+    }
+  })
+  await body.fill('Session Font')
+  await ui.fill('Session UI')
+  assert.match(await font(main), /^"Session Font"/)
+  assert.match(await font(workspace), /^"Session UI"/)
+  assert.equal(await page.locator('.notice').filter({ hasText: '无法保存本机设置' }).count(), 1)
   assert.deepEqual(errors, [])
-  console.log('PASS: opt-in font list, UI, Markdown, embeds, preview, theme, reload, reset and manual entry')
+  console.log('PASS: opt-in font list, Markdown, embeds, preview, theme, reload, reset, manual entry and full storage')
 } finally {
   await browser?.close()
   await server.close()
