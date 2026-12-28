@@ -4,6 +4,7 @@
 
 | 开发指南分册 | 可查阅的约定 |
 | --- | --- |
+| [代码结构、核心状态与函数速查指引](code-guide.md) | `main → App → Workspace → View` 调用链、各核心类持有的状态字段意义、常用公开函数速查表 |
 | [运行时、存储与索引](runtime.md) | App 启停顺序、Vault 读写与版本校验、MetadataCache 事件和归档、OPFS 同步、构建与测试 |
 | [工作区与 Markdown 编辑器](workspace-editor.md) | 文件打开与标签复用、View 状态与嵌入、输入与预览、自动保存、主题变量 |
 | [内置插件与扩展点](builtin-plugins.md) | 视图与命令注册、菜单事件、Projects 与 Tasks 的数据来源、Base 表达式 |
