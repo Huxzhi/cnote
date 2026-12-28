@@ -292,7 +292,8 @@ export function writeAppearance(storage: StorageLike, appearance: AppearanceConf
 }
 
 export function applyTheme(themeId: ThemeId, target?: HTMLElement): void {
-  const element = target ?? globalThis.document?.documentElement;
+  const root = globalThis.document?.documentElement;
+  const element = target ?? root;
   if (!element) return;
   const theme = THEMES.find((item) => item.id === themeId) ?? THEMES[0];
   element.dataset.theme = theme.id;
@@ -302,6 +303,11 @@ export function applyTheme(themeId: ThemeId, target?: HTMLElement): void {
   }
   for (const [name, value] of Object.entries(theme.values)) {
     element.style.setProperty(name, value);
+  }
+  if (element === root) {
+    globalThis.document
+      ?.querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', theme.values['--color-bg']);
   }
 }
 

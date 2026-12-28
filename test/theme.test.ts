@@ -94,6 +94,35 @@ test('applyTheme writes theme variables onto a target element', () => {
   assert.equal(vars.get('--color-bg'), '#050505');
 });
 
+test('applyTheme syncs PWA meta[name="theme-color"] when updating document root', () => {
+  const prevDoc = globalThis.document;
+  let metaColor = '#1e1e1e';
+  const root = {
+    dataset: {},
+    style: { setProperty() {}, removeProperty() { return ''; } },
+  } as unknown as HTMLElement;
+  globalThis.document = {
+    documentElement: root,
+    querySelector(selector: string) {
+      if (selector !== 'meta[name="theme-color"]') return null;
+      return {
+        setAttribute(name: string, value: string) {
+          if (name === 'content') metaColor = value;
+        },
+      };
+    },
+  } as unknown as Document;
+
+  try {
+    applyTheme('light');
+    assert.equal(metaColor, '#f3f5f8');
+    applyTheme('ocean');
+    assert.equal(metaColor, '#101923');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
 test('applyAppearance configures and removes the background layer', () => {
   const vars = new Map<string, string>();
   const target = {
