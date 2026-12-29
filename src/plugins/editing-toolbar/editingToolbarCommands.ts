@@ -2,8 +2,10 @@ import { indentLess, indentMore, redo, undo } from '@codemirror/commands'
 import { syntaxTree } from '@codemirror/language'
 import { EditorSelection, type ChangeSpec, type EditorState, type SelectionRange } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
+import type { SyntaxNode } from '@lezer/common'
 import { wrapCallout } from '../../lib/cm6/callout.ts'
 import { readColorPrefix, type COLOR_CHOICES } from '../../lib/cm6/colorPrefix.ts'
+import { detectFrontmatter, frontmatterStateField } from '../../lib/cm6/frontmatterState.ts'
 import { markdownSyntaxExtension } from '../../lib/cm6/parseMetadataMarkdown.ts'
 import { linePrefixChange } from '../core/editor/cm6/lineFormat.ts'
 
@@ -113,7 +115,19 @@ function spans(state: EditorState, range: SelectionRange, clear = false): Span[]
 export function activeFormats(state: EditorState): Set<ToolbarAction> {
   const range = state.selection.main
   const head = range.head === range.from ? range.from : range.head - 1
-  const active = new Set<ToolbarAction>([blockType(state.doc.lineAt(head).text)])
+  const frontmatter = state.field(frontmatterStateField, false)
+  const yaml = frontmatter ? frontmatter.range : detectFrontmatter(state)
+  if (yaml && head < yaml.blockTo) return new Set()
+
+  const line = state.doc.lineAt(head)
+  // Lezer excludes leading whitespace from the first line of an indented CodeBlock.
+  const pos = Math.max(head, line.to - line.text.trimStart().length)
+  let node: SyntaxNode | null = syntaxTree(state).resolve(pos, pos === line.to ? -1 : 1)
+  while (node) {
+    if (node.name === 'FencedCode' || node.name === 'CodeBlock') return new Set()
+    node = node.parent
+  }
+  const active = new Set<ToolbarAction>([blockType(line.text)])
   for (const span of spans(state, range)) active.add(span.kind)
   return active
 }
@@ -156,10 +170,19 @@ function insertion(state: EditorState, range: SelectionRange, action: Formatting
   }
   if (action === 'math' && !text.includes('\n')) return wrap('$')
 
-  const trailing = to < state.doc.lineAt(to).to ? '\n' : ''
-  if (action === 'table' || action === 'divider') {
-    const block = action === 'table' ? '| 列 1 | 列 2 |\n| --- | --- |\n|  |  |' : '---'
-    const insert = (to > state.doc.lineAt(to).from ? '\n' : '') + block
+  const line = state.doc.lineAt(to)
+  if (action === 'divider') {
+    // A rule directly below a paragraph would underline a Setext heading.
+    const before = state.sliceDoc(line.from, to)
+    let gap = ''
+    if (before.trim()) gap = '\n\n'
+    else if (/\t| {4}/.test(before) || (line.number > 1 && state.doc.line(line.number - 1).text.trim())) gap = '\n'
+    const insert = gap + '---\n'
+    return { changes: { from: to, insert }, range: EditorSelection.cursor(to + insert.length) }
+  }
+  const trailing = to < line.to ? '\n' : ''
+  if (action === 'table') {
+    const insert = (to > line.from ? '\n' : '') + '| 列 1 | 列 2 |\n| --- | --- |\n|  |  |'
     return { changes: { from: to, insert: insert + trailing }, range: EditorSelection.cursor(to + insert.length) }
   }
   const leading = from > state.doc.lineAt(from).from ? '\n' : ''

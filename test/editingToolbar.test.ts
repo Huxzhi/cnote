@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { history, redoDepth, undoDepth } from '@codemirror/commands'
+import { syntaxTree } from '@codemirror/language'
 import { EditorSelection, EditorState } from '@codemirror/state'
 import { App } from '../src/App.ts'
 import { COLOR_CHOICES } from '../src/lib/cm6/colorPrefix.ts'
+import { frontmatterStateField } from '../src/lib/cm6/frontmatterState.ts'
 import { markdownSyntaxExtension } from '../src/lib/cm6/parseMetadataMarkdown.ts'
 import { MarkdownEditorPlugin } from '../src/plugins/core/editor/markdownEditor.ts'
 import { MarkdownEditorExtensionRegistry } from '../src/plugins/core/editor/cm6/extensionRegistry.ts'
@@ -87,6 +89,10 @@ test('six highlight colors replace only the color, clear cleanly, and match colo
     const colored = editor('**' + emoji + '词**', 4, 5)
     assert.ok(activeFormats(colored).has('bold'))
     assert.equal(apply(colored, 'bold').doc.toString(), '词')
+    const inserted = apply(editor('词'), 'bold', emoji)
+    assert.equal(inserted.doc.toString(), colored.doc.toString())
+    assert.equal(apply(inserted, 'bold', '').doc.toString(), '**词**')
+    assert.equal(apply(inserted, 'bold', 'clear').doc.toString(), '词')
   }
   assert.equal(apply(editor('ordinary'), 'highlight', 'clear').doc.toString(), 'ordinary')
 })
@@ -108,18 +114,55 @@ test('heading, quote, bullet, numbered and task markers are mutually exclusive a
   ]) {
     const formatted = apply(editor('  text\n\tmore'), action)
     assert.equal(formatted.doc.toString(), '  ' + prefix + 'text\n\t' + prefix + 'more')
-    assert.ok(activeFormats(formatted).has(action))
+    assert.ok(activeFormats(apply(editor('  text'), action)).has(action))
     assert.equal(apply(formatted, action).doc.toString(), '  text\n\tmore')
     assert.equal(apply(formatted, 'paragraph').doc.toString(), '  text\n\tmore')
   }
   for (const status of [' ', 'x', '/', '-', '>', '<']) {
     const task = editor('\t- [' + status + '] text')
-    assert.ok(activeFormats(task).has('task-list'))
+    assert.ok(activeFormats(editor('  - [' + status + '] text')).has('task-list'))
     assert.equal(apply(task, 'task-list').doc.toString(), '\ttext')
     assert.equal(apply(task, 'quote').doc.toString(), '\t> text')
   }
   assert.equal(apply(editor('  10. task'), 'ordered-list').doc.toString(), '  task')
   assert.equal(apply(editor('a\nb', 0, 2), 'heading-1').doc.toString(), '# a\nb')
+})
+
+test('code and frontmatter never activate Markdown controls', () => {
+  const content = '# comment\n- item\ntitle: **not bold**'
+  for (const doc of [
+    '```python\n' + content + '\n```\n# real',
+    '---\n' + content + '\n---\n# real',
+    content.split('\n').map(line => '    ' + line).join('\n') + '\n\n# real',
+  ]) {
+    for (const extensions of [[markdownSyntaxExtension], [markdownSyntaxExtension, frontmatterStateField]]) {
+      const state = EditorState.create({ doc, extensions })
+      for (const word of ['comment', 'item', 'not bold']) {
+        const anchor = doc.indexOf(word)
+        assert.equal(activeFormats(state.update({ selection: { anchor } }).state).size, 0, word)
+      }
+      assert.ok(activeFormats(state.update({ selection: { anchor: doc.length } }).state).has('heading-1'))
+    }
+  }
+})
+
+test('divider is a horizontal rule and leaves the caret on the following line', () => {
+  for (const [doc, pos, expected] of [
+    ['Alpha', 5, 'Alpha\n\n---\n'],
+    ['Alpha\n', 6, 'Alpha\n\n---\n'],
+    ['', 0, '---\n'],
+    ['ab', 1, 'a\n\n---\nb'],
+    ['Alpha\n\n', 7, 'Alpha\n\n---\n'],
+  ]) {
+    const state = apply(editor(doc, pos, pos), 'divider')
+    assert.equal(state.doc.toString(), expected)
+    assert.equal(state.selection.main.head, expected.indexOf('---') + 4)
+    for (const result of [state, state.update(state.replaceSelection('x')).state]) {
+      const tree = syntaxTree(result)
+      assert.ok(tree.topNode.getChild('HorizontalRule'), tree.toString())
+      assert.equal(tree.topNode.getChild('SetextHeading2'), null)
+    }
+  }
 })
 
 test('link placeholders, wikilinks, embeds, math and clean block boundaries', () => {
@@ -145,7 +188,6 @@ test('link placeholders, wikilinks, embeds, math and clean block boundaries', ()
   ]) assert.equal(apply(editor('anoteb', 1, 5), action).doc.toString(), 'a' + expected + 'b')
   assert.equal(apply(editor('x\ny'), 'math').doc.toString(), '$$\nx\ny\n$$')
   assert.equal(apply(editor(''), 'callout').doc.toString(), '> [!note]\n> 内容')
-  assert.equal(apply(editor('ab', 1, 1), 'divider').doc.toString(), 'a\n---\nb')
   assert.equal(apply(editor('ab', 1, 1), 'table').doc.toString(), 'a\n| 列 1 | 列 2 |\n| --- | --- |\n|  |  |\nb')
 })
 

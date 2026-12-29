@@ -89,7 +89,7 @@ export default function register(app: App): void {
 | 核心 | Templates / Daily Notes | 模板插入与按日期打开或创建日记 |
 | OPFS 核心 | Sync | 仅 OPFS 启动时加载，支持 GitHub/WebDAV 单向拉取或 WebDAV 直连写回 |
 | 可选 | Recent Files | 最近打开文件列表 |
-| 可选 | 编辑工具栏 | 在 Markdown 编辑视图提供格式切换、六色高亮、块与列表、插入及撤销重做操作 |
+| 可选 | 编辑工具栏 | 在 Markdown 编辑视图提供格式切换、六色高亮与彩色加粗、块与列表、插入及撤销重做操作 |
 | 可选 | Folder Notes | 从文件夹打开同名笔记，或在文件夹菜单中创建项目说明 |
 | 可选 | Calendar | 从 metadata 和外部接口汇总的日/周/月日历；日页面含提醒、外部日程与前后日切换 |
 | 可选 | Tasks | 汇总 MetadataCache 的 Markdown 任务；按状态、关键词、路径、标签和 List 内联属性过滤，支持截止/完成日期正序与倒序、每页 50 项分页和持久化过滤方案 |

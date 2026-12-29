@@ -220,8 +220,9 @@ export class EditingToolbarView {
         bar.hidden = true
         return
       }
-      bar.style.maxWidth = (right - left) + 'px'
+      bar.style.maxWidth = Math.min(390, right - left) + 'px'
       bar.hidden = false
+      this.layout()
       const width = bar.offsetWidth, height = bar.offsetHeight
       const above = anchor.top - height - 8
       bar.style.left = Math.max(left, Math.min(right - width, anchor.left - width / 2)) + 'px'
@@ -229,18 +230,27 @@ export class EditingToolbarView {
     })
   }
 
-  private activate(id: Control, anchor: HTMLButtonElement): void {
-    if (id !== 'more' && id !== 'colors' && id !== 'headings') return runToolbarAction(this.view, id)
-    this.menu?.hide()
-    const menu = this.menu = new Menu()
+  private populateMenu(menu: Menu, id: 'colors' | 'bold' | 'headings' | 'more'): void {
     menu.dom.classList.add('editing-toolbar-menu')
-    if (id === 'colors') {
-      menu.addItem(item => item.setTitle('默认高亮').onClick(() => runToolbarAction(this.view, 'highlight', '')))
+    menu.dom.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        this.dismiss()
+        this.view.focus()
+      }
+    })
+    if (id === 'colors' || id === 'bold') {
+      const action = id === 'colors' ? 'highlight' : 'bold'
+      const label = id === 'colors' ? '高亮' : '加粗'
+      menu.addItem(item => item.setTitle('默认' + label).onClick(() => runToolbarAction(this.view, action, '')))
       for (const { name, emoji } of COLOR_CHOICES) {
-        menu.addItem(item => item.setTitle(emoji + ' ' + name).onClick(() => runToolbarAction(this.view, 'highlight', emoji)))
+        menu.addItem(item => item.setTitle(emoji + ' ' + name).onClick(() => runToolbarAction(this.view, action, emoji)))
       }
       menu.addSeparator()
-      menu.addItem(item => item.setTitle('清除高亮').onClick(() => runToolbarAction(this.view, 'highlight', 'clear')))
+      menu.addItem(item => item.setTitle('清除' + label).onClick(() => runToolbarAction(this.view, action, 'clear')))
+      if (id === 'colors') {
+        menu.addItem(item => item.setTitle('彩色加粗').setIcon(Bold)
+          .setSubmenu(submenu => this.populateMenu(submenu, 'bold')))
+      }
     } else if (id === 'headings') {
       const active = activeFormats(this.view.state)
       for (let level = 0; level <= 6; level++) {
@@ -257,22 +267,35 @@ export class EditingToolbarView {
         menu.addItem(item => {
           item.setTitle(label).setIcon(icon).setDisabled(button.ariaDisabled === 'true')
           if (toggle) item.setChecked(button.ariaPressed === 'true')
-          if (action === 'colors' || action === 'headings') item.setShortcut('›')
-          item.onClick(() => this.activate(action, anchor))
+          if (action === 'colors' || action === 'headings') {
+            item.setSubmenu(submenu => this.populateMenu(submenu, action))
+          } else if (action !== 'more') {
+            item.onClick(() => runToolbarAction(this.view, action))
+          }
         })
       }
     }
+  }
+
+  private activate(id: Control, anchor: HTMLButtonElement): void {
+    if (id !== 'more' && id !== 'colors' && id !== 'headings') return runToolbarAction(this.view, id)
+    const expanded = anchor.getAttribute('aria-expanded') === 'true'
+    this.menu?.hide()
+    if (expanded) return this.view.focus()
+    const menu = this.menu = new Menu()
+    this.populateMenu(menu, id)
     anchor.setAttribute('aria-expanded', 'true')
+    // Let click toggle the owner before Menu's document listener can dismiss it
+    // as an outside pointer press. Other targets still close the menu normally.
+    const keepOwner = (event: PointerEvent) => {
+      if (anchor.contains(event.target as Node)) event.stopPropagation()
+    }
+    window.addEventListener('pointerdown', keepOwner, true)
     menu.register(() => {
+      window.removeEventListener('pointerdown', keepOwner, true)
       anchor.setAttribute('aria-expanded', 'false')
       this.menu = undefined
       this.schedulePosition()
-    })
-    menu.dom.addEventListener('keydown', event => {
-      if (event.key === 'Escape') {
-        this.dismiss()
-        this.view.focus()
-      }
     })
     const rect = anchor.getBoundingClientRect()
     menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 })
