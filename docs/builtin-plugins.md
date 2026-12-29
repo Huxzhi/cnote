@@ -89,6 +89,7 @@ export default function register(app: App): void {
 | 核心 | Templates / Daily Notes | 模板插入与按日期打开或创建日记 |
 | OPFS 核心 | Sync | 仅 OPFS 启动时加载，支持 GitHub/WebDAV 单向拉取或 WebDAV 直连写回 |
 | 可选 | Recent Files | 最近打开文件列表 |
+| 可选 | 编辑工具栏 | 在 Markdown 编辑视图提供格式切换、六色高亮与彩色加粗、块与列表、插入及撤销重做操作 |
 | 可选 | Folder Notes | 从文件夹打开同名笔记，或在文件夹菜单中创建项目说明 |
 | 可选 | Calendar | 从 metadata 和外部接口汇总的日/周/月日历；日页面含提醒、外部日程与前后日切换 |
 | 可选 | Tasks | 汇总 MetadataCache 的 Markdown 任务；按状态、关键词、路径、标签和 List 内联属性过滤，支持截止/完成日期正序与倒序、每页 50 项分页和持久化过滤方案 |
@@ -115,6 +116,14 @@ Markdown 编辑器右键菜单的“更改格式”只替换每行的块格式�
 开发服务器运行时，通用 `Events.trigger()` 会把每一次 Cnote 事件通知输出到浏览器 Console，格式为 `[cnote:event] <来源类> <事件名> listeners=<数量> ...参数`；即使当前没有监听器也会记录，便于追踪事件链。生产构建会移除该行为。这里仅覆盖 Cnote 类型化事件总线，不记录浏览器原生 DOM 事件。
 
 如果插件需要跨设备数据，使用 `loadData/saveData`；Tasks 的过滤方案就保存在 `.cnote/plugins/tasks/data.json`，跟随 Vault 同步。每个方案完整保存完成状态、关键词、路径、标签、多个 `key/value` 属性条件和排序方式，Ribbon 或 `tasks:open` 命令打开的 TaskView 可以直接切换。属性条件的 key/value 和标签直接使用 MetadataCache 的运行时汇总提供浏览器自动补全，文件或路径条件则直接使用 `Vault.fileMap` 中的文件与文件夹条目；路径和标签候选都逐层展示，初始只列顶层，输入父级和 `/` 后才列下一层。多标签补全只替换当前输入项并保留前面的标签。缓存或文件树变化后同步刷新建议，不建立 Tasks 私有索引。如果数据包含 Token、密码、目录句柄或只对本设备有效，应建立按 `vault.cacheKey` 隔离的设备存储。
+
+### 编辑工具栏
+
+`src/plugins/editing-toolbar/plugin.ts` 以 `order: 45` 注册默认启用的可选插件 `editing-toolbar`，依赖 `markdown-editor` 的 `^1.0.0` 接口。插件启动时同步注册主编辑器扩展 `editing-toolbar:toolbar`（顺序 40），随后读取配置。切换文件、调整布局和卸载时的处理见[工作区与 Markdown 编辑器](workspace-editor.md#编辑工具栏)。
+
+「设置 → 插件选项 → 编辑工具栏」可调整显示位置、窄窗布局和五个分组，修改立即作用于当前库所有已打开的编辑器。配置通过 `loadData/saveData` 存入 `.cnote/plugins/editing-toolbar/data.json`。默认值为 `visible: true`、`position: 'top'`、`overflowMode: 'overflow'` 和 `hiddenGroups: []`。恢复默认会重新显示全部分组。
+
+在可编辑 Markdown 标签页中按 `Ctrl/Cmd+P` 可执行 `editing-toolbar:` 前缀的五条命令，分别为 `toggle-toolbar`、`strikethrough`、`highlight`、`inline-code` 和 `clear-formatting`。隐藏工具栏后命令仍可用，停用插件会移除命令、设置页和扩展。
 
 ### 项目插件
 
