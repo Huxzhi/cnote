@@ -2,9 +2,10 @@
 export function createOfflineWorker(files: string[], version: string): string {
   return `
 const PREFIX = 'cnote-shell:' + self.registration.scope + ':';
-const CACHE = PREFIX + ${JSON.stringify(version)};
-const URLS = ${JSON.stringify(files)}.map(path => new URL(path, self.registration.scope).href);
-const SHELL = new URL('index.html', self.registration.scope).href;
+const CACHE = PREFIX + 'v2:' + ${JSON.stringify(version)};
+// Pages redirects index.html to the scope root. A redirected response cannot serve a navigation.
+const SHELL = self.registration.scope;
+const URLS = ${JSON.stringify(files)}.map(path => path === 'index.html' ? SHELL : new URL(path, SHELL).href);
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(URLS)));
 });

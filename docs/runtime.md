@@ -330,7 +330,7 @@ OPFS 文件树合并实际文件与 IndexedDB 保存的远端目录，标记“�
 node scripts/test-offline-browser.mjs <playwright/index.mjs路径> <Chrome可执行文件路径>
 ```
 
-此测试覆盖 WebDAV 遍历失败、断网刷新和新开页面、下载标记及筛选、OPFS 正文预览和未下载文件提示。
+Cloudflare Pages 会把 `/index.html` 重定向到 `/`，浏览器无法用这类缓存响应完成页面导航。Service Worker 直接缓存注册作用域的根地址，与 manifest 的 `start_url` 一致。测试模拟这条 308 重定向，验证断网刷新、关闭所有页面后从启动地址重开、WebDAV 遍历失败、下载标记及筛选、OPFS 正文预览和未下载文件提示。
 
 ### 同步状态与备份
 

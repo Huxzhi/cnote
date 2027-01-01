@@ -18,7 +18,7 @@ test('offline worker caches the complete shell, keeps API requests untouched and
         addAll: async (urls: string[]) => urls.forEach(url => cached.set(url, url)),
         match: async (url: string) => cached.get(url),
       }),
-      keys: async () => [`cnote-shell:${scope}:old`, 'unrelated', `cnote-shell:${scope}:new`],
+      keys: async () => [`cnote-shell:${scope}:new`, 'unrelated', `cnote-shell:${scope}:v2:new`],
       delete: async (key: string) => { removed.push(key) },
     },
     fetch: () => { throw new Error('offline') },
@@ -27,12 +27,16 @@ test('offline worker caches the complete shell, keeps API requests untouched and
   listeners.get('install')!({ waitUntil: (work: Promise<unknown>) => { pending = work } })
   await pending!
   assert.equal(cached.size, 3)
+  assert.ok(cached.has(scope))
+  assert.ok(!cached.has(`${scope}index.html`))
   listeners.get('activate')!({ waitUntil: (work: Promise<unknown>) => { pending = work } })
   await pending!
-  assert.deepEqual(removed, [`cnote-shell:${scope}:old`])
+  assert.deepEqual(removed, [`cnote-shell:${scope}:new`])
   assert.equal(claimed, true)
   for (const [url, mode, expected] of [
-    [`${scope}?vault=abc`, 'navigate', `${scope}index.html`],
+    [scope, 'navigate', scope],
+    [`${scope}?vault=abc`, 'navigate', scope],
+    [`${scope}index.html`, 'navigate', scope],
     [`${scope}assets/lazy.js`, 'cors', `${scope}assets/lazy.js`],
   ]) {
     listeners.get('fetch')!({ request: { method: 'GET', url, mode }, respondWith: (work: Promise<unknown>) => { pending = work } })

@@ -41,7 +41,19 @@ try {
   await dev.close()
   dev = null
 
-  production = await preview({ preview: { host: '127.0.0.1', port: 4173, strictPort: true } })
+  production = await preview({
+    preview: { host: '127.0.0.1', port: 4173, strictPort: true },
+    plugins: [{
+      name: 'cloudflare-pages-index-redirect',
+      configurePreviewServer(server) {
+        server.middlewares.use((request, response, next) => {
+          if (request.url !== '/index.html') return next()
+          response.writeHead(308, { Location: '/' })
+          response.end()
+        })
+      },
+    }],
+  })
   const context = await browser.newContext()
   const page = await context.newPage()
   const pageErrors = []
@@ -76,7 +88,8 @@ try {
     await navigator.serviceWorker.ready
   })
   await context.setOffline(true)
-  await page.reload()
+  const reload = await page.reload()
+  assert.ok(reload.fromServiceWorker())
   await page.locator('.file-tree__offline').waitFor()
   assert.match(await page.locator('.file-tree__offline').innerText(), /离线，展示上次同步目录/)
   assert.match(await page.locator('.file-tree__row[data-path="offline.md"]').innerText(), /已下载/)
@@ -93,9 +106,16 @@ try {
   await page.getByLabel('只看已下载').uncheck()
   await page.locator('.file-tree__row[data-path="remote.md"]').click()
   await page.getByText('此文件尚未下载，需要联网', { exact: false }).first().waitFor()
-  // A new tab must also bootstrap from the cached shell while offline.
+  // Launch from the manifest URL after all app windows have closed.
+  const startUrl = await page.evaluate(async () => {
+    const manifest = await fetch(document.querySelector('link[rel="manifest"]').href)
+    return new URL((await manifest.json()).start_url, manifest.url).href
+  })
+  await page.close()
   const reopened = await context.newPage()
-  await reopened.goto('http://127.0.0.1:4173')
+  reopened.on('pageerror', error => pageErrors.push(error.message))
+  const launch = await reopened.goto(startUrl)
+  assert.ok(launch.fromServiceWorker())
   await reopened.locator('.file-tree__row[data-path="offline.md"]').click()
   await reopened.getByText('Saved in OPFS.', { exact: false }).first().waitFor()
   assert.deepEqual(pageErrors, [])
